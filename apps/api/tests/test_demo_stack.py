@@ -361,6 +361,23 @@ def test_prepare_engine_skips_provision_role_when_role_already_exists(
     assert ran == ["engine schema migrate"]
 
 
+def test_prepare_app_db_runs_alembic_from_api_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    up = load_demo_module("up")
+    captured: dict[str, object] = {}
+
+    def fake_run_logged(command: list[str], **kwargs: object) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(up, "_run_logged", fake_run_logged)
+    up.prepare_app_db(
+        {"POSTGRES_HOST": "127.0.0.1"},
+        state_dir=tmp_path,
+        env_file=tmp_path / ".env.demo",
+    )
+
+    assert captured["cwd"] == up.API_DIR
+
+
 def test_check_main_uses_tier_b_agent_token_never_tier_c_inspector_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

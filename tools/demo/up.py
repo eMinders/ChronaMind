@@ -36,6 +36,7 @@ os.environ.pop("SSLKEYLOGFILE", None)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+API_DIR = ROOT / "apps" / "api"
 ENGINE = ROOT / "core" / "memory-engine"
 ENGINE_PYTHON = ENGINE / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
 STATE = HERE / ".state"
@@ -577,7 +578,7 @@ def prepare_app_db(
             ",".join(APP_OVERRIDE_KEYS),
             str(state_dir / "logs"),
         ],
-        cwd=ROOT,
+        cwd=API_DIR,
         env=environment,
         log_file=state_dir / "alembic.log",
         step="alembic upgrade head",
@@ -757,7 +758,9 @@ def main() -> int:
 
         print(f"Starting app on {APP_HOST}:{APP_PORT}...")
         app_log = STATE / "app.log"
-        app_proc = _spawn_detached(_app_command(ENV_FILE, STATE), cwd=ROOT / "apps" / "api", env=app_env, log_file=app_log)
+        app_proc = _spawn_detached(
+            _app_command(ENV_FILE, STATE), cwd=API_DIR, env=app_env, log_file=app_log
+        )
         started_pids.append(app_proc.pid)
         tracked_pids["app"] = {"pid": app_proc.pid, "port": APP_PORT}
         _save_pids(tracked_pids, PIDS_FILE)
