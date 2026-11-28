@@ -387,4 +387,64 @@ describe("TimeTravel", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("defers timeline and changes queries while dragging the slider until release", async () => {
+    const firstAt = new Date(Date.now() - 5 * 60_000);
+    const secondAt = new Date(Date.now() - 2 * 60_000);
+    recordMarker(SESSION.email, "I live in Berlin", firstAt);
+    recordMarker(SESSION.email, "I moved to Paris last week", secondAt);
+
+    const { calls } = stubApi({
+      "GET /api/v1/memory/": json(200, NOW_VIEW),
+      "GET /api/v1/memory/timeline": json(200, {
+        request_id: "req-t",
+        at: toInstant(secondAt),
+        beliefs: [BERLIN_FACT],
+        conversation: [],
+      }),
+      "GET /api/v1/memory/changes": json(200, {
+        request_id: "req-c",
+        start: toInstant(secondAt),
+        end: toInstant(new Date()),
+        changes: [],
+      }),
+    });
+
+    renderTimeTravel();
+    const believedThen = screen.getByRole("region", { name: "Believed then" });
+    await within(believedThen).findByText("I live in Berlin");
+
+    const countQueries = () =>
+      calls.filter(
+        (c) =>
+          c.path.startsWith("/api/v1/memory/timeline") ||
+          c.path.startsWith("/api/v1/memory/changes"),
+      ).length;
+
+    const initialCount = countQueries();
+    const slider = screen.getByRole("slider");
+    const finalMs = firstAt.getTime() - 30_000;
+
+    fireEvent.pointerDown(slider);
+    for (let step = 1; step <= 4; step += 1) {
+      fireEvent.change(slider, {
+        target: { value: String(firstAt.getTime() - step * 5_000) },
+      });
+    }
+    fireEvent.change(slider, { target: { value: String(finalMs) } });
+
+    expect(countQueries()).toBe(initialCount);
+
+    fireEvent.pointerUp(slider);
+
+    await waitFor(() => {
+      expect(countQueries()).toBe(initialCount + 2);
+    });
+    const lastTimeline = [...calls]
+      .reverse()
+      .find((c) => c.path.startsWith("/api/v1/memory/timeline"));
+    expect(lastTimeline?.path).toBe(
+      `/api/v1/memory/timeline?at=${encodeURIComponent(toInstant(new Date(finalMs)))}`,
+    );
+  });
 });

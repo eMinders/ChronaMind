@@ -144,7 +144,7 @@ function ForgetScreen({ session }: { session: AuthSession }) {
       {forget.data && !forget.error ? (
         <ReceiptCard
           result={forget.data}
-          retrying={forget.isPending}
+          sessionReady={!forget.sessionError}
           onRetry={() => forget.mutate()}
           onAskAgain={() => navigate("/chat")}
         />

@@ -99,8 +99,8 @@ export function About() {
               Measured results
             </CardTitle>
             <CardDescription>
-              Every number below matches SHOWCASE.md §8.2, with sample size,
-              split label, and source.
+              Every number below matches SHOWCASE.md §8.2 and the cited reports,
+              with sample size, split label, and source.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">

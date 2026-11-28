@@ -26,7 +26,7 @@ import {
 
 export interface ReceiptCardProps {
   result: ForgetResult;
-  retrying?: boolean;
+  sessionReady?: boolean;
   onRetry?: () => void;
   onAskAgain: () => void;
 }
@@ -43,7 +43,7 @@ function statusLabel(status: CheckStatus): string {
 
 export function ReceiptCard({
   result,
-  retrying = false,
+  sessionReady = true,
   onRetry,
   onAskAgain,
 }: ReceiptCardProps) {
@@ -74,7 +74,9 @@ export function ReceiptCard({
             </AlertTitle>
             <AlertDescription>
               {allPassed
-                ? "Every after-erasure check passed. A fresh chat session is ready."
+                ? sessionReady
+                  ? "Every after-erasure check passed. A fresh chat session is ready."
+                  : "Every after-erasure check passed. Start a fresh chat session above before chatting again."
                 : "One or more after-erasure checks failed or could not be verified. Review the observed values below and retry erasure if needed."}
             </AlertDescription>
           </div>
@@ -205,19 +207,14 @@ export function ReceiptCard({
           </section>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button type="button" onClick={onAskAgain}>
+            <Button type="button" onClick={onAskAgain} disabled={!sessionReady}>
               <MessageSquare aria-hidden="true" className="size-4" />
               Ask the assistant again
             </Button>
             {!allPassed && onRetry ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onRetry}
-                disabled={retrying}
-              >
+              <Button type="button" variant="outline" onClick={onRetry}>
                 <RotateCcw aria-hidden="true" className="size-4" />
-                {retrying ? "Retrying…" : "Retry erasure"}
+                Retry erasure
               </Button>
             ) : null}
           </div>

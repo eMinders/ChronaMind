@@ -20,7 +20,7 @@ export function useTimeTravel(userKey: string, instant: Date | null) {
 
   const then = useQuery({
     queryKey: ["memory", userKey, "timeline", at],
-    queryFn: () => getTimeline(at),
+    queryFn: ({ signal }) => getTimeline(at, signal),
     enabled: valid,
   });
 
@@ -31,7 +31,7 @@ export function useTimeTravel(userKey: string, instant: Date | null) {
 
   const diff = useQuery({
     queryKey: ["memory", userKey, "changes", at],
-    queryFn: () => getChanges(at, toInstant(new Date())),
+    queryFn: ({ signal }) => getChanges(at, toInstant(new Date()), signal),
     enabled: valid,
   });
 

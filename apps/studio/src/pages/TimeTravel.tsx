@@ -98,7 +98,7 @@ function TimeTravelScreen({ session }: { session: AuthSession }) {
 
       <SlowNotice
         visible={slow && isFetching}
-        message="Still loading belief history — this can take a moment."
+        message="Still loading belief history. This can take a moment."
       />
 
       <div className="grid gap-6 lg:grid-cols-2">

@@ -1,4 +1,5 @@
 import type { ForgetResult, MemoryItem, MemoryView } from "@/api/types";
+export { clearMarkers as clearTurnMarkers } from "@/features/chat/turnMarkers";
 
 export const CONFIRM_WORD = "DELETE";
 
@@ -180,13 +181,4 @@ export function receiptRows(result: ForgetResult): ReceiptRow[] {
       alert: result.failed_chat_sessions > 0,
     },
   ];
-}
-
-/** Clears the tab's Time Travel markers for this user (`turnMarkers.ts` key). */
-export function clearTurnMarkers(userKey: string): void {
-  try {
-    sessionStorage.removeItem(`chronamind.markers.${userKey}`);
-  } catch {
-    // Storage blocked: nothing to clear in this tab.
-  }
 }

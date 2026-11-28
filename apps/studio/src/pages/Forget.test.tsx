@@ -580,6 +580,18 @@ describe("Forget error and incomplete-erasure handling", () => {
     expect(alert).toHaveTextContent("Could not start a fresh chat session");
     expect(alert).toHaveTextContent("session service unavailable");
 
+    expect(
+      screen.queryByText(/A fresh chat session is ready\./),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Every after-erasure check passed. Start a fresh chat session above before chatting again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ask the assistant again" }),
+    ).toBeDisabled();
+
     await user.click(
       screen.getByRole("button", { name: "Start fresh session" }),
     );
@@ -587,6 +599,14 @@ describe("Forget error and incomplete-erasure handling", () => {
       expect(sessionStore.get().session?.sessionId).toBe("s-2");
     });
     expect(sessionAttempts).toBe(2);
+    expect(
+      await screen.findByText(
+        "Every after-erasure check passed. A fresh chat session is ready.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ask the assistant again" }),
+    ).toBeEnabled();
   });
 
   it("does not submit erasure when pressing Enter with an incomplete confirmation word", async () => {

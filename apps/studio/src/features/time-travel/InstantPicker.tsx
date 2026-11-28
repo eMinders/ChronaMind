@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TurnMarker } from "@/features/chat/turnMarkers";
 import { cn } from "@/lib/utils";
 import {
@@ -8,6 +8,8 @@ import {
   sliderBounds,
   toLocalDateTimeInput,
 } from "./timeInstant";
+
+const SLIDER_DEBOUNCE_MS = 250;
 
 export interface InstantPickerProps {
   markers: TurnMarker[];
@@ -25,19 +27,73 @@ export function InstantPicker({
   onChange,
 }: InstantPickerProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [draftSliderMs, setDraftSliderMs] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const draftMsRef = useRef<number | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  function cancelPendingSliderCommit() {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    draggingRef.current = false;
+    draftMsRef.current = null;
+    setDraftSliderMs(null);
+  }
+
+  function commitDraftSlider() {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const pending = draftMsRef.current;
+    draggingRef.current = false;
+    draftMsRef.current = null;
+    setDraftSliderMs(null);
+    if (pending !== null) {
+      onChange(new Date(pending));
+    }
+  }
+
+  function handleSliderChange(nextMs: number) {
+    draftMsRef.current = nextMs;
+    setDraftSliderMs(nextMs);
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (!draggingRef.current) {
+      debounceTimerRef.current = setTimeout(() => {
+        commitDraftSlider();
+      }, SLIDER_DEBOUNCE_MS);
+    }
+  }
 
   const hasMarkers = markers.length > 0;
   const bounds = sliderBounds(markers, now);
   const span = Math.max(bounds.max - bounds.min, 1);
 
-  const sliderValue =
+  const committedSliderValue =
     instant !== null
       ? Math.min(bounds.max, Math.max(bounds.min, instant.getTime()))
       : bounds.max;
+  const sliderValue = draftSliderMs ?? committedSliderValue;
+  const displayInstant =
+    draftSliderMs !== null ? new Date(draftSliderMs) : instant;
 
   const hoveredMarker = hoveredIndex !== null ? markers[hoveredIndex] : null;
 
   function handleDateInputChange(raw: string) {
+    cancelPendingSliderCommit();
     if (!raw.trim()) {
       onChange(null);
       return;
@@ -62,7 +118,7 @@ export function InstantPicker({
             id="time-travel-instant"
             type="datetime-local"
             step={1}
-            value={instant ? toLocalDateTimeInput(instant) : ""}
+            value={displayInstant ? toLocalDateTimeInput(displayInstant) : ""}
             onChange={(event) => handleDateInputChange(event.target.value)}
             aria-invalid={invalid}
             aria-describedby={invalid ? "time-travel-instant-error" : undefined}
@@ -73,11 +129,11 @@ export function InstantPicker({
           />
         </div>
 
-        {instant && !invalid ? (
+        {displayInstant && !invalid ? (
           <p className="text-xs text-muted-foreground">
             Selected:{" "}
             <span className="font-medium text-foreground">
-              {formatLocalInstant(instant)}
+              {formatLocalInstant(displayInstant)}
             </span>
           </p>
         ) : null}
@@ -107,7 +163,16 @@ export function InstantPicker({
             max={bounds.max}
             step={1000}
             value={sliderValue}
-            onChange={(event) => onChange(new Date(Number(event.target.value)))}
+            onPointerDown={() => {
+              draggingRef.current = true;
+            }}
+            onChange={(event) => handleSliderChange(Number(event.target.value))}
+            onPointerUp={commitDraftSlider}
+            onPointerCancel={commitDraftSlider}
+            onMouseUp={commitDraftSlider}
+            onTouchEnd={commitDraftSlider}
+            onKeyUp={commitDraftSlider}
+            onBlur={commitDraftSlider}
             className="w-full cursor-pointer accent-primary"
           />
 
@@ -122,8 +187,8 @@ export function InstantPicker({
                 Math.max(0, ((timestamp - bounds.min) / span) * 100),
               );
               const active =
-                instant !== null &&
-                Math.abs(instant.getTime() - timestamp) < 1000;
+                displayInstant !== null &&
+                Math.abs(displayInstant.getTime() - timestamp) < 1000;
 
               return (
                 <button
@@ -133,7 +198,10 @@ export function InstantPicker({
                   title={marker.text}
                   aria-label={`Jump to turn: ${marker.text}`}
                   style={{ left: `${pct}%` }}
-                  onClick={() => onChange(new Date(timestamp))}
+                  onClick={() => {
+                    cancelPendingSliderCommit();
+                    onChange(new Date(timestamp));
+                  }}
                   onMouseEnter={() => setHoveredIndex(index)}
                   onMouseLeave={() =>
                     setHoveredIndex((current) =>

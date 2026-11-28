@@ -123,7 +123,7 @@ describe("useTimeTravel", () => {
     });
     const at = new Date("2026-05-01T12:02:00.000Z");
 
-    const { calls } = stubApi({
+    const { calls, fetchMock } = stubApi({
       "GET /api/v1/memory/": json(200, memoryView({ known_facts: [paris] })),
       "GET /api/v1/memory/timeline": json(200, {
         request_id: "req-1",
@@ -164,6 +164,16 @@ describe("useTimeTravel", () => {
       "start=2026-05-01T12%3A02%3A00.000%2B00%3A00",
     );
     expect(changesCall?.path).toMatch(/&end=.*%2B00%3A00$/);
+
+    const timelineFetch = fetchMock.mock.calls.find(([path]) =>
+      String(path).startsWith("/api/v1/memory/timeline"),
+    );
+    expect(timelineFetch?.[1]?.signal).toBeInstanceOf(AbortSignal);
+
+    const changesFetch = fetchMock.mock.calls.find(([path]) =>
+      String(path).startsWith("/api/v1/memory/changes"),
+    );
+    expect(changesFetch?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("refuses a future instant without sending timeline or changes requests", async () => {
