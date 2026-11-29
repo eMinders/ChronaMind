@@ -630,16 +630,16 @@ search box backed by `POST /api/v1/memory/search`. It is the full view behind jo
 
 ### Acceptance Criteria
 
-- Each tab label shows its count, and after J1 the counts equal those in the chat panel for the same user.
-- Typing fewer than 2 characters shows the hint "Type at least 2 characters" and sends no request.
-- Typing 2 or more characters sends one search request after a 300 ms debounce (unit test with fake timers).
-- Live: searching "Paris" after J1 lists the Paris claim under Known facts. Searching "zzzz" shows "No matches", not an
-  error.
-- When an unfiltered list returns exactly `limit` items, the page shows "Showing the first 500".
-- Live, as the seeded user: at least 3 known facts and 1 conflict, with the superseded residence only under
-  Conversation record.
-- Live, with the engine host stopped: an `ErrorBanner` with Retry. After restarting the host, Retry shows the data.
-- Clicking a row opens `/memory/:id` over the Explorer.
+> **Bundle 4 implementation criteria.** Checkpoint A (#291) remains the UI prerequisite.
+
+- Each tab label reports the count in the corresponding engine list. After J1, Explorer and Chat counts match for the same user and list limit.
+- Typing fewer than two characters shows “Type at least 2 characters” and sends no request. A valid 2–300 character term sends one request after a 300 ms debounce. Stale responses and responses from another signed-in user cannot replace the current search. Cover debounce with fake timers.
+- Live after J1, searching “Paris” lists the Paris claim under Known facts. Searching “zzzz” shows “No matches”.
+- An unfiltered result of exactly 500 items shows “Showing the first 500”.
+- Live as seeded Layla, the current view contains at least three known facts, with the previous residence only under Conversation record. The Conflicts tab reports items returned by the engine's list. The seed's Studio link opens the separately held claim by ID over the Explorer. Its content appears only after the engine authorizes the detail request.
+- A signed-out direct visit returns to the detail path after sign-in. Signed-in foreign, erased, and unknown IDs use the uniform not-found state. Navigate between accounts or sign out without rendering the previous user's cached memory.
+- With the engine host stopped, Explorer shows its error and a Retry action. Retry shows current data after the host restarts.
+- Clicking a row opens `/memory/:id` over the Explorer and preserves the current tab and search.
 
 ### Implementation
 
@@ -823,20 +823,19 @@ Add Confirm and Deny actions for `contested` items, in the Explorer's Conflicts 
   `AdjudicateResult {id, effect, recorded_at}`.
 - An item that is no longer contested returns 409 with code `precondition_failed`.
 - The seeded user (APP-06) has one contested claim: "I might switch to a vegetarian diet". A held claim is listed by
-  no `query`; it is reachable by id only (`GET /api/v1/memory/{id}`), so the owner's decision in `tickets_app.md`
-  (Needs confirmation) fixes how this screen finds it.
+  no `query`; it is reachable by id via `GET /api/v1/memory/{id}`. APP-06 prints its signed-in Studio detail link.
 
 ### Acceptance Criteria
 
-- The Confirm and Deny buttons render only for items with lifecycle `contested`.
-- Each opens a confirm dialog that quotes the item's content. The dialog states "This becomes a known fact." for
-  Confirm and "This is retired and no longer shown." for Deny, and accepts an optional note of up to 500 characters.
-- While the request is pending, both buttons are disabled, and a double click sends one request (unit test).
-- Live, as the seeded user: Confirm moves the claim from Conflicts to Known facts, and the Conflicts count drops by 1.
-- Live, after `reset.py` and `seed.py`: Deny removes the claim from every tab.
-- A 409 `precondition_failed` shows "This item is no longer contested" and refetches the view.
-- Success shows a toast, "Confirmed — now a known fact" or "Denied — retired", and invalidates the `["memory"]`
-  queries.
+> **Bundle 4 implementation criteria.** For the seeded scenario, Layla opens the held claim using the Studio link emitted by #282.
+
+- Confirm and Deny render only when the engine returns a currently `contested` claim. Any listed contested claim can use the same controls. The API acts as the signed-in user and other users receive the uniform not-found result.
+- Each action opens a dialog quoting the claim and offers an optional note of at most 500 characters. Confirm says “This becomes a known fact.” Deny says “This is retired and no longer shown.”
+- Both actions are disabled while one request is in flight. A rapid double click sends one request. Concurrent actions or a retry after a lost response settle on the engine's observed state with at most one committed decision.
+- Live as Layla, Confirm makes the same claim ID appear exactly once under Known facts. The detail view reloads and the controls disappear. Conflicts keeps the actual engine list count throughout.
+- Live after reset and reseed, Deny retires the new claim so its detail read returns not-found and its claim ID appears in no memory tab. The original conversation episode remains in Conversation record.
+- A 409 `precondition_failed` shows “This item is no longer contested” and refetches. For a timeout or uncertain response, reconcile through a fresh authorized item read and list refresh before another action is offered. An engine outage is shown as an error until a fresh read is available.
+- On confirmed success, show “Confirmed — now a known fact” or “Denied — retired” and invalidate the affected user's item, provenance, and memory queries. A fresh read after Forget presents the uniform not-found state.
 
 ### Implementation
 

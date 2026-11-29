@@ -678,52 +678,23 @@ seeded user carries journey J5 and is the fallback when the LLM is unavailable.
 
 ### Acceptance Criteria
 
-- On a fresh APP-01 stack, `seed.py` exits 0. `GET /api/v1/memory/` as `layla.demo@example.com` then returns at least
-  3 `known_facts` and the superseded residence only in `conversation`. The held claim's id is printed, and
-  `GET /api/v1/memory/<id>` returns it with lifecycle `contested` (it is not listed; see Needs confirmation).
-- Running `seed.py` twice in a row yields the same section counts.
-- `reset.py` followed by `seed.py` yields the same counts as a first seed.
-- `reset.py` prints the deletion counts and the four after-checks returned by `/forget`.
-- The password comes from `DEMO_SEED_PASSWORD`. When that is unset, the password is generated and printed once, on the
-  run that registers the user.
-- No token, key or database URL is printed.
-- `tools/demo/README.md` documents both commands.
+> **Bundle 4 implementation criteria.** Use the signed-in Studio detail route for the seeded held claim. APP-06 can start before Checkpoint A.
+
+- On a fresh APP-01 (#277) stack, `seed.py` creates or signs in as `layla.demo@example.com` through the app, then exits 0. The current memory view contains at least three known facts and the former residence only under Conversation record.
+- Seed prints the local Studio link `/memory/<id>` for the held claim, using the engine receipt ID. A fresh authenticated GET as Layla verifies it is a `contested` claim. The engine's current list and search behavior for staged claims is preserved.
+- Re-running seed, including after an interrupted or uncertain write response, reuses the same operation keys and preserves item IDs and counts. Concurrent seed runs converge on one copy of the scenario. A replay after adjudication reports the claim's current state and offers a usable link only while it is still held.
+- Reset calls the authenticated app `/forget` endpoint for Layla, reports the deletion counts and all four current checks, and distinguishes known failures, unverified checks, and the no-prior-item case. A partial or uncertain reset is recoverable. A new generation starts only after an intentionally completed reset.
+- Running reset and then seed yields the same scenario with fresh IDs. Replaying a pre-reset generation leaves the erased records absent. Seed and reset serialize overlapping operations for this demo account.
+- The password comes from `DEMO_SEED_PASSWORD`. If generated, it is printed once on first successful registration. Command output keeps tokens, keys, and database URLs private.
+- `tools/demo/README.md` documents seed, reset, and how to open the held claim in Studio.
 
 ### Implementation
 
-```python
-"""Seed the demo user Layla through public interfaces only: the app's auth API and the engine's operations."""
-
-from __future__ import annotations
-
-from app.services.memory_engine import _claim_arguments, canonical_hash, memory_inspector
-from app.services.memory_slots import MULTI, SlotClassification
-
-FACTS: tuple[tuple[str, str | None, str | None], ...] = (
-    # (text, semantic slot or None, assertion mode or None)
-    ("I live in Alexandria", "residence", None),
-    ("I moved to Cairo", "residence", None),
-    ("I work at Nile Analytics", "employer", None),
-    ("I prefer morning meetings", None, None),
-    ("I might switch to a vegetarian diet", None, "hedged"),
-)
-
-
-async def write(user_id: str, position: int, text: str, slot: str | None, mode: str | None) -> str:
-    """One turn and its claim, with fixed idempotency keys so a second run replays instead of duplicating."""
-    scope, turn_id = f"/u/{user_id}/", f"seed-layla-{position}"
-    source = {"type": "external", "ref": f"app://session/{turn_id}", "span": text[:64],
-              "content_hash": canonical_hash(text), "role": "user"}
-    episode = {"scope": scope, "content": text, "source": source, "event_time": None,
-               "idempotency_key": f"episode:{turn_id}"}
-    await memory_inspector.call(user_id, "ingest_episode", episode)
-    classification = SlotClassification("single", slot) if slot else MULTI
-    arguments = _claim_arguments(scope, text, turn_id, classification)
-    if mode is not None:
-        arguments["assertion_mode"] = mode
-    result = await memory_inspector.call(user_id, "assert", arguments)
-    return str(result.get("effect") or result.get("reason_code"))
-```
+Use the local demo commands described in [the demo README](../tools/demo/README.md). Persist a
+seed-generation identifier before sending writes and reuse it for retries. Use the demo writer token for
+engine ingest and assert, and Layla's app user token for detail reads and Forget. The application verifies
+every detail request with the inspector token. A successful reset requires the observed checks and starts
+a new generation.
 
 ### Files
 
@@ -737,9 +708,9 @@ tools/demo/
 ### Verification
 
 ```bash
-uv run python tools/demo/up.py
-uv run python tools/demo/seed.py && uv run python tools/demo/seed.py   # same counts twice
-uv run python tools/demo/reset.py && uv run python tools/demo/seed.py
+uv run --project apps/api python tools/demo/up.py
+uv run --project apps/api python tools/demo/seed.py && uv run --project apps/api python tools/demo/seed.py   # same counts twice
+uv run --project apps/api python tools/demo/reset.py && uv run --project apps/api python tools/demo/seed.py
 make check
 ```
 
@@ -1115,10 +1086,8 @@ Implementation notes from the same bundle, which extend the tickets above:
   transcript that could not be cleared makes the forget incomplete; calling `POST /forget` again retries it.
 - An engine answer outside the contract is HTTP 502 `engine_response_invalid`.
 
-## Needs confirmation
+## Bundle 4 J5 discovery
 
-- **Owner decision for J5 (APP-06, WEB-08):** a held claim is not listed by any `query`, so the Conflicts tab cannot
-  discover it. The options are:
-  - the seed prints the held id, and the demo opens `/memory/<id>` directly;
-  - the app keeps the ids of held claims it wrote;
-  - an engine-side listing of pending claims, which would need its own decision record.
+Seed prints the held claim's Studio detail link, `/memory/<id>`. The signed-in app reads the claim from the
+engine by ID. The Explorer's Conflicts tab shows the engine's actual list. The epic's existing storage and
+engine API boundaries apply.
