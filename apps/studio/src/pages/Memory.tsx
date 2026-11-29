@@ -89,7 +89,11 @@ function Explorer({ userKey }: { userKey: string }) {
           type="search"
           maxLength={300}
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value.trim() !== term) setDebounced("");
+            setInput(value);
+          }}
           className="w-full max-w-lg rounded-md border border-input bg-background px-3 py-2"
         />
         {term.length === 1 && (

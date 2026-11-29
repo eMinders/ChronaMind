@@ -407,7 +407,9 @@ def test_reseeding_does_not_reopen_a_user_decision(
     else:
         del demo.artifacts[held]
     assert _run(layla, env_file, demo, "seed") == 0
-    assert f"/memory/{held}" not in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert f"/memory/{held}" not in output
+    assert ("asserted fact" if decision == "confirm" else "no longer readable") in output
     assert len(demo.writes) == write_count
 
 

@@ -13,4 +13,10 @@ The Studio build at `78110e8558f09648fe2fb3a257bda9f7596e1ee4` was exercised in 
 
 `npm run check` passed type checking, lint, formatting, and 155 tests. The targeted tests cover the 300 ms search debounce, focus and query preservation, opaque provenance and depth navigation, duplicate submit prevention, and authoritative refresh after 409 or uncertain 502 responses.
 
+## Continuation verification
+
+On a fresh local demo database, two seed runs returned the same held-claim ID, three known facts, and five conversation entries. Reset verified the old IDs, and reseeding produced a new held-claim ID with the same counts. A second consecutive reset reported zero deleted versions, empty memory, an empty export, and no recorded prior ID.
+
+The Groq chat smoke test initially missed its 20-second deadline for Berlin when the graph paused for clarification. After updating the system prompt to acknowledge personal updates directly, restarting the app and running `tools/demo/check.py` with a new user passed. The engine returned Paris as the sole current fact after the move. The Studio suite passed all 155 tests, including the repeated-search debounce case, and `npm run build` produced the production bundle.
+
 The separate [Checkpoint A report](checkpoint-a.md) documents the earlier baseline run, runner details, model settings, and prior failures. Team review of that evidence remains part of PR #317.

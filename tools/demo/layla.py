@@ -443,7 +443,13 @@ def _seed(
     if pending:
         print(f"Pending claim: {STUDIO_URL}/memory/{quote(held_id, safe='')}")
     else:
-        print("Layla has no pending demo claim. Reset and seed to show it again.")
+        if held is None:
+            print("The demo claim is no longer readable.")
+        elif held.get("lifecycle") == "asserted":
+            print("The demo claim is now an asserted fact.")
+        else:
+            print("The demo claim is readable and no longer contested.")
+        print("Reset and seed to show the pending claim again.")
 
 
 def _reset(

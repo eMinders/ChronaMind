@@ -82,16 +82,28 @@ it("waits 300 ms for a valid search and keeps the selected tab and search around
   expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
   await act(() => vi.advanceTimersByTimeAsync(1));
   await act(() => vi.advanceTimersByTimeAsync(50));
-  vi.useRealTimers();
-  const row = await screen.findByRole("button", { name: /vegetarian diet/ });
+  expect(
+    screen.getByRole("button", { name: /vegetarian diet/ }),
+  ).toBeInTheDocument();
   expect(
     calls.filter((call) => call.method === "POST").map((call) => call.json),
   ).toEqual([{ text: "veg" }]);
-  row.focus();
-  fireEvent.click(row);
+  fireEvent.change(search, { target: { value: "vege" } });
+  fireEvent.change(search, { target: { value: "veg" } });
+  await act(() => vi.advanceTimersByTimeAsync(299));
+  expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(calls.filter((call) => call.method === "POST")).toHaveLength(2);
+  vi.useRealTimers();
+  const refreshedRow = await screen.findByRole("button", {
+    name: /vegetarian diet/,
+  });
+  refreshedRow.focus();
+  fireEvent.click(refreshedRow);
   const dialog = await screen.findByRole("dialog", { name: "Memory detail" });
   fireEvent.keyDown(dialog, { key: "Escape" });
-  await waitFor(() => expect(row).toHaveFocus());
+  await waitFor(() => expect(refreshedRow).toHaveFocus());
   expect(screen.getByRole("searchbox")).toHaveValue("veg");
   expect(screen.getByRole("tab", { name: "Conflicts (1)" })).toHaveAttribute(
     "aria-selected",
