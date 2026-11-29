@@ -116,7 +116,9 @@ describe("TimeTravel", () => {
   });
 
   it("renders a slider from first marker minus 1 minute to now with hoverable marker ticks", async () => {
-    const firstAt = new Date(Date.now() - 5 * 60_000);
+    const firstAt = new Date(
+      Math.floor(Date.now() / 60_000) * 60_000 - 5 * 60_000,
+    );
     const secondAt = new Date(Date.now() - 2 * 60_000);
     recordMarker(SESSION.email, "I live in Berlin", firstAt);
     recordMarker(SESSION.email, "I moved to Paris last week", secondAt);
@@ -169,8 +171,9 @@ describe("TimeTravel", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent("I live in Berlin");
 
     await user.click(ticks[0]);
-    expect(screen.getByLabelText(/instant/i)).toHaveValue(
-      toLocalDateTimeInput(firstAt),
+    const input = screen.getByLabelText<HTMLInputElement>(/instant/i);
+    expect(new Date(input.value).getTime()).toBe(
+      new Date(toLocalDateTimeInput(firstAt)).getTime(),
     );
   });
 
