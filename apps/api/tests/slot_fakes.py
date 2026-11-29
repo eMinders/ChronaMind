@@ -13,6 +13,8 @@ from langchain_core.runnables.config import RunnableConfig
 from app.services.memory_slots import LLMSlotClassifier, SlotExtraction
 
 NONE = SlotExtraction(slot="none", temporal_status="other", subject_is_speaker=True, value="", confidence=0.99)
+#: The model's answer for a message that only asks something (#320).
+ASKED = SlotExtraction(slot="none", temporal_status="question", subject_is_speaker=True, value="", confidence=0.95)
 
 
 def current(slot: str, value: str, confidence: float = 0.95) -> SlotExtraction:

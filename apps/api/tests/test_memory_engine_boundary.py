@@ -29,7 +29,8 @@ import httpx
 import pytest
 
 from app.services.memory_engine import MemoryEngineClient, _render, canonical_hash
-from tests.slot_fakes import current, recorded_classifier
+from app.services.memory_slots import NullSlotClassifier
+from tests.slot_fakes import ASKED, current, recorded_classifier
 
 pytestmark = pytest.mark.anyio
 
@@ -198,6 +199,87 @@ async def test_only_the_newest_user_message_is_classified_and_earlier_ones_repla
         ("أنا ساكن في برلين", "multi", None),
         ("انتقلت إلى باريس", "single", "residence"),
     ]
+
+
+@pytest.mark.parametrize(("question", "reply"), [("Where do I live?", "Paris"), ("أين أسكن؟", "في باريس")])
+async def test_a_question_is_recorded_as_conversation_but_never_asserted(
+    configured, question: str, reply: str
+) -> None:  # type: ignore[no-untyped-def]
+    """#320: the question is an episode (the Conversation record), and no claim is written for it."""
+    recorder = Recorder()
+    classifier, model = recorded_classifier({question: ASKED})
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
+    await client.add(
+        "alice",
+        [{"role": "user", "content": question}, {"role": "assistant", "content": reply}],
+        session_id="s-1",
+    )
+
+    assert model.asked == [question]
+    assert recorder.operations() == ["ingest_episode", "ingest_episode"]
+    assert [body["arguments"]["content"] for _, body in recorder.requests] == [question, reply]
+
+
+async def test_a_resent_question_is_still_not_asserted_and_the_statements_around_it_are(configured) -> None:  # type: ignore[no-untyped-def]
+    """J1 of the demo: Berlin, Paris, then "Where do I live?". Every later turn resends the whole history.
+
+    The question was the newest message of its own turn and is an earlier one afterwards, where its ``assert`` would be
+    the first ever written; the client remembers it was withheld. Each statement is still asserted.
+    """
+    recorder = Recorder()
+    classifier, model = recorded_classifier(
+        {
+            "I live in Berlin": current("residence", "Berlin"),
+            "I moved to Paris last week": current("residence", "Paris"),
+            "Where do I live?": ASKED,
+            "I work at Siemens": current("employer", "Siemens"),
+        }
+    )
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
+    history: list[dict[str, str]] = []
+    for said in ("I live in Berlin", "I moved to Paris last week", "Where do I live?", "I work at Siemens"):
+        history += [{"role": "user", "content": said}, {"role": "assistant", "content": "ok"}]
+        await client.add("alice", list(history), session_id="s-1")
+
+    assert model.asked == ["I live in Berlin", "I moved to Paris last week", "Where do I live?", "I work at Siemens"]
+    asserted = {body["arguments"]["content"] for _, body in recorder.requests if body.get("operation") == "assert"}
+    assert asserted == {"I live in Berlin", "I moved to Paris last week", "I work at Siemens"}
+    episodes = {
+        body["arguments"]["content"] for _, body in recorder.requests if body.get("operation") == "ingest_episode"
+    }
+    assert "Where do I live?" in episodes
+
+
+async def test_the_withheld_question_belongs_to_its_user_and_session(configured) -> None:  # type: ignore[no-untyped-def]
+    """Control: withholding one session's question does not withhold the same words said as another user's message."""
+    recorder = Recorder()
+    classifier, _ = recorded_classifier({"Where do I live?": ASKED})
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
+    await client.add("alice", [{"role": "user", "content": "Where do I live?"}], session_id="s-1")
+    # bob's earlier message with the same words was never classified by this process: recorded multi, as before #320
+    await client.add(
+        "bob",
+        [{"role": "user", "content": "Where do I live?"}, {"role": "user", "content": "hi"}],
+        session_id="s-2",
+    )
+
+    asserted = [
+        (body["principal"], body["arguments"]["content"])
+        for _, body in recorder.requests
+        if body.get("operation") == "assert"
+    ]
+    assert ("alice", "Where do I live?") not in asserted
+    assert ("bob", "Where do I live?") in asserted
+
+
+async def test_with_the_classifier_off_a_question_is_asserted_multi_as_before(configured) -> None:  # type: ignore[no-untyped-def]
+    """The fallback is the behaviour before #320: nothing is withheld without a classifier's answer."""
+    recorder = Recorder()
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=NullSlotClassifier())
+    await client.add("alice", [{"role": "user", "content": "Where do I live?"}])
+
+    assert recorder.operations() == ["ingest_episode", "assert"]
+    assert recorder.requests[1][1]["arguments"]["cardinality"] == "multi"
 
 
 async def test_an_assistant_message_is_recorded_but_never_becomes_a_claim(configured) -> None:  # type: ignore[no-untyped-def]
