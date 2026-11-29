@@ -51,11 +51,32 @@ describe("App", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders the ChronaMind Studio placeholder route", () => {
+  it("sends a signed-out visitor from the start page to sign in, never to a public page", () => {
     render(<App />);
 
     expect(
-      screen.getByRole("heading", { name: "ChronaMind Studio" }),
+      screen.getByRole("tablist", { name: "Account" }),
+    ).toBeInTheDocument();
+    // the former public placeholder page is gone
+    expect(
+      screen.queryByText("Select a workspace view from the navigation rail."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens Chat as the start page when signed in", async () => {
+    stubApi({
+      "GET /api/v1/memory/health": json(200, { engine: "up" }),
+      "GET /api/v1/chatbot/messages": json(200, { messages: [] }),
+      "GET /api/v1/memory/": json(200, EMPTY_MEMORY_VIEW),
+    });
+    sessionStore.signIn(TEST_SESSION);
+
+    renderRoute("/", false);
+    expect(
+      await screen.findByRole("button", { name: "Send" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "Memory" }),
     ).toBeInTheDocument();
   });
 

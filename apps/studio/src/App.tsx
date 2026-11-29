@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { RequireAuth } from "@/auth/RequireAuth";
 import { AppShell } from "@/layout/AppShell";
@@ -47,16 +47,9 @@ export function AppRoutes({ devMode = import.meta.env.DEV }: AppRoutesProps) {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route element={<AppShell />}>
-          <Route
-            index
-            element={
-              <PlaceholderPage
-                title="ChronaMind Studio"
-                description="Select a workspace view from the navigation rail."
-              />
-            }
-          />
           <Route element={<RequireAuth />}>
+            {/* The start page is Chat, behind sign-in like every view but About and Login (#288). */}
+            <Route index element={<Navigate to="/chat" replace />} />
             <Route path="/chat" element={<Chat />} />
             <Route path="/memory/:id?" element={<Memory />} />
             <Route path="/time" element={<TimeTravel />} />
