@@ -1,5 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { getChanges, getTimeline, listMemory } from "@/api/memory";
+import {
+  MEMORY_LIST_LIMIT,
+  getChanges,
+  getTimeline,
+  listMemory,
+} from "@/api/memory";
 import { isFuture, toInstant } from "./timeInstant";
 
 export {
@@ -26,7 +31,7 @@ export function useTimeTravel(userKey: string, instant: Date | null) {
 
   const now = useQuery({
     queryKey: ["memory", userKey],
-    queryFn: ({ signal }) => listMemory(200, signal),
+    queryFn: ({ signal }) => listMemory(MEMORY_LIST_LIMIT, signal),
   });
 
   const diff = useQuery({
