@@ -28,12 +28,12 @@ def copy_splits(tmp_path: Path) -> tuple[Path, Path]:
 def test_repository_splits_pass_the_integrity_gate() -> None:
     report = check_integrity()
     assert report.integrity_passed, report.failure
-    assert len(report.frozen_digests) == 8
+    assert len(report.frozen_digests) == 9
     assert report.unfrozen_suites == ()
 
 
 def test_every_declared_suite_is_frozen() -> None:
-    assert len(ALL_SUITES) == 10
+    assert len(ALL_SUITES) == 11
     assert frozen_coverage() == ()
 
 

@@ -36,7 +36,7 @@ def test_all_frozen_split_yaml_files_and_freeze_list_verify_cleanly() -> None:
         assert hashlib.sha256(path.read_bytes()).hexdigest() == sha256_hex
 
 
-def test_zero_cluster_overlap_across_all_suites() -> None
+def test_zero_cluster_overlap_across_all_suites() -> None:
     splits = build_all_splits(seed=42)
     expected_keys = {
         "longmemeval": ("question_id", 100, 400, 500),
