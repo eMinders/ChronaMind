@@ -340,7 +340,10 @@ def test_context_manager_requires_exactly_one_explicit_service_source(tmp_path: 
                 pytest.fail("ambiguous service source reached adapter")
 
 
-def test_public_factory_runs_a_real_adapter_through_guarded_harness_and_persists_provenance(tmp_path: Path) -> None:
+@pytest.mark.parametrize("system", ["B1", "X-freeform"])
+def test_public_factory_runs_a_real_adapter_through_guarded_harness_and_persists_provenance(
+    tmp_path: Path, system: str
+) -> None:
     repo = tmp_path
     subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=30)
     subprocess.run(
@@ -361,7 +364,7 @@ def test_public_factory_runs_a_real_adapter_through_guarded_harness_and_persists
         timeout=30,
     )
     selected = settings()
-    configured = config("B1", selected)
+    configured = config(system, selected)
     services = FakeServices(selected)
     split = repo / "dev.json"
     split.write_bytes(b"explicit synthetic software case membership\n")
@@ -373,7 +376,7 @@ def test_public_factory_runs_a_real_adapter_through_guarded_harness_and_persists
             split_path=split,
             case_loader=lambda: (fixture_case(),),
             adapter_factory=lambda checked: cleanup.enter_context(
-                baseline_adapter(checked, selected, options_for("B1", repo), services=cast(ModelServices, services))
+                baseline_adapter(checked, selected, options_for(system, repo), services=cast(ModelServices, services))
             ),
             scorer=lambda q, r, a: ScoreResult(
                 metrics=(MetricScore(name="software_answer", value=float(a.answer == services.answer_text)),)
@@ -385,7 +388,19 @@ def test_public_factory_runs_a_real_adapter_through_guarded_harness_and_persists
     manifest = json.loads((output / "manifest.json").read_bytes())
     assert manifest["adapter_metadata"]["factory"]["assembly"] == "injected_model_services"
     assert manifest["configuration"]["adapter_configuration_sha256"] == selected.sha256()
-    assert len(services.requests) == 1
+    if system == "X-freeform":
+        row = json.loads((output / "answers.jsonl").read_bytes())
+        assert row["rendered_context"] == services.answer_text
+        assert row["evidence"][0]["evidence_turn_ids"] == []
+        assert row["usage"] == services.completion_usage.plus(services.completion_usage).model_dump(mode="json")
+        events = [json.loads(line) for line in (output / "adapter_events.jsonl").read_bytes().splitlines()]
+        (charge,) = (event for event in events if event["event"] == "freeform_reflection_retrieval")
+        assert charge["usage"] == services.completion_usage.model_dump(mode="json")
+        assert charge["latency_ms"] >= 0
+        assert manifest["adapter_metadata"]["reflection_model"] == configured.model_id
+        assert "Echo?" not in services.requests[0][1].content
+        assert "fictional café α" not in services.requests[1][1].content
+    assert len(services.requests) == (2 if system == "X-freeform" else 1)
     assert "fictional café α" in services.requests[0][1].content
     assert json.loads((output / "scores.jsonl").read_bytes())["metrics"] == [{"name": "software_answer", "value": 1.0}]
 

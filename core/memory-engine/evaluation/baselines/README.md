@@ -22,6 +22,32 @@ no utterance cannot claim source evidence. Truncation diagnostics and B1 case
 counts enter artifacts. All baselines preserve source roles, named speakers and
 timestamps. None adds P's extraction, write gate or temporal query analyzer.
 
+## X-freeform reflection (C-015)
+
+Select `system_id="X-freeform"`, `context_policy="retrieved_memory"` and the
+`REFLECTION_VERSION` exported by `evaluation.baselines.contracts`. Use the
+factory below with the normal `BaselineSettings` and `RuntimeOptions`. The
+version binds the reflection prompt and task by SHA-256. The common answer
+prompt retains its separate configuration hash.
+
+At each retrieval, the adapter fits the active user's replay history to the
+reflection model window, dropping oldest whole turns. The dated, speaker-labelled
+history and replay clock go to the configured baseline model through `ModelServices`.
+The reflection task is identical across probes. It asks for recurring patterns,
+exceptions and uncertainty in free text. Empty history skips the call, and the
+model can abstain with `NO_INSIGHT`. The answerer receives the reflection clipped
+to `B_mem`, plus the usual question, mode and target time. Source-evidence
+metrics are unavailable because the free text has no audited turn mapping.
+
+Reflections live only in the prepared retrieval result. Deletion of a raw turn,
+user reset, or clock advancement invalidates that result. A repeat retrieval
+recomputes and incurs its own charge. The harness records reflection cost and
+elapsed retrieval time separately from answering. Adapter events record input
+and output truncation counts. Manifest metadata identifies the reflection model,
+prompt digest and recomputation policy. Production uses the pinned D-01 model for
+both calls. Dev tests use injected deterministic services and establish software
+behavior only. C-015 introduces no engine storage or runtime code.
+
 ## Install and prepare local assets
 
 History fitting uses exact segmented counts when the frozen tokenizer certifies
