@@ -4,7 +4,7 @@ One-command local stack for running the FastAPI + LangGraph app together with th
 
 ## Prerequisites
 
-1. **Root application environment** (CPython 3.14):
+1. **API application environment** (CPython 3.14). From the repository root, run
    ```bash
    uv sync --locked --project apps/api
    ```

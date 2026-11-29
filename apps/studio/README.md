@@ -41,7 +41,7 @@ The web app never hand-writes an API type. `src/api/schema.d.ts` is generated fr
 (`apps/api/docs/api/openapi.json`, itself exported by `apps/api/scripts/export_openapi.py`):
 
 ```bash
-cd web
+cd apps/studio
 npm run gen:api
 ```
 
