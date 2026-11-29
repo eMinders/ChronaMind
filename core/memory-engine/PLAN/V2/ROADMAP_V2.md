@@ -227,7 +227,7 @@ criteria in its own task:
 | 14 | ~~`delete`~~ | ~~`E-037`~~ | **wired** (#207, #228, `932456d`) | `delete` is wired for Tier C with unbounded closure, two-phase ordering, 11-channel scanning, T-29 keyed-digest receipts, S-08 exclusive-turn deletion, and `E-018`'s **deletable** property runs through `Engine.call` (`tests/integration/test_type_completeness.py`, `tests/integration/test_deletion_through_cognition_db.py`); it leaves this register |
 | 15 | `export` | `A-015` | W7 tracker #79 (child not yet created) | wires `export`; export selector set asserted through `Engine.call` |
 | 16 | ~~`create_scope`~~ | ~~`E-040`~~ | **wired** (#151) | `create_scope` is wired under `namespace_owner_only` and asserted through `Engine.call` (`tests/integration/test_create_scope.py`); it leaves this register |
-| 17 | `stats` | `C-010` | W4 tracker #74 (child not yet created) | wires `stats`; `ABSTRACTION_STATS` read asserted through `Engine.call` |
+| 17 | ~~`stats`~~ | ~~`C-010`~~ | **wired** (W4-A; `Engine.call`) | complete `ABSTRACTION_STATS` ledger, CP-bound confidence, verification, expiry, staleness, and content-free identifier report asserted through the public entry point |
 | 18 | ~~`cost`~~ | ~~`E-036`~~ | **wired** (#206, #227, `cdcbc84`) | `cost` is wired for Tier B/C with per-stage `QueryCost`/`CostReport` and asserted through `Engine.call` (`tests/integration/test_cost_db.py`, `tests/integration/test_type_completeness.py`); it leaves this register |
 
 **Closure conditions for `E-039` (#97).** Criterion 5 is satisfied when, and only when:
@@ -545,7 +545,7 @@ difference between a research contribution and a demo.
 
 | ID | Task | Notes | Effort |
 |---|---|---|---|
-| `C-010` | **Abstraction artifact** per `ARCHITECTURE_V2.md` §7 + `STATISTICS.md` §2.3: three-state ledger, coverage, refutation attempts, CP-bound confidence, verification split id, expiry | No counter-set requirement | L |
+| `C-010` | **Abstraction artifact** per `ARCHITECTURE_V2.md` §7 + `STATISTICS.md` §2.3: three-state ledger, coverage, refutation attempts, CP-bound confidence, verification split id, expiry | **Complete in W4-A:** public `stats` exposes the schema-backed ledger, evidence-generation and counter-search metadata, verification pinning, expiry, derived staleness, and readable ids without content. No counter-set requirement | L |
 | `C-011` | **Generative-process suite** (`own_P`): latent rule → event stream → probes; the rule is ground truth and never shown | Script-first, seeded, deterministic | L |
 | `C-012` | **Null suite** (no planted pattern) | Measures confabulation directly. **Not started**: `evaluation/suites/admission_calibration.py` is a Monte-Carlo self-check of the admission rule, not this, and gate `G4` is not claimed (`V2-D114`) | M |
 | `SD-001` | **`abstraction_metrics` module** (was `C-013`): `precision`, `recall`, `coverage`, `refutation_attempts`, `FAR_τ`, Brier, reliability, each with a reference implementation checked against hand-computed values | Mirrors `evaluation/stats/` rigour. **Draft landed early** (`evaluation/stats/abstraction_metrics.py`, `V2-D114`): the three-state metrics and their references exist; W4 owes `precision@verified` against a base rate, per-facet reliability, and the §10 hand-computed constants | L |

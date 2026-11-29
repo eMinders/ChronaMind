@@ -65,6 +65,12 @@ Change         { outcome: added|removed|changed, previous: id[], current: id[] }
 Receipt        { id, effect, recorded_at }     # content-free
 PurgeReceipt   { purged_episodes, retained_as_evidence, recorded_at }   # content-free: counts and the clock only
 OutcomeStats   { procedure_id, successes, failures, last_used_at, mean_cost }   # content-free: counters, clock, cost
+Stats          { artifact_id, kind, lifecycle, verification, support_count, counter_count, undetermined_count,
+                 opportunity_count, coverage, evidence_generation, counter_absence_basis, refutation_attempts,
+                 confidence, confidence_method_id, expires_at, closed_over_hash, support_ids, counter_ids,
+                 derivation_sources, verified_on, held_out_split_id, negative_control_slice_id, windows_disjoint,
+                 artifact_pinning_status, pinning_label, verified_support_ids, verified_held_out_ids, staleness,
+                 outcomes? }                                               # ids and statistics only, never content
 Precondition   { op: 'scope_within', scope: str }                      # the request's scope lies in this subtree
              | { op: 'exists'|'absent', match: { kind?, lifecycle?, facet?, predicate? } }   # 1-4 keys; E-030
                                                  # a procedure's preconditions are a conjunction; [] = always applicable
@@ -520,9 +526,12 @@ collision). The association degree cap returns `resource_limit`. A concurrent tr
 
 ### 4.11 Observe
 
-**`stats(ctx, artifact_id) → Stats`** returns counts, coverage, refutation attempts, verification status and the
-*ids* of support and counter items. Item **content** is returned only if the caller could read it through
-`query`. **`cost(ctx, window) → CostReport`** returns per-stage latency (`latency_ms`), candidate counts
+**`stats(ctx, artifact_id) → Stats`** returns the complete abstraction ledger, including the three-state counts,
+coverage, evidence generation, counter-search basis, refutation attempts, CP-bound confidence and method, expiry,
+verification split metadata, derived staleness, and readable lineage ids. For procedures it also returns outcome
+statistics. Item **content** is never returned. Each identifier is limited to rows visible to the caller through the
+same RLS boundary used by the public read path. **`cost(ctx, window) → CostReport`** returns per-stage latency
+(`latency_ms`), candidate counts
 (`candidates_in`, `candidates_out`, with documented unit per stage), context-budget token counts
 (`tokens_considered`, `tokens_rendered`) and charged usage (`charged_calls`, `input_tokens`, `output_tokens`,
 `embedding_tokens`, `cost_usd`, all zero when zero charged calls occurred) for the caller's own retrieval activity
