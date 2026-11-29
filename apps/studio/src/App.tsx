@@ -4,9 +4,12 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { RequireAuth } from "@/auth/RequireAuth";
 import { AppShell } from "@/layout/AppShell";
+import { About } from "@/pages/About";
 import { Chat } from "@/pages/Chat";
-import { Login } from "@/pages/Login";
 import { DevComponents } from "@/pages/DevComponents";
+import { Forget } from "@/pages/Forget";
+import { Login } from "@/pages/Login";
+import { TimeTravel } from "@/pages/TimeTravel";
 
 function createQueryClient() {
   return new QueryClient({
@@ -63,24 +66,8 @@ export function AppRoutes({ devMode = import.meta.env.DEV }: AppRoutesProps) {
                 />
               }
             />
-            <Route
-              path="/time"
-              element={
-                <PlaceholderPage
-                  title="Time Travel"
-                  description="Belief-time inspection arrives in WEB-09."
-                />
-              }
-            />
-            <Route
-              path="/forget"
-              element={
-                <PlaceholderPage
-                  title="Forget"
-                  description="Erasure and verification receipt arrive in WEB-10."
-                />
-              }
-            />
+            <Route path="/time" element={<TimeTravel />} />
+            <Route path="/forget" element={<Forget />} />
             <Route
               path="/memory/:id"
               element={
@@ -91,15 +78,7 @@ export function AppRoutes({ devMode = import.meta.env.DEV }: AppRoutesProps) {
               }
             />
           </Route>
-          <Route
-            path="/about"
-            element={
-              <PlaceholderPage
-                title="Evidence"
-                description="Architecture, status legend, and measured results arrive in WEB-11."
-              />
-            }
-          />
+          <Route path="/about" element={<About />} />
           {devMode ? (
             <Route path="/dev/components" element={<DevComponents />} />
           ) : null}

@@ -45,13 +45,24 @@ export function getProvenance(id: string, depth = 1): Promise<ProvenanceOut> {
 }
 
 /** `at` is an ISO-8601 instant with an offset; `+` must be URL-encoded. */
-export function getTimeline(at: string): Promise<TimelineView> {
-  return request<TimelineView>(`${BASE}/timeline?at=${encodeURIComponent(at)}`);
+export function getTimeline(
+  at: string,
+  signal?: AbortSignal,
+): Promise<TimelineView> {
+  return request<TimelineView>(
+    `${BASE}/timeline?at=${encodeURIComponent(at)}`,
+    { signal },
+  );
 }
 
-export function getChanges(start: string, end: string): Promise<ChangesView> {
+export function getChanges(
+  start: string,
+  end: string,
+  signal?: AbortSignal,
+): Promise<ChangesView> {
   return request<ChangesView>(
     `${BASE}/changes?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    { signal },
   );
 }
 

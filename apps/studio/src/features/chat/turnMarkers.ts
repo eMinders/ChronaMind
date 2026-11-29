@@ -41,3 +41,11 @@ export function recordMarker(
   }
   return markers;
 }
+
+export function clearMarkers(userKey: string): void {
+  try {
+    sessionStorage.removeItem(key(userKey));
+  } catch {
+    // Storage blocked: nothing to clear in this tab.
+  }
+}
