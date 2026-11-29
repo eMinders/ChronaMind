@@ -9,7 +9,7 @@
 
 ## 1. Frozen Split Files Summary (`research/benchmarks/splits/*.yaml`)
 
-All seven split files are serialized in canonical, deterministic YAML 1.2 (strict JSON subset, UTF-8, LF line endings, sorted keys) and verified by `python -m research.benchmarks.splits.freeze`.
+All eight split files are serialized in canonical, deterministic YAML 1.2 (strict JSON subset, UTF-8, LF line endings, sorted keys) and verified by `python -m research.benchmarks.splits.freeze`.
 
 | Split File | Suite IDs Covered | Cluster Key | Split Seed | Generator Seeds (`dev` / `test`) | `dev` Clusters | `test` Clusters | Total Clusters | Overlap (`dev ∩ test`) | Split Payload SHA-256 | Split File SHA-256 |
 |---|---|---|---:|---|---:|---:|---:|---|---|---|
@@ -22,6 +22,14 @@ All seven split files are serialized in canonical, deterministic YAML 1.2 (stric
 | [`own_C.yaml`](own_C.yaml) | `C` | `scenario_id` | `42` | `102501` / `202501` | `20` | `50` | `70` | `0` (`∅`) | `e09af4555a4a53d4af1066ad83c74610b79cf62c6ad5ac53dd74050e893d853f` | `45ffda4b43df509af8b2a09faa53c40b7886440603bc0a3d0dc75c2d5fcadfed` |
 
 ---
+
+## C-011 extension
+
+| Split | Seeds (dev / test) | Scenario clusters (dev / test) | Split payload SHA-256 | Split file SHA-256 |
+|---|---|---|---|---|
+| [own_P.yaml](own_P.yaml) | 101101 / 201101 | 20 / 50 | `aacfa2e43c94213b334ee66a8e4ee1c2a1c843a4a87392138356952bf84fe22b` | `8588e3bd7d9e65e5dfc5020dff7890dfbd69373e4d1a9729ac78deea0bbbc564` |
+
+The [own_P manifest](../own_P/MANIFEST.txt) binds the dev source to `c7fe0c6f9169e55fefaba0cb20c4fadf7c581da0c9930d627b2f2ec0b4e72347` and the test source to `f58516dc4b7f80f71313e0da1683cf44537bac9f33519d5fd6ab68271347b759`. Test evaluation requires G-TS.
 
 ## 2. Bound Source Dataset Manifests & File SHA-256 Digests
 
