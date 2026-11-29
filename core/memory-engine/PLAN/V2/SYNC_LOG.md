@@ -192,7 +192,7 @@ tracker and from test runs at `main` @ `998558f`.
 
 | Defect in r4 | Resolution |
 |---|---|
-| W4 reported as 17 tasks in `TRANSITION_AUDIT.md` §4 | 16. `C-013` is a retired alias of `SD-001`. The total of 88 holds |
+| W4 was previously reported as 17 tasks | The historical r4.1 correction to 16 was valid for the earlier scope. Current W4 is 18 because approved `V2-D88`/`V2-D92` added `UM-016` and `SD-009`; current roadmap total is 90 |
 | "1252 passed" | 1252 is the number of tests *selected* by `-m 'not integration'`; the run gives 1234 passed, 18 skipped. The full CI scope gives 1374 passed, 21 skipped, 1395 collected. Each figure is tied to its command in `TRANSITION_AUDIT.md` §1.1 |
 | Issue footers called the 1252 tests "the regression wall" and `PLAN/V2/` "authoritative" | Footers of #50–#80 and the deliverable in #51 were edited, each with a visible *Correction (r4.1)* note |
 | "66 issues, 24 open" | 33 open = 24 task issues + 7 trackers + 2 retained v1 issues |
@@ -406,3 +406,9 @@ Details: `audits/PRE_W1_INDEPENDENT_AUDIT.md` and the five companion reports (RE
 | Invariants | every v1 ledger row `ENFORCED`; `STATUS_AUDIT.md` 0 `claimed-unverified`, no discrepancies |
 | Deleted | 9 files (stale proposal draft, contradictory blueprint, ad assets, unwired templates, unreferenced how-to) |
 | W1 | **Not started.** Seven unauthorized W1 PRs (#101-#104, #106-#108) left unmerged and unmodified |
+
+## 17. r4.3: W4 preparation and scope reconciliation
+
+The W4 task table was audited against the current repository. `UM-016` and `SD-009` are official W4 tasks because `V2-D88` and `V2-D92` explicitly assign them to W4 and the roadmap already lists them. The current scope is 18 W4 tasks and 90 roadmap tasks. The detailed preparation record is [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md).
+
+Preparation changed planning documents and the W4 tracker specification only. It did not implement W4 behavior, open implementation PRs, alter Tier-A guarantees, or change the approved statistical estimands.

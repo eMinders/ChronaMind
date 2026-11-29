@@ -40,9 +40,8 @@ only through additive headers**. `validation/document_hashes.txt` stays valid.
   implementation plan ([`APPROVAL.md`](APPROVAL.md)). PR #49 (`RL-070`) was fixed and merged
   (`394dcf2`). `PLAN/V2/` was committed to `main`. No roadmap work has started.
   See [`SYNC_LOG.md`](SYNC_LOG.md) §9.
-- **r4.1** — reporting corrections: W4 = 16 tasks (total 88); test figures reconciled
-  per scope; open-issue breakdown 24 + 7 + 2 = 33; status confirmed **Proposed**; open PR #49
-  reviewed and held. See [`TRANSITION_AUDIT.md`](TRANSITION_AUDIT.md) §7–§8.
+- **r4.1** — reporting corrections: the then-current W4 scope was recorded as 16 tasks and the total as 88; test figures reconciled per scope.
+- **r4.3** — W4 scope reconciliation: `UM-016` and `SD-009` are confirmed as official V2-D88/V2-D92 tasks. Current W4 scope is 18 tasks and the roadmap total is 90. See [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md), [`TRACEABILITY_REPORT.md`](TRACEABILITY_REPORT.md), and [`TRANSITION_AUDIT.md`](TRANSITION_AUDIT.md).
 - **r4** — backlog transition: 31 issues created (#50–#80), all 35 v1 issues mapped and
   dispositioned without closing or rewriting any of them. See
   [`TRANSITION_AUDIT.md`](TRANSITION_AUDIT.md) and
@@ -85,7 +84,7 @@ than a store of its own**.
 | 8 | [`DECISIONS_V2.md`](DECISIONS_V2.md) | `V2-D01`–`V2-D58`, with explicit supersessions of v1 decisions and of r1's own defects; §5 records the r7 blocker resolutions. |
 | 9 | [`SYNC_LOG.md`](SYNC_LOG.md) | The r1→r2→r3 audit: what was checked, what broke, what changed, and what remains inconsistent. |
 | 10 | [`TRANSITION_AUDIT.md`](TRANSITION_AUDIT.md) | v1→V2 backlog transition: the old→new issue mapping, dispositions, and the document-drift findings. |
-| 11 | [`TRACEABILITY_REPORT.md`](TRACEABILITY_REPORT.md) | Proof that all 88 roadmap tasks are mapped, dependency order is verified, and the backlog is ready for W0/W0b. |
+| 11 | [`TRACEABILITY_REPORT.md`](TRACEABILITY_REPORT.md) | Proof that all 90 roadmap tasks are mapped, dependency order is verified, and the backlog is ready for implementation preparation. |
 | 12 | [`APPROVAL.md`](APPROVAL.md) | Formal approval record: approver, date, scope, and what approval does **not** authorise (roadmap implementation). |
 | 13 | [`API_V2.md`](API_V2.md) | The frozen public API surface (`MA-012`, `MA-015`): 29 operations, tier matrix with admin role and conditions, signatures and errors. Executable form: `custom_memory_engine.api.contract`. |
 | 14 | [`audits/R7_RESOLUTION_REPORT.md`](audits/R7_RESOLUTION_REPORT.md) | *(historical)* r7: how B-01–B-09 were resolved, what is verified, what remains W1 integration, and #46/#47 completion evidence. The r6 audit documents in `audits/` are preserved history. |
@@ -98,6 +97,7 @@ than a store of its own**.
 | 21 | [`audits/PRE_W1_REFACTORING_REPORT.md`](audits/PRE_W1_REFACTORING_REPORT.md) | **r10, current.** Refactoring, deletions (with reasons and reference checks), CI changes, plan and record updates. |
 | 22 | [`audits/PROJECT_OWNER_REVIEW_SUMMARY.md`](audits/PROJECT_OWNER_REVIEW_SUMMARY.md) | **r10, current.** AI-assisted review on the Project Owner's behalf (not a human peer review): decisions `V2-D54`-`V2-D56`, risks removed, limitations, items for the Owner. |
 | 23 | [`audits/W1_READINESS_REPORT.md`](audits/W1_READINESS_REPORT.md) | **r10, current.** Gates, the executable requirements binding every W1 task, open (unauthorized) W1 PRs, recommended order. W1 has not started. |
+| 24 | [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md) | **r4.3, current.** W4 task audit, reuse decisions, dependencies, planned issue breakdown, and verification requirements. |
 | 24 | [`audits/FINAL_PRE_W1_VERIFICATION.md`](audits/FINAL_PRE_W1_VERIFICATION.md) | **r10, current.** Fresh-clone verification procedure and results on the final `main`. |
 
 ---
