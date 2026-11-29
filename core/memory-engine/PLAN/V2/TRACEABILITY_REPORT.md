@@ -1,9 +1,8 @@
 # V2 Traceability Report — Backlog Transition
 
 **Date:** 2026-10-31 · **Companion:** [`TRANSITION_AUDIT.md`](TRANSITION_AUDIT.md)
-**Revision:** r4.2. V2 approved as the canonical plan ([`APPROVAL.md`](APPROVAL.md)); PR #49 merged.
-r4.1 counts were re-verified against the live tracker and test runs; corrections are listed in
-[`TRANSITION_AUDIT.md`](TRANSITION_AUDIT.md) §7, and the r4.2 changes in §9.
+**Revision:** r4.3. V2 approved as the canonical plan ([`APPROVAL.md`](APPROVAL.md)); PR #49 merged.
+The W4 scope was reconciled after `UM-016` and `SD-009` were confirmed as official V2-D88/V2-D92 additions. The current counts and correction record are in [`TRANSITION_AUDIT.md`](TRANSITION_AUDIT.md) §17.
 **Purpose:** prove that every V2 roadmap task has an issue or a stated reason it does
 not, that no v1 work was lost, and that the backlog is executable in the intended order.
 
@@ -12,13 +11,13 @@ not, that no v1 work was lost, and that the backlog is executable in the intende
 ## 1. Coverage: every roadmap task accounted for
 
 > **r9 note (2026-11-01).** `E-039` (public API entry point, W1, issue #97) was added after this report, found
-> by `MA-017`'s coverage check (`V2-D52`); the roadmap now has 89 tasks. This report is otherwise kept as written.
+> by `MA-017`'s coverage check (`V2-D52`). The current roadmap count is reconciled below.
 
-`ROADMAP_V2.md` contains **88 tasks** across 10 waves. Every one is mapped below.
+`ROADMAP_V2.md` contains **90 tasks** across 10 waves. Every one is mapped below.
 Counts were extracted mechanically from the roadmap's task tables, not counted by hand.
-Per-wave sum: 4 + 9 + 11 + 7 + 9 + **16** + 13 + 6 + 8 + 5 = **88**. *(r4.1: `TRANSITION_AUDIT.md`
-§4 said W4 had 17, which was wrong; this table already said 16. The roadmap has 91 unique
-task **ids**, which is 88 tasks plus 3 retired aliases: `C-013`→`SD-001`, `C-024`→`UM-010`–`UM-014`,
+Per-wave sum: 4 + 9 + 11 + 7 + 9 + **18** + 13 + 6 + 8 + 5 = **90**. *(r4.1: `TRANSITION_AUDIT.md`
+The earlier 16-task count predates the approved `V2-D88` and `V2-D92` additions. The roadmap has 93 unique
+task **ids**, which is 90 tasks plus 3 retired aliases: `C-013`→`SD-001`, `C-024`→`UM-010`–`UM-014`,
 `R-014`→`E-037`.)*
 
 | Wave | Tasks | Individual issues | Tracker | Unmapped |
@@ -28,12 +27,12 @@ task **ids**, which is 88 tasks plus 3 retired aliases: `C-013`→`SD-001`, `C-0
 | W1 | 11 (`E-010`–`E-020`) | #61–#71 | — | **0** |
 | W2 | 7 (`E-021`–`E-027`) | — | #72 | **0** |
 | W3 | 9 (`E-030`–`E-038`) | — | #73 | **0** |
-| W4 | 16 | — | #74 | **0** |
+| W4 | 18 | — | #74 | **0** |
 | W5 | 13 | — | #75 | **0** |
 | W6 | 6 | — | #76 | **0** |
 | W7 | 8 | — | #79 | **0** |
 | W8 | 5 | — | #80 | **0** |
-| **Total** | **88** | **24** | **7** | **0** |
+| **Total** | **90** | **24** | **7** | **0** |
 
 ### 1.1 Why 24 individual issues and 7 trackers (the deliberate trade-off)
 
@@ -58,7 +57,7 @@ intent, and the exit gate that must be demonstrated before the next wave starts.
 
 ### 2.1 Unmapped roadmap tasks
 
-**None.** All 88 map to an issue (24) or a tracker (64).
+**None.** All 90 map to an issue (24) or a tracker (66). The 18 W4 tasks are grouped under tracker #74 and detailed in [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md).
 
 ### 2.2 Tasks that intentionally have no issue
 

@@ -167,7 +167,7 @@ the *work* is tracked under V2 tasks and the *absence* is recorded here for trac
 ## 4. V2 issue backlog created
 
 **31 new issues**, made up of **24 individual task issues** (W0, W0b, W1) and **7 wave trackers**
-(W2–W8). Together they cover all **88** roadmap tasks. Milestones W0–W8 created
+(W2–W8). Together they cover all **90** roadmap tasks. Milestones W0–W8 created
 (#9–#18 of the milestone sequence).
 
 | Wave | Issues | Coverage |
@@ -177,7 +177,7 @@ the *work* is tracked under V2 tasks and the *absence* is recorded here for trac
 | W1 | #61–#71 (`E-010`–`E-020`) | all 11 W1 tasks |
 | W2 | #72 tracker | 7 tasks (`E-021`–`E-027`) listed in the tracker |
 | W3 | #73 tracker (+ #46) | 9 tasks (`E-030`–`E-038`) |
-| W4 | #74 tracker (+ #14, #17, #22, #30, #31) | **16** tasks (`C-010`…`UM-003`) — *r4 said 17; corrected in r4.1, see §7* |
+| W4 | #74 tracker (+ #14, #17, #22, #30, #31) | **18** tasks (`C-010`…`SD-009`), including official additions `UM-016` and `SD-009` from `V2-D88` and `V2-D92` |
 | W5 | #75 tracker | 13 tasks (`C-020`…`UM-015`) |
 | W6 | #76 tracker | 6 tasks (`C-030`, `R-010`–`R-015`) |
 | W7 | #79 tracker | 8 tasks (`A-010`–`A-017`) |
@@ -229,8 +229,8 @@ marked *r4 said …*, and are not silently overwritten.
 
 | # | r4 statement | Verified value | Source of truth |
 |---|---|---|---|
-| 1 | W4 has "17 tasks" | **16** | `ROADMAP_V2.md` §7 task-table rows. The 17th id in the section text is `C-013`, a **retired alias** of `SD-001` and not a task. Tracker #74 lists exactly the 16 |
-| 2 | Total tasks implicitly 89 (4+9+11+7+9+17+13+6+8+5) | **88** (4+9+11+7+9+16+13+6+8+5) | Same extraction. The "91 task IDs" in r3 `SYNC_LOG.md` counts unique ids, including the 3 retired aliases `C-013`→`SD-001`, `C-024`→`UM-010`…`UM-014`, `R-014`→`E-037` |
+| 1 | W4 was previously counted as 16 tasks | **18** | `UM-016` and `SD-009` are official additions already present in `ROADMAP_V2.md` §7 and required by `V2-D88` and `V2-D92`. The former 16-task count is retained as historical r4.1 context |
+| 2 | Total tasks omitted the two approved W4 additions | **90** (4+9+11+7+9+18+13+6+8+5) | Mechanical extraction from the current roadmap. The roadmap has 93 unique task IDs, including the 3 retired aliases `C-013`→`SD-001`, `C-024`→`UM-010`…`UM-014`, and `R-014`→`E-037` |
 | 3 | "1252 passed" (§1, §5; `TRACEABILITY_REPORT.md` §4, §7) | 1252 is the **selected** count. Result: **1234 passed, 18 skipped, 143 deselected** | §1.1 |
 | 4 | "1252-test suite is the Tier-A regression wall" (footer of issues #50–#80; #51 deliverable) | The wall is the **full CI-scope suite**: 1395 collected, 1374 passed, 21 skipped | §1.1. Issue bodies were edited with a visible *Correction (r4.1)* note, and GitHub keeps their edit history |
 | 5 | `TRACEABILITY_REPORT.md` §7: "66 issues, 24 open" | **66 issues, 33 open, 33 closed** | `gh issue list --state all` (see breakdown below) |
@@ -325,3 +325,11 @@ against `cp_bounds.output.txt`.
 - W0b: ready after G0.
 - W1: not ready, because of the `MA-011` fail-first test, the `MA-016` M3 specification,
   and #47's `app_role`.
+
+## 17. r4.3: W4 scope reconciliation and implementation preparation
+
+The current `ROADMAP_V2.md` §7 table contains 18 W4 rows. `UM-016` is the linguistic-realism instrument required by `V2-D88`, and `SD-009` is the sparsity-calibration instrument required by `V2-D92`. Both decisions explicitly place the work in W4. They are official scope, not optional follow-up work.
+
+The previous 16-task count came from the earlier tracker and was not updated when those approved additions landed. The corrected current totals are **18 W4 tasks** and **90 roadmap tasks**. The three retired aliases remain aliases and are excluded from task totals.
+
+The detailed code audit, reuse decisions, dependency graph, planned child-issue breakdown, acceptance criteria, and verification commands are in [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md). No W4 implementation or implementation PR has started as part of this preparation.

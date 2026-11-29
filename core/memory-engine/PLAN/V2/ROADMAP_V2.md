@@ -538,6 +538,8 @@ journal (`V2-D122`), and the hardening that three independent reviews then produ
 
 ## 7. W4 — Measurement instruments (build the ruler first)
 
+**Current scope count: 18 tasks.** `UM-016` and `SD-009` are official W4 tasks recorded by `V2-D88` and `V2-D92`. The earlier 16-task count predates those approved additions. See [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md) for the implementation-preparation audit and issue breakdown.
+
 Two instruments, both before the capabilities they measure. This asymmetry is the
 difference between a research contribution and a demo.
 
