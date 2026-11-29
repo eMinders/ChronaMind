@@ -104,6 +104,18 @@ from research.benchmarks.own_T.generator import (
 from research.benchmarks.own_T.generator import (
     generate_suite_t,
 )
+from research.benchmarks.own_U.generator import (
+    DEFAULT_DEV_SEED as OWN_U_DEV_SEED,
+)
+from research.benchmarks.own_U.generator import (
+    DEFAULT_TEST_SEED as OWN_U_TEST_SEED,
+)
+from research.benchmarks.own_U.generator import (
+    MANIFEST_PATH as OWN_U_MANIFEST_PATH,
+)
+from research.benchmarks.own_U.generator import (
+    generate_suite_u,
+)
 
 logger = structlog.get_logger(__name__)
 console = Console()
@@ -112,7 +124,7 @@ SPLITS_DIR = Path(__file__).resolve().parent
 FREEZE_LIST_PATH = SPLITS_DIR / "FREEZE_LIST.md"
 DEFAULT_SPLIT_SEED = 42
 
-SplitSuiteFamily = Literal["LongMemEval", "LoCoMo", "T", "G", "D", "I", "C", "P"]
+SplitSuiteFamily = Literal["LongMemEval", "LoCoMo", "T", "G", "D", "I", "C", "P", "U"]
 ClusterKey = Literal["question_id", "conversation_id", "scenario_id"]
 
 SPLIT_FILENAMES: dict[str, str] = {
@@ -124,6 +136,7 @@ SPLIT_FILENAMES: dict[str, str] = {
     "own_I": "own_I.yaml",
     "own_C": "own_C.yaml",
     "own_P": "own_P.yaml",
+    "own_U": "own_U.yaml",
 }
 
 
@@ -508,7 +521,7 @@ def build_locomo_split(seed: int = DEFAULT_SPLIT_SEED) -> FrozenSuiteSplit:
 
 
 def build_own_suite_split(
-    suite_family: Literal["T", "G", "D", "I", "C", "P"],
+    suite_family: Literal["T", "G", "D", "I", "C", "P", "U"],
     seed: int = DEFAULT_SPLIT_SEED,
 ) -> FrozenSuiteSplit:
     """Build and verify the scenario-level split and SHA-256 scenario digests for an Own Suite."""
@@ -590,6 +603,33 @@ def build_own_suite_split(
                 "scenarios": test_ds.scenario_count,
                 "total_probes": test_ds.total_probes,
                 "expected_total_exposures": test_ds.expected_total_exposures,
+            },
+        }
+    elif suite_family == "U":
+        dev_ds = generate_suite_u("dev")
+        test_ds = generate_suite_u("test")
+        manifest = _read_manifest_file(OWN_U_MANIFEST_PATH)
+        dev_seed, test_seed = OWN_U_DEV_SEED, OWN_U_TEST_SEED
+        strata_counts = {
+            "dev": {
+                "scenarios": dev_ds.scenario_count,
+                "events": sum(len(scenario.events) for scenario in dev_ds.scenarios),
+                "change_points": sum(
+                    sum(item.is_change_point for item in scenario.oracle_events) for scenario in dev_ds.scenarios
+                ),
+                "noise_consistent": dev_ds.noise_counts["consistent"],
+                "noise_inconsistent": dev_ds.noise_counts["inconsistent"],
+                "noise_evolving": dev_ds.noise_counts["evolving"],
+            },
+            "test": {
+                "scenarios": test_ds.scenario_count,
+                "events": sum(len(scenario.events) for scenario in test_ds.scenarios),
+                "change_points": sum(
+                    sum(item.is_change_point for item in scenario.oracle_events) for scenario in test_ds.scenarios
+                ),
+                "noise_consistent": test_ds.noise_counts["consistent"],
+                "noise_inconsistent": test_ds.noise_counts["inconsistent"],
+                "noise_evolving": test_ds.noise_counts["evolving"],
             },
         }
     elif suite_family == "C":
@@ -700,6 +740,7 @@ def build_all_splits(seed: int = DEFAULT_SPLIT_SEED) -> dict[str, FrozenSuiteSpl
         "own_I": build_own_suite_split("I", seed=seed),
         "own_C": build_own_suite_split("C", seed=seed),
         "own_P": build_own_suite_split("P", seed=seed),
+        "own_U": build_own_suite_split("U", seed=seed),
     }
 
 
@@ -722,7 +763,7 @@ def split_path_for_suite(suite_id: SuiteId, splits_dir: Path = SPLITS_DIR) -> Pa
         return splits_dir / SPLIT_FILENAMES["longmemeval"]
     if suite_id == "LoCoMo":
         return splits_dir / SPLIT_FILENAMES["locomo"]
-    if suite_id in ("T", "G", "D", "I", "C", "P"):
+    if suite_id in ("T", "G", "D", "I", "C", "P", "U"):
         return splits_dir / SPLIT_FILENAMES[f"own_{suite_id}"]
     raise ValueError(f"unsupported_suite_id: {suite_id}")
 
