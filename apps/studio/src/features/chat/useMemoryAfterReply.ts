@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { listMemory } from "@/api/memory";
+import { MEMORY_LIST_LIMIT, listMemory } from "@/api/memory";
 import {
   POLL_INTERVAL_MS,
   POLL_WINDOW_MS,
@@ -20,7 +20,7 @@ export function useMemoryAfterReply(userKey: string, replyCount: number) {
   const [pollWindow, setPollWindow] = useState(0);
   const query = useQuery({
     queryKey: ["memory", userKey],
-    queryFn: ({ signal }) => listMemory(200, signal),
+    queryFn: ({ signal }) => listMemory(MEMORY_LIST_LIMIT, signal),
     refetchInterval: poll?.polling ? POLL_INTERVAL_MS : false,
   });
 

@@ -4,7 +4,7 @@ import { useId, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import { messageFor } from "@/api/errors";
-import { listMemory } from "@/api/memory";
+import { MEMORY_LIST_LIMIT, listMemory } from "@/api/memory";
 import { useAuth, type AuthSession } from "@/auth/context";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -32,7 +32,7 @@ function ForgetScreen({ session }: { session: AuthSession }) {
 
   const memoryQuery = useQuery({
     queryKey: ["memory", session.email],
-    queryFn: ({ signal }) => listMemory(200, signal),
+    queryFn: ({ signal }) => listMemory(MEMORY_LIST_LIMIT, signal),
   });
 
   const forget = useForget(session.email, () => setTyped(""));

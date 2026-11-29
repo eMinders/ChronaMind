@@ -14,6 +14,8 @@ import type {
   TimelineView,
 } from "./types";
 
+export const MEMORY_LIST_LIMIT = 500;
+
 const BASE = "/api/v1/memory";
 
 export function getMemoryHealth(signal?: AbortSignal): Promise<EngineHealth> {
@@ -27,20 +29,34 @@ export function listMemory(
   return request<MemoryView>(`${BASE}/?limit=${limit}`, { signal });
 }
 
-export function searchMemory(text: string): Promise<MemoryView> {
+export function searchMemory(
+  text: string,
+  signal?: AbortSignal,
+): Promise<MemoryView> {
   return request<MemoryView>(`${BASE}/search`, {
     method: "POST",
     json: { text },
+    signal,
   });
 }
 
-export function getMemoryItem(id: string): Promise<MemoryItemResponse> {
-  return request<MemoryItemResponse>(`${BASE}/${encodeURIComponent(id)}`);
+export function getMemoryItem(
+  id: string,
+  signal?: AbortSignal,
+): Promise<MemoryItemResponse> {
+  return request<MemoryItemResponse>(`${BASE}/${encodeURIComponent(id)}`, {
+    signal,
+  });
 }
 
-export function getProvenance(id: string, depth = 1): Promise<ProvenanceOut> {
+export function getProvenance(
+  id: string,
+  depth = 1,
+  signal?: AbortSignal,
+): Promise<ProvenanceOut> {
   return request<ProvenanceOut>(
     `${BASE}/${encodeURIComponent(id)}/provenance?depth=${depth}`,
+    { signal },
   );
 }
 

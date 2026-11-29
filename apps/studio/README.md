@@ -76,6 +76,12 @@ signed-in call ends the session; a 401 from the login form ("Incorrect email or 
   for at most 15 s (`src/features/chat/memoryPolling.ts`), because the app writes memory a few seconds _after_ it
   answers. The send time of each message is kept for Time Travel (`turnMarkers.ts`).
 
+## Memory Explorer
+
+Open **Memory** to browse five categories and search the signed-in user's memory. The Chat memory panel and Explorer share the current list. The Explorer limits that list to 500 results and sends search terms of 2–300 characters to the memory API.
+
+Open a row to inspect its lifecycle and provenance. Escape closes the drawer and returns focus to its opener. The drawer can also open from a signed-in link. Layla's seed command prints the link to her held claim. For contested claims, Confirm makes the claim a known fact and Deny retires it. After an uncertain response, the drawer reads the current item before allowing another decision.
+
 ## Quality Gates
 
 Run every gate in order (`tsc -b --noEmit`, `eslint .`, `prettier --check .`, `vitest run`):

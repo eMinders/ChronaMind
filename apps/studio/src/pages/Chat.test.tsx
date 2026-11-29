@@ -241,8 +241,10 @@ describe("The memory panel", () => {
     expect(await screen.findByText("Got it, Paris.")).toBeInTheDocument();
   });
 
-  it("clicking a memory opens its detail page", async () => {
-    chatApi();
+  it("clicking a memory opens its detail drawer", async () => {
+    chatApi({
+      ["GET /api/v1/memory/" + BERLIN_FACT.id]: json(200, BERLIN_FACT),
+    });
     renderChat();
     const panel = await screen.findByRole("region", { name: "Memory" });
 
@@ -252,7 +254,9 @@ describe("The memory panel", () => {
     await userEvent.setup().click(within(facts).getByTestId("memory-item"));
 
     expect(
-      await screen.findByRole("heading", { name: "Memory item" }),
+      await within(
+        await screen.findByRole("dialog", { name: "Memory detail" }),
+      ).findByText(BERLIN_FACT.content),
     ).toBeInTheDocument();
   });
 });

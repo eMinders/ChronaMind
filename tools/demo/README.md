@@ -36,6 +36,39 @@ To remove the Docker database volumes, generated `.env.demo`, and `.state/` comp
 uv run --project apps/api python tools/demo/down.py --wipe
 ```
 
+## Layla's memory scenario
+
+With the demo stack running, seed Layla. Studio's memory detail drawer (WEB-07, #293) opens the printed link
+after signing in as `layla.demo@example.com`.
+
+```bash
+uv run --project apps/api python tools/demo/seed.py
+```
+
+Set `DEMO_SEED_PASSWORD` in the command's environment to choose the password. Otherwise seed generates a password,
+saves it under the gitignored `tools/demo/.state/` directory, and prints it on first successful registration or
+recovery of that registration. Keep the state directory private. The link contains an artifact ID. It still requires
+Layla's user credentials for the application's detail route.
+
+Seed uses the demo writer token and deterministic episode and claim keys. It writes two residence statements and
+three other turns with explicit classifications, so no model is needed. The old residence stays in Conversation
+record. The engine provides Layla's held claim by ID until she confirms it or denies it. Repeated seed runs and
+interrupted writes reuse the local generation, and seed prints a link only while a fresh detail read shows it is
+contested. If loss of local state makes an existing account ambiguous, run reset before seeding.
+
+To erase Layla's scenario and prepare a fresh run:
+
+```bash
+uv run --project apps/api python tools/demo/reset.py
+uv run --project apps/api python tools/demo/seed.py
+```
+
+Reset authenticates as Layla and calls the app's Forget endpoint. It prints the deletion counts and four checks.
+An unsuccessful or unverified reset keeps the current generation blocked until a successful retry. Start a new
+generation by completing reset before re-running seed. Both commands serialize against the same local state and
+are intended for the disposable demo stack. Run both commands from one checkout while Layla has no chat or browser Forget request in flight. The seed and reset
+commands expect the standard demo addresses and the app's default HS256 user token signer.
+
 ## Ports and State
 
 - App API: `http://127.0.0.1:8000` (`/health`)

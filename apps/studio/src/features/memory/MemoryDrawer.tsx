@@ -1,0 +1,285 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "@/api/client";
+import { messageFor } from "@/api/errors";
+import { adjudicate, getMemoryItem, getProvenance } from "@/api/memory";
+import type { MemoryItem } from "@/api/types";
+import { ChannelBadge } from "@/components/ChannelBadge";
+import { LifecycleBadge } from "@/components/LifecycleBadge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+export type Decision = "confirm" | "deny";
+const MAX_DEPTH = 8;
+
+interface Props {
+  id: string;
+  userKey: string;
+  requestedDecision?: Decision;
+  onClose: (missing: boolean) => void;
+  onNotice: (text: string) => void;
+  notice: string;
+  onForget: ReactNode;
+  restoreFocus: () => void;
+}
+
+export function MemoryDrawer({
+  id,
+  userKey,
+  requestedDecision,
+  onClose,
+  onNotice,
+  notice,
+  onForget,
+  restoreFocus,
+}: Props) {
+  const client = useQueryClient();
+  const root = ["memory", userKey];
+  const item = useQuery({
+    queryKey: [...root, "item", id],
+    queryFn: ({ signal }) => getMemoryItem(id, signal),
+    refetchOnMount: "always",
+  });
+  const missing = item.error instanceof ApiError && item.error.status === 404;
+  const current =
+    item.isError || !item.isFetchedAfterMount ? undefined : item.data;
+  const contested =
+    current?.kind === "claim" && current.lifecycle === "contested";
+  const [depth, setDepth] = useState(1);
+  const provenance = useQuery({
+    queryKey: [...root, "provenance", id, depth],
+    queryFn: ({ signal }) => getProvenance(id, depth, signal),
+    enabled: Boolean(current),
+  });
+  const [decision, setDecision] = useState(requestedDecision);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [error, setError] = useState("");
+  const noteId = useId();
+
+  async function submit() {
+    if (!decision || !contested || pending.current || item.isFetching) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await adjudicate(id, decision, note.trim());
+      onNotice(
+        decision === "confirm"
+          ? "Confirmed — now a known fact"
+          : "Denied — retired",
+      );
+    } catch (failure) {
+      if (
+        failure instanceof ApiError &&
+        failure.status === 409 &&
+        failure.code === "precondition_failed"
+      ) {
+        setError("This item is no longer contested");
+      } else {
+        setError(messageFor(failure));
+      }
+    } finally {
+      // A lost response may have committed. Refresh the authorized item before
+      // permitting another write, and discard cached list/search/provenance results.
+      await client.invalidateQueries({ queryKey: root });
+      pending.current = false;
+      setBusy(false);
+      setDecision(undefined);
+      setNote("");
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !pending.current) onClose(missing);
+      }}
+    >
+      <DialogContent
+        className="top-0 right-0 left-auto h-dvh max-w-xl translate-x-0 translate-y-0 content-start overflow-y-auto rounded-none"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
+      >
+        <DialogTitle>Memory detail</DialogTitle>
+        <DialogDescription>
+          See what the memory engine recorded and where it came from.
+        </DialogDescription>
+        {notice && <p role="status">{notice}</p>}
+        {error && <p role="alert">{error}</p>}
+        {missing ? (
+          <p role="status">
+            Not found or not yours (deleted, or never existed)
+          </p>
+        ) : item.isError ? (
+          <div role="alert">
+            <p>{messageFor(item.error)}</p>
+            <Button variant="outline" onClick={() => void item.refetch()}>
+              Retry
+            </Button>
+          </div>
+        ) : current ? (
+          <>
+            <div className="flex flex-wrap gap-2">
+              <ChannelBadge channel={current.channel} />
+              <LifecycleBadge lifecycle={current.lifecycle} />
+              <span className="text-sm">
+                {current.kind} · {current.verification}
+              </span>
+            </div>
+            <p dir="auto" className="whitespace-pre-wrap break-words">
+              {current.content}
+            </p>
+            {current.label && <p>{current.label}</p>}
+            {current.support_summary && <p>{current.support_summary}</p>}
+            <h3 className="font-medium">Sources</h3>
+            {provenance.isError ? (
+              <div role="alert">
+                <p>{messageFor(provenance.error)}</p>
+                <Button
+                  variant="outline"
+                  onClick={() => void provenance.refetch()}
+                >
+                  Retry sources
+                </Button>
+              </div>
+            ) : !provenance.data ? (
+              <p role="status">Loading sources…</p>
+            ) : (
+              <>
+                {provenance.data.edges.length ? (
+                  <ul className="space-y-3">
+                    {provenance.data.edges.map((edge, index) => (
+                      <li key={index} className="break-all text-sm">
+                        <Source source={edge.source} item={current} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>No sources returned.</p>
+                )}
+                {provenance.data.depth_limited && depth < MAX_DEPTH && (
+                  <Button variant="outline" onClick={() => setDepth(depth + 1)}>
+                    Show one level deeper
+                  </Button>
+                )}
+              </>
+            )}
+            {contested && (
+              <div className="flex gap-2">
+                <Button
+                  disabled={busy || item.isFetching}
+                  onClick={() => setDecision("confirm")}
+                >
+                  Confirm
+                </Button>
+                <Button
+                  disabled={busy || item.isFetching}
+                  variant="destructive"
+                  onClick={() => setDecision("deny")}
+                >
+                  Deny
+                </Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <p role="status">Loading memory item…</p>
+        )}
+        <footer className="text-sm underline">{onForget}</footer>
+        <Dialog
+          open={Boolean(decision && contested && !item.isFetching) || busy}
+          onOpenChange={(open) => {
+            if (!open && !pending.current) {
+              setDecision(undefined);
+              setNote("");
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogTitle>
+              {decision === "confirm"
+                ? "Confirm this claim?"
+                : "Deny this claim?"}
+            </DialogTitle>
+            <DialogDescription>
+              {decision === "confirm"
+                ? "This becomes a known fact."
+                : "This is retired and no longer shown."}
+            </DialogDescription>
+            <blockquote dir="auto" className="break-words border-l-2 pl-3">
+              {current?.content}
+            </blockquote>
+            <label htmlFor={noteId}>Note (optional)</label>
+            <textarea
+              id={noteId}
+              maxLength={500}
+              value={note}
+              disabled={busy}
+              className="rounded-md border border-input bg-background p-2"
+              onChange={(event) => setNote(event.target.value)}
+            />
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setDecision(undefined);
+                  setNote("");
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={busy || item.isFetching}
+                onClick={() => void submit()}
+              >
+                {decision === "confirm" ? "Confirm claim" : "Deny claim"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Source({
+  source,
+  item,
+}: {
+  source: MemoryItem["sources"][number];
+  item: MemoryItem;
+}) {
+  if (!source.readable) return <p>A source in a scope you can’t read</p>;
+  if (source.ref.startsWith("app://session/")) {
+    return (
+      <>
+        <p>
+          {item.kind === "claim"
+            ? "From your own message in a chat"
+            : "From a turn in your chat"}
+        </p>
+        {item.kind === "claim" && (
+          <p>The stored text is your message, word for word.</p>
+        )}
+      </>
+    );
+  }
+  return (
+    <p>
+      {source.source_type ?? "source"} ({source.derivation_type}){" "}
+      <span>{source.ref}</span>
+    </p>
+  );
+}

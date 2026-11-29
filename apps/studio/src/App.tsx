@@ -9,6 +9,7 @@ import { Chat } from "@/pages/Chat";
 import { DevComponents } from "@/pages/DevComponents";
 import { Forget } from "@/pages/Forget";
 import { Login } from "@/pages/Login";
+import { Memory } from "@/pages/Memory";
 import { TimeTravel } from "@/pages/TimeTravel";
 
 function createQueryClient() {
@@ -57,26 +58,9 @@ export function AppRoutes({ devMode = import.meta.env.DEV }: AppRoutesProps) {
           />
           <Route element={<RequireAuth />}>
             <Route path="/chat" element={<Chat />} />
-            <Route
-              path="/memory"
-              element={
-                <PlaceholderPage
-                  title="Memory"
-                  description="Memory Explorer arrives in WEB-06."
-                />
-              }
-            />
+            <Route path="/memory/:id?" element={<Memory />} />
             <Route path="/time" element={<TimeTravel />} />
             <Route path="/forget" element={<Forget />} />
-            <Route
-              path="/memory/:id"
-              element={
-                <PlaceholderPage
-                  title="Memory item"
-                  description="The memory detail drawer arrives in WEB-07."
-                />
-              }
-            />
           </Route>
           <Route path="/about" element={<About />} />
           {devMode ? (
