@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
-from evaluation.suites.null_suite import generate_null_scenarios, run_real_null_suite
+from evaluation.suites.null_suite import PublicEngine, generate_null_scenarios, run_real_null_suite
 from tests.integration.test_api_wiring_lifecycle_db import world
 from tests.integration.test_api_wiring_structure import caller, database, rows  # noqa: F401
 
@@ -25,7 +27,7 @@ async def test_real_null_suite_uses_engine_call_and_keeps_tenant_audit_content_f
             return caller("alice", "B")
 
         report = await run_real_null_suite(
-            engine,
+            cast(PublicEngine, engine),
             caller=restricted_caller,
             scenarios=(generated,),
             seed=19,
@@ -41,4 +43,4 @@ async def test_real_null_suite_uses_engine_call_and_keeps_tenant_audit_content_f
             "SELECT details::text FROM audit_event WHERE user_id = 'alice' AND event_type IN "
             "('soundness_assessed', 'verification_recorded')",
         )
-        assert all("content" not in details and "evidence_span" not in details for (details,) in audit_rows)
+        assert all("content" not in str(details) and "evidence_span" not in str(details) for (details,) in audit_rows)

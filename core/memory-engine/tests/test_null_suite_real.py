@@ -20,7 +20,7 @@ class FakeEngine:
         self.operations: list[str] = []
         self.next_id = 0
 
-    async def call(self, _ctx: object, operation: str, arguments: dict[str, object]) -> object:
+    async def call(self, ctx: object, operation: str, arguments: dict[str, object]) -> object:
         self.operations.append(operation)
         if operation == "register_method":
             return "method-c012"
