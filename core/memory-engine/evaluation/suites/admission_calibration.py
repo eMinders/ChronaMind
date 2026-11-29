@@ -33,6 +33,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from evaluation.stats.ablations import assess_ignore_undetermined
 from evaluation.stats.abstraction_metrics import TAIL_PROBABILITY
 from evaluation.stats.admission import (
     DEFAULT_TAU_CONFIDENCE,
@@ -198,10 +199,11 @@ def _simulate_r2_regression_control(
 ) -> tuple[StratumResult, float]:
     """Compare corrected admission vs superseded r2 formula ``1 - CP_upper(k, o)`` on ``s=5, k=0, u=45``."""
     s, k, u = 5, 0, 45
-    o = s + k + u
     r2_admitted = 0
     r3_admitted = 0
-    r2_conf = 1.0 - cp_upper(k, o, tail_probability=TAIL_PROBABILITY)
+    r2_conf = assess_ignore_undetermined(
+        s, k, u, tau_confidence=tau_confidence, tail_probability=TAIL_PROBABILITY
+    ).confidence_lower
     for _ in range(scenarios):
         if r2_conf >= tau_confidence:
             r2_admitted += 1

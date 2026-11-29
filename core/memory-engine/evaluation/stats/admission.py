@@ -310,12 +310,12 @@ def closed_testing_admit(
         assessment = assessments[cand.candidate_id]
         adj_p = adjusted_p[cand.candidate_id]
         reasons = list(assessment.reasons)
-        if adj_p > alpha:
+        if adj_p >= alpha:
             reasons.append("holm_adjusted_p_above_alpha")
         outcomes.append(
             ClosedTestingOutcome(
                 candidate_id=cand.candidate_id,
-                admissible=assessment.admissible and adj_p <= alpha,
+                admissible=assessment.admissible and adj_p < alpha,
                 raw_p_value=raw_p[cand.candidate_id],
                 holm_adjusted_p=adj_p,
                 reasons=tuple(reasons),
