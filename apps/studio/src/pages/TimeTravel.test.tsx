@@ -251,6 +251,113 @@ describe("TimeTravel", () => {
     ).toBeInTheDocument();
   });
 
+  it("lists conversation turns in the changes apart from facts, never as facts", async () => {
+    const parisAt = new Date(Date.now() - 2 * 60_000);
+    recordMarker(SESSION.email, "I moved to Paris last week", parisAt);
+    const userTurn = memoryItem({
+      id: "e-turn",
+      kind: "episode",
+      lifecycle: "observed",
+      channel: "facts",
+      content: "Turn: I moved to Paris last week",
+    });
+    const assistantReply = memoryItem({
+      id: "e-reply",
+      kind: "episode",
+      lifecycle: "observed",
+      channel: "facts",
+      content: "That's a big change!",
+    });
+
+    stubApi({
+      "GET /api/v1/memory/": json(200, NOW_VIEW),
+      "GET /api/v1/memory/timeline": json(200, {
+        request_id: "req-t",
+        at: toInstant(parisAt),
+        beliefs: [BERLIN_FACT],
+        conversation: [],
+      }),
+      "GET /api/v1/memory/changes": json(200, {
+        request_id: "req-c",
+        start: toInstant(parisAt),
+        end: toInstant(new Date()),
+        changes: [
+          { outcome: "added", previous: [], current: [PARIS_FACT] },
+          { outcome: "added", previous: [], current: [assistantReply] },
+          { outcome: "added", previous: [], current: [userTurn] },
+        ],
+      }),
+    });
+
+    renderTimeTravel();
+
+    const beliefChanges = await screen.findByTestId("belief-changes");
+    expect(
+      within(beliefChanges).getByText("I moved to Paris last week"),
+    ).toBeInTheDocument();
+    expect(
+      within(beliefChanges).queryByText("That's a big change!"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(beliefChanges).queryByText("Turn: I moved to Paris last week"),
+    ).not.toBeInTheDocument();
+    expect(within(beliefChanges).getAllByRole("listitem")).toHaveLength(1);
+
+    const record = screen.getByTestId("changes-conversation-record");
+    expect(
+      within(record).getByText("Conversation record (2)"),
+    ).toBeInTheDocument();
+    expect(
+      within(record).getByText("That's a big change!"),
+    ).toBeInTheDocument();
+    expect(
+      within(record).getByText("Turn: I moved to Paris last week"),
+    ).toBeInTheDocument();
+  });
+
+  it("says no belief changed when the window holds only conversation turns", async () => {
+    const at = new Date(Date.now() - 2 * 60_000);
+    recordMarker(SESSION.email, "Hello", at);
+    const turn = memoryItem({
+      id: "e-hello",
+      kind: "episode",
+      lifecycle: "observed",
+      channel: "facts",
+      content: "Hello",
+    });
+
+    stubApi({
+      "GET /api/v1/memory/": json(200, NOW_VIEW),
+      "GET /api/v1/memory/timeline": json(200, {
+        request_id: "req-t",
+        at: toInstant(at),
+        beliefs: [],
+        conversation: [],
+      }),
+      "GET /api/v1/memory/changes": json(200, {
+        request_id: "req-c",
+        start: toInstant(at),
+        end: toInstant(new Date()),
+        changes: [{ outcome: "added", previous: [], current: [turn] }],
+      }),
+    });
+
+    renderTimeTravel();
+
+    const changes = screen.getByRole("region", { name: "Changes" });
+    expect(
+      await within(changes).findByText(
+        "No belief changes between that time and now.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("belief-changes")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("changes-conversation-record")).getByText(
+        "Hello",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows 'Nothing was believed yet at that time' before the first marker", async () => {
     const berlinAt = new Date(Date.now() - 3 * 60_000);
     recordMarker(SESSION.email, "I live in Berlin", berlinAt);

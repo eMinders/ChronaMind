@@ -50,6 +50,7 @@ export function ReceiptCard({
   const rows = checkRows(result.checks);
   const receipt = receiptRows(result);
   const allPassed = allChecksPassed(rows);
+  const chatNotCleared = !result.checks.chat_history_cleared;
 
   return (
     <div className="space-y-4">
@@ -70,14 +71,18 @@ export function ReceiptCard({
             <AlertTitle>
               {allPassed
                 ? "Memory and chat history erased"
-                : "Erasure incomplete or not fully verified"}
+                : chatNotCleared
+                  ? "Not complete: a chat history could not be cleared"
+                  : "Erasure incomplete or not fully verified"}
             </AlertTitle>
             <AlertDescription>
               {allPassed
                 ? sessionReady
                   ? "Every after-erasure check passed. A fresh chat session is ready."
                   : "Every after-erasure check passed. Start a fresh chat session above before chatting again."
-                : "One or more after-erasure checks failed or could not be verified. Review the observed values below and retry erasure if needed."}
+                : chatNotCleared
+                  ? "At least one chat session still holds its history, so the assistant could read it back. Try again: erasing is safe to repeat."
+                  : "One or more after-erasure checks failed or could not be verified. Review the observed values below and try again if needed."}
             </AlertDescription>
           </div>
         </div>
@@ -214,7 +219,7 @@ export function ReceiptCard({
             {!allPassed && onRetry ? (
               <Button type="button" variant="outline" onClick={onRetry}>
                 <RotateCcw aria-hidden="true" className="size-4" />
-                Retry erasure
+                Try again
               </Button>
             ) : null}
           </div>

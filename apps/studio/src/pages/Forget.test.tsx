@@ -528,8 +528,11 @@ describe("Forget error and incomplete-erasure handling", () => {
     await user.click(screen.getByRole("button", { name: "Erase all memory" }));
 
     expect(
-      await screen.findByText("Erasure incomplete or not fully verified"),
+      await screen.findByText(
+        "Not complete: a chat history could not be cleared",
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/forgotten/i)).not.toBeInTheDocument();
     expect(
       screen.queryByText("Memory and chat history erased"),
     ).not.toBeInTheDocument();
@@ -541,7 +544,7 @@ describe("Forget error and incomplete-erasure handling", () => {
       "failed",
     );
 
-    await user.click(screen.getByRole("button", { name: "Retry erasure" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(
       await screen.findByText("Memory and chat history erased"),
