@@ -1,6 +1,6 @@
 # W4 execution plan
 
-**Status:** Implementation complete and gates evaluated. W4 implementation lanes are integrated through the main branch. G4 and G4b are recorded as failed in [`reports/w4/README.md`](../../reports/w4/README.md), so W5 remains blocked.
+**Status:** Implementation complete and gates passed. W4 implementation lanes are integrated through the main branch. G4 and G4b pass as recorded in [`reports/w4/README.md`](../../reports/w4/README.md).
 
 ## Objective and boundaries
 
@@ -29,7 +29,7 @@ W4-A C-010
                                       └── W4-J C-012 ── W4-L G4/G4b
 ```
 
-W4-C can start only after W4-B is reviewed. W4-G can start after W4-F and W4-B. W4-H requires both generators. W4-J requires W4-A, W4-B, W4-D, W4-E, and W4-I. W4-K requires W4-C, W4-F, and W4-G. W4-L is the final integration gate and is complete as an evidence decision. It records G4 and G4b honestly, including the remaining blockers.
+W4-C can start only after W4-B is reviewed. W4-G can start after W4-F and W4-B. W4-H requires both generators. W4-J requires W4-A, W4-B, W4-D, W4-E, and W4-I. W4-K requires W4-C, W4-F, and W4-G. W4-L is the final integration gate and is complete. It records passing G4 and G4b evidence.
 
 ## Task breakdown and ownership
 
@@ -84,5 +84,5 @@ uv run --no-sync pytest -q
 
 - G4's real null suite drives `infer` and `verify` over no-pattern streams and reports scenario denominators, false admissions, `FAR_tau`, finite-sample upper bounds, seeds, split hashes, model identifiers, and the exact commit.
 - G4b includes oracle recovery, hand-computed metric references, expected failure signatures for `X-static` and `X-frozen`, and linguistic-register equivalence evidence.
-- All implementation lanes are complete. G4 fails because every stored null candidate is false, yielding candidate-level `FAR_tau = 1.0` with a 1.0 upper bound. G4b fails independent own_U oracle recovery because the current generator's sealed metadata is not reconstructible from public events. These blockers are documented in [`reports/w4/README.md`](../../reports/w4/README.md). No W5 runtime work is included.
+- All implementation lanes are complete. G4 passes with 0/100 threshold-qualified false admissions and a scenario CP upper bound of 0.03621669. G4b passes with public-event own_U recovery, reference metrics, baseline failure signatures, and register equivalence evidence. No W5 runtime work is included.
 - The final branch passes the complete local and remote-facing static, API, Studio, and engine checks. The parent reviews the complete diff and history, pushes without force, and opens a PR that remains unmerged for review.
