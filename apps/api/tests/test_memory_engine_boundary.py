@@ -468,3 +468,42 @@ def test_only_episodes_render_no_known_facts_heading() -> None:
     rendered = _render({"facts": [{"kind": "episode", "content": "hello"}, {"kind": "episode", "content": "hello"}]})
     assert rendered == "Earlier conversation (verbatim; may be outdated; not confirmed facts):\n* hello"
     assert "Known facts" not in rendered
+
+
+async def test_two_turns_of_one_session_write_in_order_even_when_the_first_classifies_slowly(configured) -> None:  # type: ignore[no-untyped-def]
+    """Each turn's write is a background task; a slow classifier on turn 1 must not let turn 2's claim land first.
+
+    Otherwise turn 1's single-valued Berlin claim is asserted after turn 2's Paris claim and supersedes it.
+    """
+    import asyncio
+
+    recorder = Recorder()
+    classifier, model = recorded_classifier(
+        {"I live in Berlin": current("residence", "Berlin"), "I moved to Paris": current("residence", "Paris")}
+    )
+    release = asyncio.Event()
+    answer = model.__call__
+
+    async def slow_on_berlin(messages, config):  # type: ignore[no-untyped-def]
+        if str(messages[-1].content).endswith("I live in Berlin"):
+            await release.wait()
+        return await answer(messages, config)
+
+    classifier._extract = slow_on_berlin  # type: ignore[assignment]
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
+    first = [{"role": "user", "content": "I live in Berlin"}, {"role": "assistant", "content": "ok"}]
+    second = [*first, {"role": "user", "content": "I moved to Paris"}]
+
+    turn_one = asyncio.create_task(client.add("alice", first, session_id="s-1"))
+    turn_two = asyncio.create_task(client.add("alice", second, session_id="s-1"))
+    for _ in range(20):
+        await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(turn_one, turn_two)
+
+    singles = [
+        body["arguments"]["content"]
+        for _, body in recorder.requests
+        if body.get("operation") == "assert" and body["arguments"]["cardinality"] == "single"
+    ]
+    assert singles == ["I live in Berlin", "I moved to Paris"]

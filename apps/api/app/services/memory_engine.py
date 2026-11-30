@@ -47,6 +47,7 @@ an engine-side deletion, retraction or supersession, so every search asks the en
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import unicodedata
 from collections import OrderedDict
@@ -137,6 +138,8 @@ class MemoryEngineClient:
         self._read_timeout = read_timeout
         #: ``(user_id, turn_id)`` of each user message classified as a question and so never asserted (#320)
         self._withheld: OrderedDict[tuple[str, str], None] = OrderedDict()
+        #: One lock per (user, session): a session's background writes run one at a time, in turn order.
+        self._turn_locks: dict[tuple[str, str | None], asyncio.Lock] = {}
 
     # -- configuration -----------------------------------------------------------------------------------------
 
@@ -241,6 +244,17 @@ class MemoryEngineClient:
             return
         scope = f"/u/{user_id}/"
         del metadata  # carried by the turn in a later protocol revision; nothing is silently dropped today
+        # Two turns of one session run as two background tasks. Without this lock the second can assert its claim
+        # while the first is still waiting on its classifier, and the first's single-valued claim then lands last and
+        # supersedes the newer one (Paris replaced by Berlin). Holding the lock keeps a session's writes in turn order.
+        lock = self._turn_locks.setdefault((user_id, session_id), asyncio.Lock())
+        async with lock:
+            await self._add_locked(user_id, scope, messages, session_id=session_id, history_epoch=history_epoch)
+
+    async def _add_locked(
+        self, user_id: str, scope: str, messages: list[dict], *, session_id: str | None, history_epoch: int
+    ) -> None:
+        """The body of :meth:`add`, run under the session's lock."""
         newest_user = max(
             (index for index, message in enumerate(messages) if message.get("role") == "user"), default=None
         )
