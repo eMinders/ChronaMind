@@ -19,7 +19,7 @@ The plan is preparation and dependency ordering only. No W5 runtime, test-split 
 | Tier-A deletion substrate | `ROADMAP_V2.md` E-037, merged implementation and integration evidence | Pass |
 | W4 statistical parameters | `V2-D30`, `V2-D31`, `V2-D34` | Resolved |
 | W5 retention decision | `V2-D14` | Resolved |
-| RL-093 concurrency/HNSW substrate study | `tests/integration/test_concurrency_and_hnsw.py`, issue #339 | Pass, synthetic development-only study |
+| RL-093 slow-lane contention and HNSW | `tests/integration/test_slow_lane_concurrency_db.py`, `tests/integration/test_concurrency_and_hnsw.py`, issue #339 | Pass, eight slow-lane workers across two users and a descriptive synthetic HNSW comparison |
 | J7 testing-matrix review | `tests/integration/report.md`, issue #340 | Technical evidence prepared, human sign-off required |
 | Confirmatory test authorization | Signed `PilotFreeze` and one-shot claim | **Missing, intentionally** |
 | Project Owner W5 authorization | W5 tracker #75 and child issues #326–#338 | **Required before implementation** |
