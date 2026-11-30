@@ -7,7 +7,7 @@ only. The separate authorized G-TS regeneration and full CI remain outstanding.
 import subprocess
 from pathlib import Path
 
-BASELINE = "6cc179ae360ac2b4fd83f9741cd342bd39d9e9a7"
+BASELINE = "51072c67980f8a06b9dfa273f60385dbfbbca655"  # Merged pre-W5 baseline (PR #341).
 BENCHMARKS = "core/memory-engine/research/benchmarks"
 ROOT = Path(__file__).resolve().parents[3]
 CACHE_DIR = "core/memory-engine/reference/sources/pages"
