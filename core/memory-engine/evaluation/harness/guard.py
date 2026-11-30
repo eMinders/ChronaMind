@@ -67,6 +67,16 @@ class Authorization(Record):
     freeze_git_tag: str | None = None
     freeze_git_commit: str | None = None
 
+    @property
+    def claim_filename(self) -> str:
+        identity = {
+            "config_sha256": self.config_sha256,
+            "dataset_split_sha256": self.dataset_split_sha256,
+            "suite_id": self.suite_id,
+        }
+        digest = hashlib.sha256(canonical_json(identity)).hexdigest()
+        return f"{digest}.json"
+
 
 def _inside(path: Path, repo_root: Path) -> str:
     reject_links(path)
@@ -89,6 +99,7 @@ def authorize_run(
     repo_root: Path,
     confirm_one_shot_test_run: bool = False,
     pilot_freeze_path: Path | None = None,
+    output_root: Path | None = None,
 ) -> Authorization:
     """Check explicit confirmation before accessing the test split at all."""
     if split not in {"dev", "test"}:
@@ -107,6 +118,8 @@ def authorize_run(
     if pilot_freeze_path is None:  # Also narrows the public union for type checkers.
         raise ValueError("pilot_freeze_required")
     freeze_relative = _inside(pilot_freeze_path, repo_root)
+    if pilot_freeze_path.samefile(split_path):
+        raise ValueError("freeze_record_overlaps_split")
     if pilot_freeze_path.stat().st_size > 65_536:
         raise ValueError("pilot_freeze_envelope_too_large")
     raw = pilot_freeze_path.read_bytes()
@@ -120,31 +133,37 @@ def authorize_run(
     tag = f"refs/tags/{freeze.git_tag}"
     _git(repo_root, "check-ref-format", tag)
     commit = _git(repo_root, "rev-parse", "--verify", f"{tag}^{{commit}}").decode("ascii").strip()
-    if _git(repo_root, "show", f"{tag}:{freeze_relative}") != raw:
+    if _git(repo_root, "show", f"{commit}:{freeze_relative}") != raw:
         raise ValueError("freeze_envelope_not_committed_at_tag")
     freeze_list = repo_root / freeze.freeze_list_path
     list_relative = _inside(freeze_list, repo_root)
+    if freeze_list.samefile(split_path):
+        raise ValueError("freeze_record_overlaps_split")
     list_bytes = freeze_list.read_bytes()
     if hashlib.sha256(list_bytes).hexdigest() != freeze.freeze_list_sha256:
         raise ValueError("signed_freeze_list_hash_mismatch")
-    if _git(repo_root, "show", f"{tag}:{list_relative}") != list_bytes:
+    if _git(repo_root, "show", f"{commit}:{list_relative}") != list_bytes:
         raise ValueError("signed_freeze_list_not_committed_at_tag")
-    # This is the first test-split content read, after confirmation and human records.
-    split_bytes = split_path.read_bytes()
-    split_sha = hashlib.sha256(split_bytes).hexdigest()
-    if split_sha != freeze.dataset_split_sha256[suite_id]:
-        raise ValueError("frozen_dataset_split_hash_mismatch")
-    if _git(repo_root, "show", f"{tag}:{split_relative}") != split_bytes:
-        raise ValueError("dataset_split_not_committed_at_tag")
-    return Authorization(
+    # The freeze envelope supplies the digest used for the durable one-shot claim. The
+    # test split itself is deliberately deferred until after that claim is fsynced.
+    authorization = Authorization(
         split=split,
         suite_id=suite_id,
         config_sha256=config_sha,
-        dataset_split_sha256=split_sha,
+        dataset_split_sha256=freeze.dataset_split_sha256[suite_id],
         pilot_freeze_sha256=hashlib.sha256(raw).hexdigest(),
         freeze_git_tag=freeze.git_tag,
         freeze_git_commit=commit,
     )
+    if output_root is None:
+        raise ValueError("one_shot_runs_root_required")
+    claim_test_run(output_root, authorization)
+    split_bytes = split_path.read_bytes()
+    if hashlib.sha256(split_bytes).hexdigest() != authorization.dataset_split_sha256:
+        raise ValueError("frozen_dataset_split_hash_mismatch")
+    if _git(repo_root, "show", f"{commit}:{split_relative}") != split_bytes:
+        raise ValueError("dataset_split_not_committed_at_tag")
+    return authorization
 
 
 def claim_test_run(root: Path, authorization: Authorization) -> Path | None:
@@ -155,13 +174,11 @@ def claim_test_run(root: Path, authorization: Authorization) -> Path | None:
     """
     if authorization.split == "dev":
         return None
-    identity = {
-        "config_sha256": authorization.config_sha256,
-        "dataset_split_sha256": authorization.dataset_split_sha256,
-        "suite_id": authorization.suite_id,
-    }
-    digest = hashlib.sha256(canonical_json(identity)).hexdigest()
-    destination = directory(root / ".one-shot") / f"{digest}.json"
+    claim_dir = root / ".one-shot"
+    existing_parent = root.absolute().parent
+    while not existing_parent.exists():
+        existing_parent = existing_parent.parent
+    destination = directory(claim_dir) / authorization.claim_filename
     reject_links(destination)
     try:
         with destination.open("xb") as stream:
@@ -171,9 +188,15 @@ def claim_test_run(root: Path, authorization: Authorization) -> Path | None:
     except FileExistsError as exc:
         raise ValueError("one_shot_test_run_already_claimed") from exc
     if os.name != "nt":
-        descriptor = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        # Persist each directory entry created by mkdir(parents=True), including the runs root.
+        parent = destination.absolute().parent
+        while True:
+            descriptor = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            if parent == existing_parent:
+                break
+            parent = parent.parent
     return destination

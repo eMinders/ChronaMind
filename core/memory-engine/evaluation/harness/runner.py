@@ -19,7 +19,7 @@ import structlog
 from evaluation.harness.artifacts import ArtifactWriter, percentile
 from evaluation.harness.budget import AccountedOperationError, BudgetExceeded, BudgetLedger
 from evaluation.harness.config import HarnessConfig
-from evaluation.harness.guard import authorize_run, claim_test_run
+from evaluation.harness.guard import authorize_run
 from evaluation.harness.models import (
     AnswerResult,
     DeleteEvent,
@@ -197,6 +197,7 @@ def run_evaluation(
     Adapter constructors/reset/clock methods must be local and uncharged. Provider
     operations must return usage covering every internal failed/retried call.
     """
+    run_destination(output_root, run_id, config.config_id, suite_id)
     authorization = authorize_run(
         config=config,
         split=split,
@@ -205,10 +206,9 @@ def run_evaluation(
         repo_root=repo_root,
         confirm_one_shot_test_run=confirm_one_shot_test_run,
         pilot_freeze_path=pilot_freeze_path,
+        output_root=output_root,
     )
-    run_destination(output_root, run_id, config.config_id, suite_id)
     provenance = _git_provenance(repo_root)
-    claim = claim_test_run(output_root, authorization)
     started = datetime.now(UTC)
     start = timer()
     measurements: list[dict[str, object]] = []
@@ -512,7 +512,7 @@ def run_evaluation(
                 },
             },
             "question_timings": measurements,
-            "one_shot_claim": claim.name if claim else None,
+            "one_shot_claim": authorization.claim_filename if split == "test" else None,
             "limits": (
                 "Software replay only; scoring/primary endpoint definitions and inference belong to RL-025/033/034"
             ),

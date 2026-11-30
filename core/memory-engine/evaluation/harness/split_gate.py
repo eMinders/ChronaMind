@@ -16,12 +16,11 @@ cover  every ``SuiteId`` resolves to a frozen split, so a new V2    ``frozen_cov
 J7/J8  a ``PilotFreeze`` envelope: three distinct human sign-offs,  ``guard.authorize_run``
        committed at a git tag, binding config, freeze list and
        split digests
-once   a durable one-shot claim before dispatch                     ``guard.claim_test_run``
+once   a durable one-shot claim before split access                    ``guard.claim_test_run``
 =====  ==========================================================  ======================
 
-:func:`authorize_confirmatory_run` runs the integrity parts first and only then the
-existing authorization, so a tampered or unfrozen split is refused before any
-test-split byte is read.
+:func:`authorize_confirmatory_run` verifies the human records and claims the run before
+reading split bytes, then requires J5 and coverage before returning.
 """
 
 from __future__ import annotations
@@ -96,14 +95,13 @@ def authorize_confirmatory_run(
     repo_root: Path,
     pilot_freeze_path: Path,
     confirm_one_shot_test_run: bool,
+    output_root: Path,
     splits_dir: Path = SPLITS_DIR,
     freeze_list_path: Path = FREEZE_LIST_PATH,
 ) -> Authorization:
-    """G-TS then J7/J8: integrity is proven before the existing test authorization runs."""
-    report = check_integrity(suites=(suite_id,), splits_dir=splits_dir, freeze_list_path=freeze_list_path)
-    if not report.integrity_passed:
-        raise SplitGateError("test_split_integrity_gate_failed")
-    return authorize_run(
+    """Validate the freeze and claim the run before any split integrity reads."""
+    authorization = authorize_run(
+        output_root=output_root,
         config=config,
         split="test",
         suite_id=suite_id,
@@ -112,6 +110,10 @@ def authorize_confirmatory_run(
         confirm_one_shot_test_run=confirm_one_shot_test_run,
         pilot_freeze_path=pilot_freeze_path,
     )
+    report = check_integrity(suites=(suite_id,), splits_dir=splits_dir, freeze_list_path=freeze_list_path)
+    if not report.integrity_passed:
+        raise SplitGateError("test_split_integrity_gate_failed")
+    return authorization
 
 
 __all__ = [

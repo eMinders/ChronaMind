@@ -1,13 +1,11 @@
 """B-09 / V2-D42: gate G-TS refuses tampered or unfrozen test splits before any read."""
 
-import json
 import shutil
 from pathlib import Path
 
 import pytest
 
 from evaluation.harness import split_gate
-from evaluation.harness.config import HarnessConfig
 from evaluation.harness.split_gate import (
     ALL_SUITES,
     SplitGateError,
@@ -15,7 +13,8 @@ from evaluation.harness.split_gate import (
     check_integrity,
     frozen_coverage,
 )
-from evaluation.harness.tests.test_config_contract import config_data
+from evaluation.harness.tests.test_guard_extended import FrozenFixture
+from evaluation.harness.tests.test_guard_extended import frozen as frozen
 from research.benchmarks.splits.freeze import FREEZE_LIST_PATH, SPLITS_DIR
 
 
@@ -59,38 +58,54 @@ def test_a_missing_split_file_fails_coverage_and_integrity(tmp_path: Path) -> No
     assert "I" in report.unfrozen_suites
 
 
-def test_confirmatory_run_is_refused_before_authorization_when_integrity_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("integrity_passed", [True, False])
+def test_confirmatory_integrity_runs_under_the_claim(
+    frozen: FrozenFixture, monkeypatch: pytest.MonkeyPatch, integrity_passed: bool
 ) -> None:
-    """The existing authorization (which reads the split) must never be reached."""
-    splits, freeze_list = copy_splits(tmp_path)
-    (splits / "own_D.yaml").write_text("tampered\n", encoding="utf-8")
+    root = frozen.root / "runs"
+    checked = []
 
-    def must_not_run(**_: object) -> None:
-        raise AssertionError("authorize_run_reached_despite_failed_integrity")
+    def integrity(**_: object) -> split_gate.GateReport:
+        (claim,) = (root / ".one-shot").glob("*.json")
+        checked.append(claim)
+        return split_gate.GateReport(integrity_passed, {}, (), None)
 
-    monkeypatch.setattr(split_gate, "authorize_run", must_not_run)
-    with pytest.raises(SplitGateError) as error:
-        authorize_confirmatory_run(
-            config=object(),  # type: ignore[arg-type]
-            suite_id="D",
-            repo_root=tmp_path,
-            pilot_freeze_path=tmp_path / "missing.json",
+    monkeypatch.setattr(split_gate, "check_integrity", integrity)
+
+    def authorize() -> split_gate.Authorization:
+        return authorize_confirmatory_run(
+            config=frozen.config,
+            suite_id="P",
+            repo_root=frozen.root,
+            pilot_freeze_path=frozen.freeze,
             confirm_one_shot_test_run=True,
-            splits_dir=splits,
-            freeze_list_path=freeze_list,
+            splits_dir=frozen.root,
+            output_root=root,
         )
-    assert error.value.code == "test_split_integrity_gate_failed"
+
+    if integrity_passed:
+        assert authorize().suite_id == "P"
+    else:
+        with pytest.raises(SplitGateError, match="test_split_integrity_gate_failed"):
+            authorize()
+    with pytest.raises(ValueError, match="one_shot_test_run_already_claimed"):
+        authorize()
+    assert len(checked) == 1
 
 
-def test_intact_splits_still_require_the_signed_freeze(tmp_path: Path) -> None:
-    """Integrity alone never authorizes: J7/J8 (signed PilotFreeze) is still required."""
-    config = HarnessConfig.model_validate_json(json.dumps(config_data()))
-    with pytest.raises((ValueError, OSError)):
+def test_missing_freeze_refuses_before_integrity(frozen: FrozenFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(**_: object) -> None:
+        pytest.fail("integrity read before authorization")
+
+    monkeypatch.setattr(split_gate, "check_integrity", forbidden)
+    with pytest.raises(FileNotFoundError):
         authorize_confirmatory_run(
-            config=config,
-            suite_id="D",
-            repo_root=Path(__file__).resolve().parents[3],
-            pilot_freeze_path=tmp_path / "no-envelope.json",
+            config=frozen.config,
+            suite_id="P",
+            repo_root=frozen.root,
+            pilot_freeze_path=frozen.root / "no-envelope.json",
             confirm_one_shot_test_run=True,
+            output_root=frozen.root / "runs",
+            splits_dir=frozen.root,
         )
+    assert not (frozen.root / "runs").exists()
