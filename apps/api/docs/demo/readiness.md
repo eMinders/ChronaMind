@@ -22,6 +22,9 @@ is the checklist, not the result.
 
 Both rehearsals must be under 9 minutes. The switch to the mock build must take under 30 seconds.
 
+In the mock build every chat reply reads "Recorded reply (demo data).", and the J4 question does not appear in
+Conversation record. Rehearsal 1's forced switch should expect both.
+
 | # | Date | Duration | Forced fallback | Switch time | Problems found | Fixed in / accepted because |
 | - | ---- | -------- | --------------- | ----------- | -------------- | --------------------------- |
 | 1 | | | Switch to the mock build mid-demo | | | |

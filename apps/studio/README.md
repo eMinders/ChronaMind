@@ -99,6 +99,7 @@ One serial browser story plays the demo script, journeys J1–J5. No assertion r
 ```bash
 # live: the stack, the seed and Studio must be running (the global setup re-runs reset.py and seed.py)
 uv run --project apps/api python tools/demo/up.py
+uv run --project apps/api python tools/demo/seed.py
 cd apps/studio && npm run dev            # in another terminal
 cd apps/studio && npx playwright install chromium && npm run e2e:live
 
@@ -120,7 +121,8 @@ npm run build:mock && npx serve -s dist-mock     # the fallback bundle, served o
 npm run record-fixtures                         # re-record src/mocks/fixtures/ from the live stack
 ```
 
-`record-fixtures` needs the live stack with a working LLM key; it re-seeds Layla and leaves her claim confirmed, so run
+`record-fixtures` needs Node 22.18 or later (it runs TypeScript through Node's built-in type stripping) and the live
+stack with a working LLM key; it re-seeds Layla and leaves her claim confirmed, so run
 `reset.py` and `seed.py` again before a live demo. It scrubs tokens, emails and chat-session references, and
 `src/mocks/fixtures.test.ts` fails if any slips through. Each fixture is checked against its generated API type, so a
 schema change that is not re-recorded fails `npm run check`. `src/mocks/fixtures/manifest.json` says whether the

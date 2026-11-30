@@ -45,19 +45,34 @@ export function runDemoTool(name: "reset" | "seed"): string {
   return result.stdout;
 }
 
+const SAVED_PASSWORD = join(
+  REPO_ROOT,
+  "tools",
+  "demo",
+  ".state",
+  "layla-password",
+);
+
 function laylaPassword(): string {
   const fromEnv = process.env.DEMO_SEED_PASSWORD;
   if (fromEnv) return fromEnv;
-  const saved = join(REPO_ROOT, "tools", "demo", ".state", "layla-password");
-  if (existsSync(saved)) return readFileSync(saved, "utf8").trim();
+  if (existsSync(SAVED_PASSWORD))
+    return readFileSync(SAVED_PASSWORD, "utf8").trim();
   throw new Error(
     "Layla's password is unknown: set DEMO_SEED_PASSWORD, or let tools/demo/seed.py generate and save one.",
   );
 }
 
-/** Erases and re-seeds Layla on the live stack, so every run starts from the same held claim. */
+/**
+ * Erases and re-seeds Layla on the live stack, so every run starts from the same held claim.
+ *
+ * On a fresh stack Layla does not exist yet and `reset.py` refuses (it needs her password, which only `seed.py`
+ * creates), so with no password known the reset is skipped and the stack is simply seeded.
+ */
 export function resetAndSeedLayla(): LaylaAccount {
-  runDemoTool("reset");
+  if (process.env.DEMO_SEED_PASSWORD || existsSync(SAVED_PASSWORD)) {
+    runDemoTool("reset");
+  }
   const out = runDemoTool("seed");
   const link = /Pending claim:\s*(\S+)/.exec(out)?.[1];
   if (!link) {
