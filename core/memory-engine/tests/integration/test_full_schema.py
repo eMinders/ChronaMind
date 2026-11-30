@@ -3,7 +3,7 @@
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import LiteralString, cast
 from uuid import uuid4
@@ -339,26 +339,50 @@ async def test_invariant_1_rejects_active_row_without_provenance(database: tuple
                 )
 
 
+async def _seed_active_version_with_evidence(conn: AsyncConnection) -> None:
+    await _seed_user_graph(conn)
+    await conn.execute("SELECT set_config('app.clock', %s, false)", (CLOCK.isoformat(),))
+    async with conn.transaction():
+        await conn.execute(
+            """
+            INSERT INTO memory_version (
+                id, memory_key, user_id, status, subject_key, predicate_key, single_valued, content,
+                event_range, recorded_range
+            ) VALUES (
+                'v1','diet','u1','active','user','diet',true,'vegetarian',
+                tstzrange(%s, NULL), tstzrange(%s, NULL)
+            )
+            """,
+            (CLOCK, CLOCK),
+        )
+        await conn.execute(
+            """
+            INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role)
+            VALUES ('v1','t1','u1','I am vegetarian','support')
+            """
+        )
+    await conn.execute("SELECT set_config('app.clock', %s, false)", ((CLOCK + timedelta(seconds=1)).isoformat(),))
+
+
 async def test_invariant_1_rejects_archived_row_without_evidence_or_derivation(
     database: tuple[DatabaseConfig, str],
 ) -> None:
     async with connect(database) as conn:
         await apply_sql(conn, SCHEMA_STATEMENTS)
-        await _seed_user_graph(conn)
-        await conn.execute("SELECT set_config('app.clock', %s, false)", (CLOCK.isoformat(),))
+        await _seed_active_version_with_evidence(conn)
+        await conn.execute(
+            """
+            UPDATE memory_version SET status = 'archived', lifecycle = 'retired', archival_branch = 'S',
+                   recorded_range = tstzrange(lower(recorded_range), clock_now()) WHERE id = 'v1'
+            """
+        )
         with pytest.raises(RaiseException, match="active_or_archived_version_requires_evidence_or_derivation"):
             async with conn.transaction():
+                deleted = await conn.execute("DELETE FROM memory_evidence WHERE version_id = 'v1'")
+                assert deleted.rowcount == 1
+                # The deferred provenance trigger runs on memory_version updates.
                 await conn.execute(
-                    """
-                    INSERT INTO memory_version (
-                        id, memory_key, user_id, status, subject_key, predicate_key, single_valued, content,
-                        event_range, recorded_range, archival_branch
-                    ) VALUES (
-                        'archived-without-proof','diet','u1','archived','user','diet',true,'vegetarian',
-                        tstzrange(%s, NULL), tstzrange(%s, NULL), 'S'
-                    )
-                    """,
-                    (CLOCK, CLOCK),
+                    "UPDATE memory_version SET reinforcement_count = reinforcement_count + 1 WHERE id = 'v1'"
                 )
 
 
@@ -367,27 +391,7 @@ async def test_invariant_1_accepts_source_deleted_tombstone_through_deletion_tra
 ) -> None:
     async with connect(database) as conn:
         await apply_sql(conn, SCHEMA_STATEMENTS)
-        await _seed_user_graph(conn)
-        await conn.execute("SELECT set_config('app.clock', %s, false)", (CLOCK.isoformat(),))
-        async with conn.transaction():
-            await conn.execute(
-                """
-                INSERT INTO memory_version (
-                    id, memory_key, user_id, status, subject_key, predicate_key, single_valued, content,
-                    event_range, recorded_range
-                ) VALUES (
-                    'source-deleted-tombstone','diet','u1','active','user','diet',true,'vegetarian',
-                    tstzrange(%s, NULL), tstzrange(%s, NULL)
-                )
-                """,
-                (CLOCK, CLOCK),
-            )
-            await conn.execute(
-                """
-                INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role)
-                VALUES ('source-deleted-tombstone','t1','u1','I am vegetarian','support')
-                """
-            )
+        await _seed_active_version_with_evidence(conn)
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.user_id', 'u1', true)")
             await conn.execute("SELECT set_config('app.deletion_active', '1', true)")
@@ -402,13 +406,14 @@ async def test_invariant_1_accepts_source_deleted_tombstone_through_deletion_tra
                 """
                 UPDATE memory_version
                    SET status = 'archived', archival_branch = 'S', lifecycle = 'retired',
+                       recorded_range = tstzrange(lower(recorded_range), clock_now()),
                        retirement_reason = 'source_deleted', content = ''
-                 WHERE id = 'source-deleted-tombstone'
+                 WHERE id = 'v1'
                 """
             )
-        cursor = await conn.execute(
-            "SELECT lifecycle, retirement_reason, content FROM memory_version WHERE id = 'source-deleted-tombstone'"
-        )
+            deleted = await conn.execute("DELETE FROM memory_evidence WHERE version_id = 'v1'")
+            assert deleted.rowcount == 1
+        cursor = await conn.execute("SELECT lifecycle, retirement_reason, content FROM memory_version WHERE id = 'v1'")
         assert await cursor.fetchone() == ("retired", "source_deleted", "")
 
 
