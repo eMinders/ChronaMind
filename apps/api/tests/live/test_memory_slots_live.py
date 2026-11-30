@@ -32,6 +32,7 @@ from app.services.memory_slots import (
     EMPLOYER,
     MULTI,
     NAME,
+    QUESTION,
     RESIDENCE,
     Extract,
     LLMSlotClassifier,
@@ -141,8 +142,11 @@ CASES: list[tuple[tuple[str, ...], str, SlotClassification]] = [
     ((), "أفكر أنتقل لروما السنة الجاية", MULTI),
     ((), "If I lived in Tokyo I would be happier", MULTI),
     ((), "I don't live in Berlin anymore", MULTI),
-    ((), "Do you remember where I live?", MULTI),
-    ((), "هل تتذكر أين أسكن؟", MULTI),
+    # a question is not a claim at all (#320)
+    ((), "Do you remember where I live?", QUESTION),
+    ((), "هل تتذكر أين أسكن؟", QUESTION),
+    ((), "Where do I live?", QUESTION),
+    ((), "أين أسكن؟", QUESTION),
     # someone else's attributes, and statements that name no slot
     ((), "My brother lives in Cairo", MULTI),
     ((), "أخي يعيش في القاهرة", MULTI),
@@ -185,7 +189,7 @@ async def test_the_real_model_classifies_every_case_as_expected() -> None:
         got = await classifier.classify(message, list(context))
         if got != expected:
             wrong.append((index, message, expected, got))
-    false_single = [case for case in wrong if case[2] == MULTI]
+    false_single = [case for case in wrong if case[2] in (MULTI, QUESTION) and case[3].cardinality == "single"]
     print(
         f"live slot evaluation ({model or 'llm_service'}): {len(CASES) - len(wrong)}/{len(CASES)} correct, "
         f"{len(false_single)} false single, {len(failed)} failed model calls"

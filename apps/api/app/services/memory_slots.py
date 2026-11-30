@@ -29,6 +29,12 @@ failure is ``multi``.
 **Failure is the safe side.** No model configured, a timeout, a refusal, an invalid answer or any exception gives
 ``("multi", None)``: the claim is still recorded, it just does not supersede anything.
 
+**A question is not a claim** (#320). The same answer says whether the message only *asks* something
+(``temporal_status == "question"``): such a message is :data:`QUESTION`, and the caller records it as conversation but
+asserts nothing, so "Where do I live?" never becomes a known fact. The decision needs no second model call, and it
+errs the same safe way: only a confident ``question`` answer withholds the claim; every failure still asserts ``multi``,
+so a statement is never dropped.
+
 The deterministic decision rules are pinned by ``tests/test_memory_slots.py``; the model's understanding of Arabic,
 English, mixed-language messages, corrections and historical facts is measured against a real model by
 ``tests/live/test_memory_slots_live.py``.
@@ -75,13 +81,19 @@ MAX_MESSAGE_CHARS = 1000
 
 
 class SlotClassification(NamedTuple):
-    """``("single", slot)`` for a clear single-valued state statement, otherwise ``("multi", None)``."""
+    """``("single", slot)`` for a clear single-valued state statement, otherwise ``("multi", None)``.
+
+    ``claim`` is false only for :data:`QUESTION`: a message that states nothing, so nothing is asserted (#320).
+    """
 
     cardinality: Cardinality
     semantic_slot: str | None
+    claim: bool = True
 
 
 MULTI = SlotClassification("multi", None)
+#: A message that only asks something: recorded as conversation, never asserted as a claim (#320).
+QUESTION = SlotClassification("multi", None, claim=False)
 
 
 class SlotExtraction(BaseModel):
@@ -100,7 +112,8 @@ class SlotExtraction(BaseModel):
         description=(
             "'current' only if the message asserts the speaker's value as true now (including a correction or a "
             "completed move). 'past' for a former value, 'future' for a plan, 'negated' for a denial without a new "
-            "value, 'question' for a question, 'hypothetical' for a wish or condition, 'other' otherwise."
+            "value, 'question' for a message that only asks and states nothing about the speaker, 'hypothetical' for "
+            "a wish or condition, 'other' otherwise."
         )
     )
     subject_is_speaker: bool = Field(description="True only if the attribute belongs to the speaker themself.")
@@ -131,6 +144,9 @@ Rules:
 - temporal_status is 'current' only when the message asserts the value as true now. A correction ("no, I meant Paris")
   or a completed move ("I moved to Paris") is current. A former value ("I lived in Berlin in 2010"), a plan
   ("I will move to Rome"), a wish, a condition, a denial without a new value, and a question are not current.
+- temporal_status is 'question' whenever the message only asks something and states nothing about the speaker, whatever
+  the slot (it may be 'none'): "Where do I live?", "Do you remember my name?". A message that states something and
+  also asks ("I moved to Paris, did you know?") is not a question: label what it states.
 - value is copied exactly from the message, in its original language and script. Never translate it.
 Earlier messages are context only: the value must come from the message being labelled."""
 
@@ -161,7 +177,13 @@ def is_grounded(value: str, message: str) -> bool:
 
 
 def decide(message: str, extraction: SlotExtraction) -> SlotClassification:
-    """Accept the model's extraction as a single-valued slot update only when every language-independent check passes."""
+    """Accept the model's extraction as a single-valued slot update only when every language-independent check passes.
+
+    A confident ``question`` answer is :data:`QUESTION` (not a claim). Below :data:`MIN_CONFIDENCE` it is ``multi``:
+    withholding a claim is the direction that could lose a statement, so it needs the same confidence as a supersession.
+    """
+    if extraction.temporal_status == "question":
+        return QUESTION if extraction.confidence >= MIN_CONFIDENCE else MULTI
     if extraction.slot not in SLOT_VOCABULARY:
         return MULTI
     if extraction.temporal_status != "current" or not extraction.subject_is_speaker:
@@ -177,7 +199,7 @@ class SlotClassifier(Protocol):
     """Classifies the newest user message, with the messages before it as context."""
 
     async def classify(self, message: str, context: Sequence[str]) -> SlotClassification:
-        """``("single", slot)`` or ``("multi", None)``; never raises."""
+        """``("single", slot)``, ``("multi", None)`` or :data:`QUESTION`; never raises."""
         ...
 
 
@@ -245,6 +267,7 @@ class LLMSlotClassifier:
             proposed_slot=extraction.slot,
             temporal_status=extraction.temporal_status,
             cardinality=classification.cardinality,
+            claim=classification.claim,
         )
         return classification
 

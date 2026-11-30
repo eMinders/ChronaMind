@@ -20,6 +20,7 @@ from app.services.memory_slots import (
     RESIDENCE,
     SLOT_VOCABULARY,
     LLMSlotClassifier,
+    QUESTION,
     NullSlotClassifier,
     SlotClassification,
     SlotExtraction,
@@ -75,11 +76,10 @@ REFUSED = [
     # a former value is history, not the current state
     ("I lived in Berlin in 2010", extraction(temporal_status="past", value="Berlin")),
     ("كنت ساكن في برلين سنة ٢٠١٠", extraction(temporal_status="past", value="برلين")),
-    # plans, wishes, denials and questions
+    # plans, wishes and denials (a question is QUESTION: see below)
     ("Next year I will move to Rome", extraction(temporal_status="future", value="Rome")),
     ("لو كنت أعيش في روما", extraction(temporal_status="hypothetical", value="روما")),
     ("I don't live in Berlin anymore", extraction(temporal_status="negated", value="Berlin")),
-    ("هل تعرف أين أسكن؟", extraction(temporal_status="question", value="")),
     # someone else's attribute
     ("My sister lives in Cairo", extraction(subject_is_speaker=False, value="Cairo")),
     ("أختي ساكنة في القاهرة", extraction(subject_is_speaker=False, value="القاهرة")),
@@ -98,6 +98,52 @@ def test_a_past_planned_negated_foreign_ungrounded_or_unsure_answer_is_multi(
     message: str, answer: SlotExtraction
 ) -> None:
     assert decide(message, answer) == MULTI == SlotClassification("multi", None)
+
+
+QUESTIONS = [
+    ("Where do I live?", extraction(temporal_status="question", slot="none", value="")),
+    ("أين أسكن؟", extraction(temporal_status="question", slot="none", value="")),
+    ("هل تعرف أين أسكن؟", extraction(temporal_status="question", value="")),
+    # a question that names a value is still a question: it never becomes the user's residence
+    ("Do I still live in Berlin?", extraction(temporal_status="question", value="Berlin")),
+    ("انا لسه ساكن في Berlin؟", extraction(temporal_status="question", value="Berlin")),
+]
+
+
+@pytest.mark.parametrize(("message", "answer"), QUESTIONS)
+def test_a_confident_question_is_not_a_claim_and_never_single_in_any_language(
+    message: str, answer: SlotExtraction
+) -> None:
+    """#320: a question states nothing about the user, so nothing is asserted for it."""
+    decided = decide(message, answer)
+    assert decided == QUESTION
+    assert (decided.cardinality, decided.semantic_slot, decided.claim) == ("multi", None, False)
+
+
+def test_an_unsure_question_answer_is_still_a_claim_so_a_statement_is_never_dropped() -> None:
+    """Control for the test above: withholding a claim needs the same confidence as a supersession."""
+    unsure = extraction(temporal_status="question", slot="none", value="", confidence=0.5)
+    assert decide("I moved to Paris?", unsure) == MULTI
+    assert decide("I moved to Paris?", unsure).claim
+
+
+@pytest.mark.parametrize(("message", "answer", "slot"), ACCEPTED)
+def test_every_statement_is_still_a_claim(message: str, answer: SlotExtraction, slot: str) -> None:
+    del slot
+    assert decide(message, answer).claim
+
+
+@pytest.mark.parametrize(("message", "answer"), REFUSED)
+def test_every_refused_answer_is_still_a_claim(message: str, answer: SlotExtraction) -> None:
+    assert decide(message, answer).claim
+
+
+async def test_a_disabled_or_failed_classifier_never_withholds_a_claim() -> None:
+    async def failing(messages: list[BaseMessage], config: RunnableConfig) -> SlotExtraction:
+        raise RuntimeError("provider down")
+
+    assert (await NullSlotClassifier().classify("Where do I live?", [])).claim
+    assert (await LLMSlotClassifier(failing).classify("Where do I live?", [])).claim
 
 
 def test_grounding_is_unicode_normalized_not_language_specific() -> None:
@@ -122,7 +168,9 @@ def test_the_slot_vocabulary_is_closed() -> None:
 
 async def test_the_classifier_asks_once_and_applies_the_checks_to_the_answer() -> None:
     classifier, model = recorded_classifier({"انتقلت إلى باريس": current(RESIDENCE, "باريس")})
-    assert await classifier.classify("انتقلت إلى باريس", ["أنا ساكن في برلين"]) == ("single", RESIDENCE)
+    assert await classifier.classify("انتقلت إلى باريس", ["أنا ساكن في برلين"]) == SlotClassification(
+        "single", RESIDENCE
+    )
     assert model.asked == ["انتقلت إلى باريس"]
 
 
@@ -142,7 +190,7 @@ async def test_a_malformed_answer_is_asked_once_more_and_a_second_failure_is_mul
             raise ValueError("structured output could not be parsed")
         return extraction(value="Paris")
 
-    assert await LLMSlotClassifier(flaky).classify("I moved to Paris", []) == ("single", RESIDENCE)
+    assert await LLMSlotClassifier(flaky).classify("I moved to Paris", []) == SlotClassification("single", RESIDENCE)
     assert len(calls) == 2
 
     async def always_malformed(messages: list[BaseMessage], config: RunnableConfig) -> SlotExtraction:

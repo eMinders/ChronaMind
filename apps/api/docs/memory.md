@@ -26,7 +26,7 @@ sequenceDiagram
     Note over G: After the LLM response (background)
     G-)C: add(user_id, messages)
     C->>H: ingest_episode (every turn)
-    C->>H: assert (each user turn, as a claim)
+    C->>H: assert (each user turn that is not a question, as a claim)
 ```
 
 Every call is `POST {MEMORY_ENGINE_URL}/v1/call` with `Authorization: Bearer {MEMORY_ENGINE_TOKEN}` and the body
@@ -60,6 +60,11 @@ The app then accepts it only if the value occurs verbatim in the message (after 
 checks pass. There is no keyword or grammar rule for any language. Only the newest user message of each `add()` is
 classified (one model call per turn). Any model failure, and `MEMORY_SLOT_CLASSIFIER=off`, gives
 `cardinality: "multi"` with no slot: the claim is recorded and supersedes nothing.
+
+**A question is not a claim** (#320): when that same answer confidently says the message only asks something ("Where do
+I live?", "أين أسكن؟"), the message is recorded as an episode and never asserted, so it appears in the Conversation
+record and never under Known facts; a failed or disabled classifier still asserts it as `multi`, so a statement is
+never dropped.
 
 | Setting | Default | Meaning |
 |---|---|---|

@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import hashlib
 import unicodedata
+from collections import OrderedDict
 from typing import Any, Literal
 
 import httpx
@@ -62,6 +63,10 @@ from app.services.memory_slots import (
     SlotClassifier,
     configured_classifier,
 )
+
+#: How many withheld questions (#320) one client remembers. Only identities (hashes) are kept, never text; the oldest
+#: is forgotten first, and a forgotten one is recorded ``multi`` if its history is resent, which is the old behaviour.
+_WITHHELD_LIMIT = 10_000
 
 #: The four channels the engine returns, and how each is rendered into prompt context. A hypothesis is never rendered
 #: as a fact, and a conflict is never rendered as a fact either: that separation is the engine's product guarantee.
@@ -130,6 +135,8 @@ class MemoryEngineClient:
         self._slot_classifier = slot_classifier if slot_classifier is not None else configured_classifier()
         self._token_setting = token_setting
         self._read_timeout = read_timeout
+        #: ``(user_id, turn_id)`` of each user message classified as a question and so never asserted (#320)
+        self._withheld: OrderedDict[tuple[str, str], None] = OrderedDict()
 
     # -- configuration -----------------------------------------------------------------------------------------
 
@@ -222,6 +229,13 @@ class MemoryEngineClient:
         replays by idempotency key and its arguments are not read again; classifying it would cost a model call per
         message per turn for nothing. If an earlier call failed outright, such a message is recorded ``multi`` here,
         which is the safe direction (it supersedes nothing).
+
+        **A question is not a claim** (#320). When the classifier answers :data:`~app.services.memory_slots.QUESTION`,
+        the message is recorded as an episode and nothing is asserted, so it appears in the conversation record and
+        never under known facts. Its identity is remembered, so the resends of later turns do not assert it either (an
+        earlier message's ``assert`` would otherwise be its first). That memory is this process's: after a restart, a
+        question still in the history is recorded ``multi`` at the next turn, which is the behaviour before #320. A
+        disabled or failed classifier answers ``MULTI``, so a statement is never withheld.
         """
         if user_id is None or self.backend == "none" or not messages:
             return
@@ -260,10 +274,21 @@ class MemoryEngineClient:
                     if position == newest_user:
                         context = [str(earlier.get("content") or "") for earlier in messages[:position]]
                         classification = await self._slot_classifier.classify(text, context)
+                        if not classification.claim:
+                            self._withhold(user_id, turn_id)
+                    if not classification.claim or (user_id, turn_id) in self._withheld:
+                        continue
                     await self._post(user_id, "assert", _claim_arguments(scope, text, turn_id, classification))
             logger.info("long_term_memory_updated_successfully", user_id=user_id, messages=len(messages))
         except Exception as error:  # noqa: BLE001 - see `search`
             logger.exception("failed_to_update_long_term_memory", user_id=user_id, error=str(error))
+
+    def _withhold(self, user_id: str, turn_id: str) -> None:
+        """Remember that this message is a question, so a resend never asserts it; the oldest is forgotten first."""
+        self._withheld[(user_id, turn_id)] = None
+        self._withheld.move_to_end((user_id, turn_id))
+        while len(self._withheld) > _WITHHELD_LIMIT:
+            self._withheld.popitem(last=False)
 
     async def health(self) -> bool:
         """Whether the host answers its content-free ``/healthz`` with 200. Never raises."""
