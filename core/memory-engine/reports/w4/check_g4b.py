@@ -48,7 +48,9 @@ def check_oracle_control() -> None:
     for scenario in suite.scenarios:
         # Identical public events must produce the same solved answer even when the sealed envelope is altered.
         original = scenario.latent_user
-        changed = original.model_copy(update={"goals": original.goals[::-1], "change_points": (11,)})
+        changed = original.model_copy(
+            update={"goals": original.goals[::-1], "constraints": original.constraints[::-1], "change_points": (11,)}
+        )
         alternative = scenario.model_copy(update={"latent_user": changed})
         assert alternative.public_events() == scenario.public_events()
         recovered = oracle_recover(scenario)

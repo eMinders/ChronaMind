@@ -1,6 +1,6 @@
 # W4 development gate record
 
-**G4 PASS. G4b PASS. W4 acceptance criteria are satisfied.** The decision criteria are in [Roadmap §7](../../PLAN/V2/ROADMAP_V2.md) and the [W4 implementation plan](../../PLAN/V2/W4_IMPLEMENTATION_PLAN.md). The implementation audited ends at `5d5263825c64d48777a872f7e384962b1d08a87d`. Only development streams were generated or scored.
+**G4 PASS. G4b PASS. W4 acceptance criteria are satisfied.** The decision criteria are in [Roadmap §7](../../PLAN/V2/ROADMAP_V2.md) and the [W4 implementation plan](../../PLAN/V2/W4_IMPLEMENTATION_PLAN.md). The final replay was measured from clean commit `2cdd0b7fa7b463430a6de6a1596e6e41e99d5978` and the evidence record was committed in `d917750`. Only development streams were generated or scored.
 
 ## G4 · Public-engine null suite
 
