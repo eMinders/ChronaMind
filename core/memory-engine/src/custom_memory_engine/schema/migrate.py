@@ -62,6 +62,7 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     (32, "032_visibility_sync.sql"),
     (33, "033_erasure_markers.sql"),
     (34, "034_restore_identity_witness.sql"),
+    (35, "035_fail_closed_provenance.sql"),
 )
 VERSION = MIGRATIONS[-1][0]
 OWNER_MARKER = "chronamind:RL-041:v1"

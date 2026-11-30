@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 FORBIDDEN_MODULES = frozenset({"app", "evals", "scripts", "mem0", "mem0ai", "graphiti_core", "langgraph", "fastapi"})
 VENDOR_EXCEPTIONS = {
+    "tests/test_frozen_git_identity.py": frozenset({"scripts"}),
     "evaluation/baselines/b3_mem0.py": frozenset({"mem0", "mem0ai"}),
     "evaluation/baselines/b4_graphiti.py": frozenset({"graphiti_core"}),
     "evaluation/baselines/tests/test_graphiti_integration.py": frozenset({"graphiti_core"}),

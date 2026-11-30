@@ -6,8 +6,29 @@ from pathlib import Path
 import pytest
 
 from evaluation.harness.config import HarnessConfig
+from evaluation.harness.dummy import DummyAdapter, dummy_score
 from evaluation.harness.guard import authorize_run
+from evaluation.harness.runner import run_evaluation
 from evaluation.harness.tests.test_config_contract import config_data
+
+
+def test_single_configuration_runner_cannot_consume_the_own_p_comparison(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="own_p_requires_paired_confirmatory_runner"):
+        run_evaluation(
+            config=HarnessConfig.model_validate_json(json.dumps(config_data())),
+            suite_id="P",
+            split="test",
+            split_path=tmp_path / "unopened",
+            case_loader=lambda: pytest.fail("opened held-out cases"),
+            adapter_factory=DummyAdapter,
+            scorer=dummy_score,
+            run_id="synthetic",
+            output_root=tmp_path,
+            repo_root=tmp_path,
+            confirm_one_shot_test_run=True,
+            pilot_freeze_path=tmp_path / "absent",
+        )
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("confirm", [False, True])

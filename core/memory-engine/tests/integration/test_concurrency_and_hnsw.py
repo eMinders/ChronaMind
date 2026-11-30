@@ -1,8 +1,9 @@
 """RL-093 development-only concurrency and HNSW versus exact recall checks.
 
 This study uses a synthetic compatibility table created inside the disposable test schema. It never loads a
-benchmark split, a frozen scenario, or a confirmatory artifact. The concurrency arm stresses eight independent
-connections inserting disjoint bitemporal rows under the same tenant lock key. The retrieval arm compares the
+benchmark split, a frozen scenario, or a confirmatory artifact. The synthetic write study uses eight independent
+connections inserting disjoint event ranges for one tenant. The mandatory slow-lane test lives in
+``test_slow_lane_concurrency_db.py``. The retrieval arm compares the
 HNSW vector index with an exact scan over the same synthetic vectors.
 """
 

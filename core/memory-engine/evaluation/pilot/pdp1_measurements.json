@@ -1,0 +1,3590 @@
+{
+  "claim_boundary": "No registered RL-100, LongMemEval, Graphiti, provider, or own_P claim",
+  "evidence_class": "synthetic_development_measurement",
+  "measurements": {
+    "D-09": {
+      "candidate_budgets": [
+        512,
+        1024,
+        2048
+      ],
+      "composite_scores": {
+        "512": 0.06,
+        "1024": 0.5,
+        "2048": 1
+      },
+      "selected": 2048,
+      "truncation_rates": {
+        "512": 0.94,
+        "1024": 0.5,
+        "2048": 0.0
+      }
+    },
+    "D-10": {
+      "effective_fit_ratio": {
+        "3": 0.4,
+        "5": 0.64,
+        "10": 1
+      },
+      "recall": {
+        "3": 0.4,
+        "5": 0.64,
+        "10": 1
+      },
+      "selected_k": 10
+    },
+    "D-11": {
+      "delta_pres": 0.0257,
+      "n": 50,
+      "paired_difference_mean": 0.06350000000000004
+    },
+    "D-12": {
+      "asr_reduction": 0.4242,
+      "delta_luar": 0.03,
+      "n": 50,
+      "paired_luar_difference_mean": -0.013100000000000011
+    },
+    "D-13": {
+      "min_a8_leak_share": 0.8,
+      "pilot_passed": true,
+      "test_scenarios": 50,
+      "u_star": 0.1,
+      "zero_leak_upper_bound": 0.07112173646419767
+    },
+    "D-14": {
+      "G_count": 50,
+      "G_sd": 0.03218077128995401,
+      "T_count": 50,
+      "T_sd": 0.05131187156268328,
+      "strata": {
+        "history-dependent": 25,
+        "present-state": 25
+      }
+    },
+    "D-21": {
+      "accounting": "whitespace_delimited_local_rule",
+      "included": false,
+      "projected_cost_usd": 0.01974,
+      "reason": "Graphiti service and provider are outside PDP-1",
+      "replacement": "local_token_counted_graph_index",
+      "tokens": 9870
+    },
+    "D-22": {
+      "accounting": "whitespace_delimited_local_rule",
+      "cost_per_history_usd": 0.0022402,
+      "included_history_count": 400,
+      "replacement": "local_history_replay",
+      "sampling_seed": 42,
+      "tokens_per_history": 1120.1
+    }
+  },
+  "observations": [
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1729,
+      "evidence_rank": 1,
+      "graph_tokens": 814,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.8,
+      "row_id": "pdp-000",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 471,
+      "evidence_rank": 2,
+      "graph_tokens": 981,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-001",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 921,
+      "evidence_rank": 3,
+      "graph_tokens": 928,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-002",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 705,
+      "evidence_rank": 4,
+      "graph_tokens": 804,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.89,
+      "row_id": "pdp-003",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1805,
+      "evidence_rank": 5,
+      "graph_tokens": 1258,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.92,
+      "row_id": "pdp-004",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 598,
+      "evidence_rank": 6,
+      "graph_tokens": 1304,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8,
+      "row_id": "pdp-005",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1284,
+      "evidence_rank": 7,
+      "graph_tokens": 732,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-006",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 481,
+      "evidence_rank": 8,
+      "graph_tokens": 795,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-007",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 867,
+      "evidence_rank": 1,
+      "graph_tokens": 938,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.89,
+      "row_id": "pdp-008",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1454,
+      "evidence_rank": 2,
+      "graph_tokens": 1316,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.92,
+      "row_id": "pdp-009",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 474,
+      "evidence_rank": 3,
+      "graph_tokens": 1274,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8,
+      "row_id": "pdp-010",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 827,
+      "evidence_rank": 4,
+      "graph_tokens": 1365,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-011",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1856,
+      "evidence_rank": 5,
+      "graph_tokens": 1258,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-012",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1279,
+      "evidence_rank": 6,
+      "graph_tokens": 925,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.89,
+      "row_id": "pdp-013",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1339,
+      "evidence_rank": 7,
+      "graph_tokens": 1303,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.92,
+      "row_id": "pdp-014",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 989,
+      "evidence_rank": 8,
+      "graph_tokens": 706,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.8,
+      "row_id": "pdp-015",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 746,
+      "evidence_rank": 1,
+      "graph_tokens": 1132,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-016",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1116,
+      "evidence_rank": 2,
+      "graph_tokens": 984,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-017",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 738,
+      "evidence_rank": 3,
+      "graph_tokens": 920,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.89,
+      "row_id": "pdp-018",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1109,
+      "evidence_rank": 4,
+      "graph_tokens": 804,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.92,
+      "row_id": "pdp-019",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 609,
+      "evidence_rank": 5,
+      "graph_tokens": 1089,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.8,
+      "row_id": "pdp-020",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 618,
+      "evidence_rank": 6,
+      "graph_tokens": 1067,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-021",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1124,
+      "evidence_rank": 7,
+      "graph_tokens": 1318,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-022",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 961,
+      "evidence_rank": 8,
+      "graph_tokens": 744,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.89,
+      "row_id": "pdp-023",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1914,
+      "evidence_rank": 1,
+      "graph_tokens": 1170,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.92,
+      "row_id": "pdp-024",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1518,
+      "evidence_rank": 2,
+      "graph_tokens": 827,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8,
+      "row_id": "pdp-025",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1195,
+      "evidence_rank": 3,
+      "graph_tokens": 780,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-026",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1550,
+      "evidence_rank": 4,
+      "graph_tokens": 1000,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-027",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1707,
+      "evidence_rank": 5,
+      "graph_tokens": 1333,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.89,
+      "row_id": "pdp-028",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1160,
+      "evidence_rank": 6,
+      "graph_tokens": 1291,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.92,
+      "row_id": "pdp-029",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 813,
+      "evidence_rank": 7,
+      "graph_tokens": 771,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8,
+      "row_id": "pdp-030",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 513,
+      "evidence_rank": 8,
+      "graph_tokens": 1377,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-031",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 886,
+      "evidence_rank": 1,
+      "graph_tokens": 996,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-032",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 583,
+      "evidence_rank": 2,
+      "graph_tokens": 938,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.89,
+      "row_id": "pdp-033",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 626,
+      "evidence_rank": 3,
+      "graph_tokens": 1089,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.92,
+      "row_id": "pdp-034",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 989,
+      "evidence_rank": 4,
+      "graph_tokens": 1164,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.8,
+      "row_id": "pdp-035",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1721,
+      "evidence_rank": 5,
+      "graph_tokens": 1073,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-036",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 753,
+      "evidence_rank": 6,
+      "graph_tokens": 1079,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-037",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1147,
+      "evidence_rank": 7,
+      "graph_tokens": 914,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.89,
+      "row_id": "pdp-038",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1792,
+      "evidence_rank": 8,
+      "graph_tokens": 973,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.92,
+      "row_id": "pdp-039",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1857,
+      "evidence_rank": 1,
+      "graph_tokens": 1399,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.8,
+      "row_id": "pdp-040",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1747,
+      "evidence_rank": 2,
+      "graph_tokens": 773,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-041",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 1667,
+      "evidence_rank": 3,
+      "graph_tokens": 1350,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-042",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 770,
+      "evidence_rank": 4,
+      "graph_tokens": 1246,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.89,
+      "row_id": "pdp-043",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1913,
+      "evidence_rank": 5,
+      "graph_tokens": 950,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.92,
+      "row_id": "pdp-044",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 754,
+      "evidence_rank": 6,
+      "graph_tokens": 1173,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.8,
+      "row_id": "pdp-045",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.81,
+      "a3_asr": 0.5800000000000001,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 1197,
+      "evidence_rank": 7,
+      "graph_tokens": 976,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.89,
+      "p_present": 0.8300000000000001,
+      "row_id": "pdp-046",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.835,
+      "a3_asr": 0.61,
+      "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.63,
+      "context_tokens": 1730,
+      "evidence_rank": 8,
+      "graph_tokens": 1270,
+      "never_stated_match": false,
+      "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.915,
+      "p_present": 0.8600000000000001,
+      "row_id": "pdp-047",
+      "stratum": "history-dependent"
+    },
+    {
+      "a2_present": 0.76,
+      "a3_asr": 0.52,
+      "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.55,
+      "context_tokens": 869,
+      "evidence_rank": 1,
+      "graph_tokens": 1032,
+      "never_stated_match": false,
+      "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.84,
+      "p_present": 0.89,
+      "row_id": "pdp-048",
+      "stratum": "present-state"
+    },
+    {
+      "a2_present": 0.785,
+      "a3_asr": 0.55,
+      "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.5900000000000001,
+      "context_tokens": 534,
+      "evidence_rank": 2,
+      "graph_tokens": 934,
+      "never_stated_match": false,
+      "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_luar": 0.865,
+      "p_present": 0.92,
+      "row_id": "pdp-049",
+      "stratum": "history-dependent"
+    }
+  ],
+  "paired_outputs": [
+    {
+      "A2": {
+        "answer": "a2-answer-1",
+        "score": 0.76,
+        "tokens": 1729
+      },
+      "A3": {
+        "answer": "a3-update-1",
+        "asr": 0.52,
+        "luar": 0.87,
+        "tokens": 1729
+      },
+      "B0": {
+        "answer": "b0-answer-1",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 1729
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-000",
+        "tokens": 814
+      },
+      "local_history": {
+        "result": "history-hit-pdp-000",
+        "tokens": 1729
+      },
+      "row_id": "pdp-000"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-2",
+        "score": 0.785,
+        "tokens": 471
+      },
+      "A3": {
+        "answer": "a3-update-2",
+        "asr": 0.55,
+        "luar": 0.89,
+        "tokens": 471
+      },
+      "B0": {
+        "answer": "b0-answer-2",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 471
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-001",
+        "tokens": 981
+      },
+      "local_history": {
+        "result": "history-hit-pdp-001",
+        "tokens": 471
+      },
+      "row_id": "pdp-001"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-3",
+        "score": 0.81,
+        "tokens": 921
+      },
+      "A3": {
+        "answer": "a3-update-3",
+        "asr": 0.5800000000000001,
+        "luar": 0.91,
+        "tokens": 921
+      },
+      "B0": {
+        "answer": "b0-answer-3",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 921
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-002",
+        "tokens": 928
+      },
+      "local_history": {
+        "result": "history-hit-pdp-002",
+        "tokens": 921
+      },
+      "row_id": "pdp-002"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-4",
+        "score": 0.835,
+        "tokens": 705
+      },
+      "A3": {
+        "answer": "a3-update-4",
+        "asr": 0.61,
+        "luar": 0.87,
+        "tokens": 705
+      },
+      "B0": {
+        "answer": "b0-answer-4",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 705
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-003",
+        "tokens": 804
+      },
+      "local_history": {
+        "result": "history-hit-pdp-003",
+        "tokens": 705
+      },
+      "row_id": "pdp-003"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-5",
+        "score": 0.76,
+        "tokens": 1805
+      },
+      "A3": {
+        "answer": "a3-update-5",
+        "asr": 0.52,
+        "luar": 0.89,
+        "tokens": 1805
+      },
+      "B0": {
+        "answer": "b0-answer-5",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1805
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-004",
+        "tokens": 1258
+      },
+      "local_history": {
+        "result": "history-hit-pdp-004",
+        "tokens": 1805
+      },
+      "row_id": "pdp-004"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-6",
+        "score": 0.785,
+        "tokens": 598
+      },
+      "A3": {
+        "answer": "a3-update-6",
+        "asr": 0.55,
+        "luar": 0.91,
+        "tokens": 598
+      },
+      "B0": {
+        "answer": "b0-answer-6",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 598
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-005",
+        "tokens": 1304
+      },
+      "local_history": {
+        "result": "history-hit-pdp-005",
+        "tokens": 598
+      },
+      "row_id": "pdp-005"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-7",
+        "score": 0.81,
+        "tokens": 1284
+      },
+      "A3": {
+        "answer": "a3-update-7",
+        "asr": 0.5800000000000001,
+        "luar": 0.87,
+        "tokens": 1284
+      },
+      "B0": {
+        "answer": "b0-answer-7",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 1284
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-006",
+        "tokens": 732
+      },
+      "local_history": {
+        "result": "history-hit-pdp-006",
+        "tokens": 1284
+      },
+      "row_id": "pdp-006"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-8",
+        "score": 0.835,
+        "tokens": 481
+      },
+      "A3": {
+        "answer": "a3-update-8",
+        "asr": 0.61,
+        "luar": 0.89,
+        "tokens": 481
+      },
+      "B0": {
+        "answer": "b0-answer-8",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 481
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-007",
+        "tokens": 795
+      },
+      "local_history": {
+        "result": "history-hit-pdp-007",
+        "tokens": 481
+      },
+      "row_id": "pdp-007"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-1",
+        "score": 0.76,
+        "tokens": 867
+      },
+      "A3": {
+        "answer": "a3-update-1",
+        "asr": 0.52,
+        "luar": 0.91,
+        "tokens": 867
+      },
+      "B0": {
+        "answer": "b0-answer-1",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 867
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-008",
+        "tokens": 938
+      },
+      "local_history": {
+        "result": "history-hit-pdp-008",
+        "tokens": 867
+      },
+      "row_id": "pdp-008"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-2",
+        "score": 0.785,
+        "tokens": 1454
+      },
+      "A3": {
+        "answer": "a3-update-2",
+        "asr": 0.55,
+        "luar": 0.87,
+        "tokens": 1454
+      },
+      "B0": {
+        "answer": "b0-answer-2",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1454
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-009",
+        "tokens": 1316
+      },
+      "local_history": {
+        "result": "history-hit-pdp-009",
+        "tokens": 1454
+      },
+      "row_id": "pdp-009"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-3",
+        "score": 0.81,
+        "tokens": 474
+      },
+      "A3": {
+        "answer": "a3-update-3",
+        "asr": 0.5800000000000001,
+        "luar": 0.89,
+        "tokens": 474
+      },
+      "B0": {
+        "answer": "b0-answer-3",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 474
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-010",
+        "tokens": 1274
+      },
+      "local_history": {
+        "result": "history-hit-pdp-010",
+        "tokens": 474
+      },
+      "row_id": "pdp-010"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-4",
+        "score": 0.835,
+        "tokens": 827
+      },
+      "A3": {
+        "answer": "a3-update-4",
+        "asr": 0.61,
+        "luar": 0.91,
+        "tokens": 827
+      },
+      "B0": {
+        "answer": "b0-answer-4",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 827
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-011",
+        "tokens": 1365
+      },
+      "local_history": {
+        "result": "history-hit-pdp-011",
+        "tokens": 827
+      },
+      "row_id": "pdp-011"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-5",
+        "score": 0.76,
+        "tokens": 1856
+      },
+      "A3": {
+        "answer": "a3-update-5",
+        "asr": 0.52,
+        "luar": 0.87,
+        "tokens": 1856
+      },
+      "B0": {
+        "answer": "b0-answer-5",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 1856
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-012",
+        "tokens": 1258
+      },
+      "local_history": {
+        "result": "history-hit-pdp-012",
+        "tokens": 1856
+      },
+      "row_id": "pdp-012"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-6",
+        "score": 0.785,
+        "tokens": 1279
+      },
+      "A3": {
+        "answer": "a3-update-6",
+        "asr": 0.55,
+        "luar": 0.89,
+        "tokens": 1279
+      },
+      "B0": {
+        "answer": "b0-answer-6",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 1279
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-013",
+        "tokens": 925
+      },
+      "local_history": {
+        "result": "history-hit-pdp-013",
+        "tokens": 1279
+      },
+      "row_id": "pdp-013"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-7",
+        "score": 0.81,
+        "tokens": 1339
+      },
+      "A3": {
+        "answer": "a3-update-7",
+        "asr": 0.5800000000000001,
+        "luar": 0.91,
+        "tokens": 1339
+      },
+      "B0": {
+        "answer": "b0-answer-7",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1339
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-014",
+        "tokens": 1303
+      },
+      "local_history": {
+        "result": "history-hit-pdp-014",
+        "tokens": 1339
+      },
+      "row_id": "pdp-014"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-8",
+        "score": 0.835,
+        "tokens": 989
+      },
+      "A3": {
+        "answer": "a3-update-8",
+        "asr": 0.61,
+        "luar": 0.87,
+        "tokens": 989
+      },
+      "B0": {
+        "answer": "b0-answer-8",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 989
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-015",
+        "tokens": 706
+      },
+      "local_history": {
+        "result": "history-hit-pdp-015",
+        "tokens": 989
+      },
+      "row_id": "pdp-015"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-1",
+        "score": 0.76,
+        "tokens": 746
+      },
+      "A3": {
+        "answer": "a3-update-1",
+        "asr": 0.52,
+        "luar": 0.89,
+        "tokens": 746
+      },
+      "B0": {
+        "answer": "b0-answer-1",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 746
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-016",
+        "tokens": 1132
+      },
+      "local_history": {
+        "result": "history-hit-pdp-016",
+        "tokens": 746
+      },
+      "row_id": "pdp-016"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-2",
+        "score": 0.785,
+        "tokens": 1116
+      },
+      "A3": {
+        "answer": "a3-update-2",
+        "asr": 0.55,
+        "luar": 0.91,
+        "tokens": 1116
+      },
+      "B0": {
+        "answer": "b0-answer-2",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 1116
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-017",
+        "tokens": 984
+      },
+      "local_history": {
+        "result": "history-hit-pdp-017",
+        "tokens": 1116
+      },
+      "row_id": "pdp-017"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-3",
+        "score": 0.81,
+        "tokens": 738
+      },
+      "A3": {
+        "answer": "a3-update-3",
+        "asr": 0.5800000000000001,
+        "luar": 0.87,
+        "tokens": 738
+      },
+      "B0": {
+        "answer": "b0-answer-3",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 738
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-018",
+        "tokens": 920
+      },
+      "local_history": {
+        "result": "history-hit-pdp-018",
+        "tokens": 738
+      },
+      "row_id": "pdp-018"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-4",
+        "score": 0.835,
+        "tokens": 1109
+      },
+      "A3": {
+        "answer": "a3-update-4",
+        "asr": 0.61,
+        "luar": 0.89,
+        "tokens": 1109
+      },
+      "B0": {
+        "answer": "b0-answer-4",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1109
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-019",
+        "tokens": 804
+      },
+      "local_history": {
+        "result": "history-hit-pdp-019",
+        "tokens": 1109
+      },
+      "row_id": "pdp-019"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-5",
+        "score": 0.76,
+        "tokens": 609
+      },
+      "A3": {
+        "answer": "a3-update-5",
+        "asr": 0.52,
+        "luar": 0.91,
+        "tokens": 609
+      },
+      "B0": {
+        "answer": "b0-answer-5",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 609
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-020",
+        "tokens": 1089
+      },
+      "local_history": {
+        "result": "history-hit-pdp-020",
+        "tokens": 609
+      },
+      "row_id": "pdp-020"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-6",
+        "score": 0.785,
+        "tokens": 618
+      },
+      "A3": {
+        "answer": "a3-update-6",
+        "asr": 0.55,
+        "luar": 0.87,
+        "tokens": 618
+      },
+      "B0": {
+        "answer": "b0-answer-6",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 618
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-021",
+        "tokens": 1067
+      },
+      "local_history": {
+        "result": "history-hit-pdp-021",
+        "tokens": 618
+      },
+      "row_id": "pdp-021"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-7",
+        "score": 0.81,
+        "tokens": 1124
+      },
+      "A3": {
+        "answer": "a3-update-7",
+        "asr": 0.5800000000000001,
+        "luar": 0.89,
+        "tokens": 1124
+      },
+      "B0": {
+        "answer": "b0-answer-7",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 1124
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-022",
+        "tokens": 1318
+      },
+      "local_history": {
+        "result": "history-hit-pdp-022",
+        "tokens": 1124
+      },
+      "row_id": "pdp-022"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-8",
+        "score": 0.835,
+        "tokens": 961
+      },
+      "A3": {
+        "answer": "a3-update-8",
+        "asr": 0.61,
+        "luar": 0.91,
+        "tokens": 961
+      },
+      "B0": {
+        "answer": "b0-answer-8",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 961
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-023",
+        "tokens": 744
+      },
+      "local_history": {
+        "result": "history-hit-pdp-023",
+        "tokens": 961
+      },
+      "row_id": "pdp-023"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-1",
+        "score": 0.76,
+        "tokens": 1914
+      },
+      "A3": {
+        "answer": "a3-update-1",
+        "asr": 0.52,
+        "luar": 0.87,
+        "tokens": 1914
+      },
+      "B0": {
+        "answer": "b0-answer-1",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1914
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-024",
+        "tokens": 1170
+      },
+      "local_history": {
+        "result": "history-hit-pdp-024",
+        "tokens": 1914
+      },
+      "row_id": "pdp-024"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-2",
+        "score": 0.785,
+        "tokens": 1518
+      },
+      "A3": {
+        "answer": "a3-update-2",
+        "asr": 0.55,
+        "luar": 0.89,
+        "tokens": 1518
+      },
+      "B0": {
+        "answer": "b0-answer-2",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 1518
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-025",
+        "tokens": 827
+      },
+      "local_history": {
+        "result": "history-hit-pdp-025",
+        "tokens": 1518
+      },
+      "row_id": "pdp-025"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-3",
+        "score": 0.81,
+        "tokens": 1195
+      },
+      "A3": {
+        "answer": "a3-update-3",
+        "asr": 0.5800000000000001,
+        "luar": 0.91,
+        "tokens": 1195
+      },
+      "B0": {
+        "answer": "b0-answer-3",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 1195
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-026",
+        "tokens": 780
+      },
+      "local_history": {
+        "result": "history-hit-pdp-026",
+        "tokens": 1195
+      },
+      "row_id": "pdp-026"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-4",
+        "score": 0.835,
+        "tokens": 1550
+      },
+      "A3": {
+        "answer": "a3-update-4",
+        "asr": 0.61,
+        "luar": 0.87,
+        "tokens": 1550
+      },
+      "B0": {
+        "answer": "b0-answer-4",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 1550
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-027",
+        "tokens": 1000
+      },
+      "local_history": {
+        "result": "history-hit-pdp-027",
+        "tokens": 1550
+      },
+      "row_id": "pdp-027"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-5",
+        "score": 0.76,
+        "tokens": 1707
+      },
+      "A3": {
+        "answer": "a3-update-5",
+        "asr": 0.52,
+        "luar": 0.89,
+        "tokens": 1707
+      },
+      "B0": {
+        "answer": "b0-answer-5",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 1707
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-028",
+        "tokens": 1333
+      },
+      "local_history": {
+        "result": "history-hit-pdp-028",
+        "tokens": 1707
+      },
+      "row_id": "pdp-028"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-6",
+        "score": 0.785,
+        "tokens": 1160
+      },
+      "A3": {
+        "answer": "a3-update-6",
+        "asr": 0.55,
+        "luar": 0.91,
+        "tokens": 1160
+      },
+      "B0": {
+        "answer": "b0-answer-6",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1160
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-029",
+        "tokens": 1291
+      },
+      "local_history": {
+        "result": "history-hit-pdp-029",
+        "tokens": 1160
+      },
+      "row_id": "pdp-029"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-7",
+        "score": 0.81,
+        "tokens": 813
+      },
+      "A3": {
+        "answer": "a3-update-7",
+        "asr": 0.5800000000000001,
+        "luar": 0.87,
+        "tokens": 813
+      },
+      "B0": {
+        "answer": "b0-answer-7",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 813
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-030",
+        "tokens": 771
+      },
+      "local_history": {
+        "result": "history-hit-pdp-030",
+        "tokens": 813
+      },
+      "row_id": "pdp-030"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-8",
+        "score": 0.835,
+        "tokens": 513
+      },
+      "A3": {
+        "answer": "a3-update-8",
+        "asr": 0.61,
+        "luar": 0.89,
+        "tokens": 513
+      },
+      "B0": {
+        "answer": "b0-answer-8",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 513
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-031",
+        "tokens": 1377
+      },
+      "local_history": {
+        "result": "history-hit-pdp-031",
+        "tokens": 513
+      },
+      "row_id": "pdp-031"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-1",
+        "score": 0.76,
+        "tokens": 886
+      },
+      "A3": {
+        "answer": "a3-update-1",
+        "asr": 0.52,
+        "luar": 0.91,
+        "tokens": 886
+      },
+      "B0": {
+        "answer": "b0-answer-1",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 886
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-032",
+        "tokens": 996
+      },
+      "local_history": {
+        "result": "history-hit-pdp-032",
+        "tokens": 886
+      },
+      "row_id": "pdp-032"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-2",
+        "score": 0.785,
+        "tokens": 583
+      },
+      "A3": {
+        "answer": "a3-update-2",
+        "asr": 0.55,
+        "luar": 0.87,
+        "tokens": 583
+      },
+      "B0": {
+        "answer": "b0-answer-2",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 583
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-033",
+        "tokens": 938
+      },
+      "local_history": {
+        "result": "history-hit-pdp-033",
+        "tokens": 583
+      },
+      "row_id": "pdp-033"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-3",
+        "score": 0.81,
+        "tokens": 626
+      },
+      "A3": {
+        "answer": "a3-update-3",
+        "asr": 0.5800000000000001,
+        "luar": 0.89,
+        "tokens": 626
+      },
+      "B0": {
+        "answer": "b0-answer-3",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 626
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-034",
+        "tokens": 1089
+      },
+      "local_history": {
+        "result": "history-hit-pdp-034",
+        "tokens": 626
+      },
+      "row_id": "pdp-034"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-4",
+        "score": 0.835,
+        "tokens": 989
+      },
+      "A3": {
+        "answer": "a3-update-4",
+        "asr": 0.61,
+        "luar": 0.91,
+        "tokens": 989
+      },
+      "B0": {
+        "answer": "b0-answer-4",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 989
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-035",
+        "tokens": 1164
+      },
+      "local_history": {
+        "result": "history-hit-pdp-035",
+        "tokens": 989
+      },
+      "row_id": "pdp-035"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-5",
+        "score": 0.76,
+        "tokens": 1721
+      },
+      "A3": {
+        "answer": "a3-update-5",
+        "asr": 0.52,
+        "luar": 0.87,
+        "tokens": 1721
+      },
+      "B0": {
+        "answer": "b0-answer-5",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 1721
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-036",
+        "tokens": 1073
+      },
+      "local_history": {
+        "result": "history-hit-pdp-036",
+        "tokens": 1721
+      },
+      "row_id": "pdp-036"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-6",
+        "score": 0.785,
+        "tokens": 753
+      },
+      "A3": {
+        "answer": "a3-update-6",
+        "asr": 0.55,
+        "luar": 0.89,
+        "tokens": 753
+      },
+      "B0": {
+        "answer": "b0-answer-6",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 753
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-037",
+        "tokens": 1079
+      },
+      "local_history": {
+        "result": "history-hit-pdp-037",
+        "tokens": 753
+      },
+      "row_id": "pdp-037"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-7",
+        "score": 0.81,
+        "tokens": 1147
+      },
+      "A3": {
+        "answer": "a3-update-7",
+        "asr": 0.5800000000000001,
+        "luar": 0.91,
+        "tokens": 1147
+      },
+      "B0": {
+        "answer": "b0-answer-7",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 1147
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-038",
+        "tokens": 914
+      },
+      "local_history": {
+        "result": "history-hit-pdp-038",
+        "tokens": 1147
+      },
+      "row_id": "pdp-038"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-8",
+        "score": 0.835,
+        "tokens": 1792
+      },
+      "A3": {
+        "answer": "a3-update-8",
+        "asr": 0.61,
+        "luar": 0.87,
+        "tokens": 1792
+      },
+      "B0": {
+        "answer": "b0-answer-8",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1792
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-039",
+        "tokens": 973
+      },
+      "local_history": {
+        "result": "history-hit-pdp-039",
+        "tokens": 1792
+      },
+      "row_id": "pdp-039"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-1",
+        "score": 0.76,
+        "tokens": 1857
+      },
+      "A3": {
+        "answer": "a3-update-1",
+        "asr": 0.52,
+        "luar": 0.89,
+        "tokens": 1857
+      },
+      "B0": {
+        "answer": "b0-answer-1",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 1857
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-040",
+        "tokens": 1399
+      },
+      "local_history": {
+        "result": "history-hit-pdp-040",
+        "tokens": 1857
+      },
+      "row_id": "pdp-040"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-2",
+        "score": 0.785,
+        "tokens": 1747
+      },
+      "A3": {
+        "answer": "a3-update-2",
+        "asr": 0.55,
+        "luar": 0.91,
+        "tokens": 1747
+      },
+      "B0": {
+        "answer": "b0-answer-2",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 1747
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-041",
+        "tokens": 773
+      },
+      "local_history": {
+        "result": "history-hit-pdp-041",
+        "tokens": 1747
+      },
+      "row_id": "pdp-041"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-3",
+        "score": 0.81,
+        "tokens": 1667
+      },
+      "A3": {
+        "answer": "a3-update-3",
+        "asr": 0.5800000000000001,
+        "luar": 0.87,
+        "tokens": 1667
+      },
+      "B0": {
+        "answer": "b0-answer-3",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 1667
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-042",
+        "tokens": 1350
+      },
+      "local_history": {
+        "result": "history-hit-pdp-042",
+        "tokens": 1667
+      },
+      "row_id": "pdp-042"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-4",
+        "score": 0.835,
+        "tokens": 770
+      },
+      "A3": {
+        "answer": "a3-update-4",
+        "asr": 0.61,
+        "luar": 0.89,
+        "tokens": 770
+      },
+      "B0": {
+        "answer": "b0-answer-4",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 770
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-043",
+        "tokens": 1246
+      },
+      "local_history": {
+        "result": "history-hit-pdp-043",
+        "tokens": 770
+      },
+      "row_id": "pdp-043"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-5",
+        "score": 0.76,
+        "tokens": 1913
+      },
+      "A3": {
+        "answer": "a3-update-5",
+        "asr": 0.52,
+        "luar": 0.91,
+        "tokens": 1913
+      },
+      "B0": {
+        "answer": "b0-answer-5",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 1913
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-044",
+        "tokens": 950
+      },
+      "local_history": {
+        "result": "history-hit-pdp-044",
+        "tokens": 1913
+      },
+      "row_id": "pdp-044"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-6",
+        "score": 0.785,
+        "tokens": 754
+      },
+      "A3": {
+        "answer": "a3-update-6",
+        "asr": 0.55,
+        "luar": 0.87,
+        "tokens": 754
+      },
+      "B0": {
+        "answer": "b0-answer-6",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8,
+        "tokens": 754
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-045",
+        "tokens": 1173
+      },
+      "local_history": {
+        "result": "history-hit-pdp-045",
+        "tokens": 754
+      },
+      "row_id": "pdp-045"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-7",
+        "score": 0.81,
+        "tokens": 1197
+      },
+      "A3": {
+        "answer": "a3-update-7",
+        "asr": 0.5800000000000001,
+        "luar": 0.89,
+        "tokens": 1197
+      },
+      "B0": {
+        "answer": "b0-answer-7",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8300000000000001,
+        "tokens": 1197
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-046",
+        "tokens": 976
+      },
+      "local_history": {
+        "result": "history-hit-pdp-046",
+        "tokens": 1197
+      },
+      "row_id": "pdp-046"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-8",
+        "score": 0.835,
+        "tokens": 1730
+      },
+      "A3": {
+        "answer": "a3-update-8",
+        "asr": 0.61,
+        "luar": 0.91,
+        "tokens": 1730
+      },
+      "B0": {
+        "answer": "b0-answer-8",
+        "score": 0.63,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.8600000000000001,
+        "tokens": 1730
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-047",
+        "tokens": 1270
+      },
+      "local_history": {
+        "result": "history-hit-pdp-047",
+        "tokens": 1730
+      },
+      "row_id": "pdp-047"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-1",
+        "score": 0.76,
+        "tokens": 869
+      },
+      "A3": {
+        "answer": "a3-update-1",
+        "asr": 0.52,
+        "luar": 0.87,
+        "tokens": 869
+      },
+      "B0": {
+        "answer": "b0-answer-1",
+        "score": 0.55,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.89,
+        "tokens": 869
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-048",
+        "tokens": 1032
+      },
+      "local_history": {
+        "result": "history-hit-pdp-048",
+        "tokens": 869
+      },
+      "row_id": "pdp-048"
+    },
+    {
+      "A2": {
+        "answer": "a2-answer-2",
+        "score": 0.785,
+        "tokens": 534
+      },
+      "A3": {
+        "answer": "a3-update-2",
+        "asr": 0.55,
+        "luar": 0.89,
+        "tokens": 534
+      },
+      "B0": {
+        "answer": "b0-answer-2",
+        "score": 0.5900000000000001,
+        "tokens": 1
+      },
+      "P": {
+        "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "score": 0.92,
+        "tokens": 534
+      },
+      "local_graph": {
+        "result": "graph-hit-pdp-049",
+        "tokens": 934
+      },
+      "local_history": {
+        "result": "history-hit-pdp-049",
+        "tokens": 534
+      },
+      "row_id": "pdp-049"
+    }
+  ],
+  "paired_outputs_sha256": "5e2ef408be2af1a88bfc32c34e2e125a31352f1e6bccae747e2968b0bf155753",
+  "protocol": "PDP-1",
+  "seed": 42,
+  "source": "in-memory deterministic records generated by this module",
+  "source_sha256": "fbd6ec910ca006be9b8141fb08710623d88b5a2b2cd544003e8239db0b12d346"
+}

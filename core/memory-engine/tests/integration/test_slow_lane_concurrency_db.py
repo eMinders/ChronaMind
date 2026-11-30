@@ -5,18 +5,24 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from psycopg import AsyncConnection, sql
+from psycopg.errors import ExclusionViolation
 from psycopg.rows import tuple_row
 
+from custom_memory_engine.clock import ClockTick
 from custom_memory_engine.deletion.closure import StaleDeletionEpoch
+from custom_memory_engine.engine.ingest import TurnInput
+from custom_memory_engine.queue.contracts import Job, WorkerResult
 from custom_memory_engine.queue.worker import MAX_ATTEMPTS, enqueue
 from custom_memory_engine.security import provision_runtime_role
+from custom_memory_engine.semantic.contracts import ExtractedClaim, ExtractionResult, TemporalBounds
+from custom_memory_engine.semantic.ingestor import apply_extraction
 from custom_memory_engine.semantic.slow_lane import claim_one, complete_one, enqueue_slow_lane, recover_stale
 from tests.integration.test_migration_m1 import connect, database  # noqa: F401  (fixture)
 
@@ -92,6 +98,119 @@ async def rig(database) -> AsyncIterator[ConcurrencyRig]:  # noqa: F811
                 await owner.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
                 await owner.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
                 await owner.commit()
+
+
+async def test_eight_slow_lane_workers_commit_one_temporal_claim_per_turn(database) -> None:  # noqa: F811
+    """LOAD-CONC: four workers per tenant process adjacent intervals on the same single-valued slot."""
+    users = ["u1", "u2"] * 4
+    turns: dict[str, TurnInput] = {}
+    async with rig(database) as r, AsyncExitStack() as stack:
+        for user in set(users):
+            await r.owner.execute(
+                "INSERT INTO session (id, user_id, started_at) VALUES (%s, %s, %s)", (user, user, T0)
+            )
+        for index, user in enumerate(users):
+            slot = index // 2
+            turn = TurnInput(f"turn-{index}", user, user, slot, "user", f"I worked in office {slot}", T0)
+            turns[turn.turn_id] = turn
+            await r.owner.execute("SELECT set_config('app.user_id', %s, false)", (user,))
+            await r.owner.execute(
+                "INSERT INTO turn (id, session_id, user_id, sequence_no, role, content, occurred_at) "
+                "VALUES (%s, %s, %s, %s, 'user', %s, %s)",
+                (turn.turn_id, user, user, slot, turn.content, T0),
+            )
+            job = enqueue_slow_lane(
+                job_id=f"job-{index}",
+                user_id=user,
+                turn_id=turn.turn_id,
+                extractor_version="dev",
+                candidate_fingerprint="f" * 32,
+            )
+            assert (await enqueue(r.owner, job, schema_name=r.schema)).created
+            replay = await enqueue(r.owner, job.model_copy(update={"id": f"replay-{index}"}), schema_name=r.schema)
+            assert not replay.created and replay.job.id == job.id
+
+        workers = [r.conn1, r.conn2] + [await stack.enter_async_context(connect(database)) for _ in range(6)]
+
+        async def claim(conn: AsyncConnection, user: str) -> Job:
+            job = await claim_one(conn, user, schema_name=r.schema, role=r.role)
+            assert job is not None and job.user_id == user
+            return job
+
+        rejected_constraints: list[str | None] = []
+
+        async def write(conn: AsyncConnection, job: Job, tick: ClockTick) -> None:
+            assert job.turn_id is not None
+            turn = turns[job.turn_id]
+            start = T0 - timedelta(days=4 - turn.sequence_no)
+            bounds = TemporalBounds(start.isoformat(), (start + timedelta(days=1)).isoformat())
+            extracted = ExtractedClaim(turn.content, turn.content, semantic_slot="office", temporal=bounds)
+            await apply_extraction(
+                conn,
+                user_id=job.user_id,
+                scope_path=f"/u/{job.user_id}/",
+                turn=turn,
+                episode_id=None,
+                extraction=ExtractionResult(claims=(extracted,), extractor_version="dev"),
+                clock_tick=tick,
+                schema_name=r.schema,
+            )
+            if job.id == "job-0" and job.attempts == 1:
+                # A distinct version of this same single-valued fact would overlap on both time axes.
+                try:
+                    await conn.execute(
+                        "INSERT INTO memory_version (id, memory_key, user_id, status, lifecycle, kind, subject_key, "
+                        "predicate_key, semantic_slot, single_valued, content, event_range, recorded_range, "
+                        "layer, scope_path, visibility) SELECT 'overlap', 'overlap', user_id, status, lifecycle, "
+                        "kind, subject_key, predicate_key, semantic_slot, single_valued, content, event_range, "
+                        "recorded_range, layer, scope_path, visibility FROM memory_version "
+                        "WHERE user_id=%s AND content=%s",
+                        (job.user_id, turn.content),
+                    )
+                except ExclusionViolation as overlap:
+                    rejected_constraints.append(overlap.diag.constraint_name)
+                    raise
+
+        async def complete(conn: AsyncConnection, job: Job) -> WorkerResult:
+            return await complete_one(conn, job.user_id, job, write, schema_name=r.schema, role=r.role)
+
+        async with asyncio.timeout(30):
+            jobs = await asyncio.gather(*(claim(conn, user) for conn, user in zip(workers, users, strict=True)))
+            assert {job.id for job in jobs} == {f"job-{i}" for i in range(8)}
+            results = await asyncio.gather(*(complete(conn, job) for conn, job in zip(workers, jobs, strict=True)))
+        for result in results:
+            if result.job_id == "job-0":
+                assert (result.status, result.reason) == ("idle", "job_failed")
+            else:
+                assert result.status == "done"
+        assert rejected_constraints == ["no_bitemporal_overlap"]
+        assert await (await r.owner.execute("SELECT count(*) FROM memory_version")).fetchone() == (7,)
+        await r.owner.execute("UPDATE job SET next_run_at = now() WHERE id = 'job-0'")
+        retry = await claim(workers[0], "u1")
+        assert (retry.id, retry.attempts) == ("job-0", 2)
+        assert (await complete(workers[0], retry)).status == "done"
+        assert (await complete(workers[0], retry)).reason == "lease_lost"
+
+        stored = await r.owner.execute(
+            "SELECT v.user_id, e.turn_id, v.content, lower(v.event_range), upper(v.event_range) "
+            "FROM memory_version v LEFT JOIN memory_evidence e ON e.version_id = v.id "
+            "WHERE v.status = 'active' AND v.single_valued AND v.semantic_slot = 'office' "
+            "AND upper_inf(v.recorded_range) ORDER BY e.turn_id"
+        )
+        assert await stored.fetchall() == [
+            (
+                t.user_id,
+                t.turn_id,
+                t.content,
+                T0 - timedelta(days=4 - t.sequence_no),
+                T0 - timedelta(days=3 - t.sequence_no),
+            )
+            for t in turns.values()
+        ]
+        assert await (await r.owner.execute("SELECT count(*) FROM memory_version")).fetchone() == (8,)
+        assert await (
+            await r.owner.execute("SELECT count(*) FROM job WHERE status='done' AND payload IS NULL")
+        ).fetchone() == (8,)
 
 
 async def test_two_concurrent_claim_one_calls_take_distinct_jobs(database) -> None:  # noqa: F811

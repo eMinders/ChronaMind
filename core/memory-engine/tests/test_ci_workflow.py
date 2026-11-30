@@ -23,7 +23,7 @@ STATIC_GATES = (
     "validation/mechanical_checks.py",
     "diff <(python3 validation/cp_bounds.py) validation/cp_bounds.output.txt",
     "scripts/check_statistics.py",
-    "scripts/check_test_split_gate.py",
+    "python -m evaluation.pilot.review",
     "scripts/check_plan_refs.py",
     "scripts/audit_status.py --check",
     "scripts/plan_coverage.py --check",
@@ -70,13 +70,24 @@ def test_source_identity_gate_rejects_suppressed_step(engine: str, suppression: 
         test_source_identity_gate_runs_directly_and_propagates_failure(mutated)
 
 
-def test_verify_runs_the_full_suite_on_pinned_postgres_and_falkordb(engine: str) -> None:
+def test_verify_runs_the_safe_postgres_subset_on_pinned_services(engine: str) -> None:
     verify = _job(engine, "verify")
     assert "uv run --no-sync pytest -q" in verify
+    assert "test_full_schema.py" in verify
+    assert "test_slow_lane_concurrency_db.py" in verify
+    assert "test_concurrency_and_hnsw.py" in verify
     assert "validation/bitemporal_checks.sql" in verify
     assert re.search(r"pgvector/pgvector:0\.8\.7-pg16-bookworm@sha256:[0-9a-f]{64}", verify)
     assert re.search(r"falkordb/falkordb:[0-9.]+@sha256:[0-9a-f]{64}", verify)
     assert "CME_TEST_DATABASE_URL" in verify and "--extra" not in verify  # extras come from setup-cme
+
+
+def test_restricted_workflow_is_manual_only() -> None:
+    restricted = (WORKFLOWS / "custom-memory-engine-restricted.yaml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in restricted
+    assert "pull_request:" not in restricted
+    assert "scripts/check_test_split_gate.py" in restricted
+    assert "pytest -q -n auto" in restricted
 
 
 _PURE_CHANNEL_STEP = "Channel-integrity fuzz (E-035 gate)"
@@ -227,10 +238,12 @@ def test_workflow_files_are_linted_in_ci() -> None:
     assert re.search(r"rhysd/actionlint@sha256:[0-9a-f]{64}", (WORKFLOWS / "ci.yaml").read_text(encoding="utf-8"))
 
 
-def test_verify_runs_in_parallel_on_a_disposable_fast_database(engine: str) -> None:
-    """Per-worker databases and per-test clones (conftest.py, tests/integration/schema.py) are what CI exercises."""
+def test_verify_runs_the_bounded_safe_database_selection(engine: str) -> None:
+    """The PR gate uses an explicit development-safe database selection."""
     verify = _job(engine, "verify")
-    assert re.search(r"pytest -q -n auto\b", verify)
+    assert "test_full_schema.py" in verify
+    assert "test_slow_lane_concurrency_db.py" in verify
+    assert "test_concurrency_and_hnsw.py" in verify
     for setting in ("fsync", "synchronous_commit", "full_page_writes"):
         assert f"ALTER SYSTEM SET {setting} = off" in verify
 

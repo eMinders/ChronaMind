@@ -1,59 +1,25 @@
-# own_P confirmatory claim package
+# own_P confirmatory claim for methodology review
 
-**Status:** Technical draft. The confirmatory split is unused. This document does not authorize a run and is not a signed PilotFreeze.
+**Disposition.** Unsigned pre-W5 specification. Confirmatory eligibility is on hold under #343. Integrity checks and a durable one-shot claim protect future reads. Neither establishes who accessed earlier bytes or resolves their scientific eligibility. The methodology owner and supervisor must record a dated, suite-specific eligibility disposition and its basis before freeze. An unresolved or compromised split cannot support this claim. Any replacement requires a separately approved prospective protocol.
 
-## Claim
-On the frozen `own_P` confirmatory split, a semantically proposing cognition pipeline has higher precision at verified admission than `X-freeform`, while satisfying the pre-declared false-admission and refutability requirements.
+## S9 estimand
 
-The claim is evaluated at the scenario cluster level. A scenario is the independent resampling unit. Individual turns and probes are nested observations and do not increase the independent sample size.
+Compare the W5 semantic proposer `P` with provider-neutral `X-freeform` on the same scenarios under the same frozen model, tokenizer, budget, temperature and execution contract. Freeze each arm's prompts, adapters and mapping of its outputs to verified predictions before access. Deterministic recall arms alone do not implement `P` (V2-D92). Generation and evidence scoring use public events without latent rules, sealed metadata or outcome labels. A separate scorer compares the predictions to planted predicates after both arms finish. Freeze the predicate-matching rubric before access.
 
-## Systems
+For each system and scenario report the count of threshold-qualified verified predictions, the count matching the planted rule, their ratio (precision), and the planted base rate. Report proposed and provisional counts separately. The primary contrast is the equally weighted mean of paired scenario precisions, `P − X-freeform`, over scenarios with defined precision in both arms. Its population is conditional on both arms admitting. Tabulate all scenarios by both/only-P/only-baseline/neither admitting and by register and noise. Report all stratum effects and intervals with their denominators. Zero admissions makes precision undefined. With no defined pairs S9 is inconclusive. Missing system outputs, missing gold, or incomplete scoring block support. No outcome-based exclusions, reruns, imputation or substitution of the pooled candidate ratio.
 
-- `P` is the W5 cognition pipeline under evaluation.
-- `X-freeform` is the provider-neutral free-form reflection baseline.
-- Deterministic co-occurrence, temporal-window, scope-conditioned, and procedure-similarity operators are recall arms. They cannot be substituted for the semantic proposer required by `V2-D92`.
-- All systems use the same frozen model, tokenizer, prompt, budget, temperature, adapter, and execution configuration for the declared comparison.
+## Decision rule submitted for freeze
 
-## Estimand and hypothesis
+The roadmap requires S9 superiority, bounded FAR and refutability together. The research program names five F3 hypotheses. The following operational choices specify this **S9-only claim** for prospective human approval. No non-S9 superiority result can be earned from this package. [Roadmap §8](../../PLAN/V2/ROADMAP_V2.md) · [Research program §3](../../PLAN/V2/RESEARCH_PROGRAM_V2.md)
 
-For each scenario, compute the proportion of threshold-qualified verified abstractions whose predicate matches the planted latent rule. The primary estimand is the paired scenario-level difference in `precision@verified` between `P` and `X-freeform`.
+- Reserve the whole F3 Holm family, `S9` (precision vs `X-freeform`), `S10` (FAR vs `X-noopportunity`), `S11` (precision and recall vs `X-noverify`), `S12` (bound violations vs `X-ignore-undetermined`), `S13` (task accuracy vs `X-noabstraction`). Assign raw `p = 1` to each untested member. No slot disappears. Sort ascending, breaking ties by ID. Use strict step-down cutoffs `0.05/5`, `0.05/4`, `0.05/3`, `0.05/2`, `0.05/1`, stopping at the first failure. Thus S9 must clear raw `p < 0.01` and adjusted `p < 0.05`. The historical three-test family (H1 history, max of H2 dense and lexical p-values, H3 ASR) has cutoffs `0.05/3`, `0.05/2`, `0.05`. Per-look admission Holm instead covers all candidate tests in that reflection run at FWER 0.05. Neither supplies the S9 adjustment. [Family contract](../stats/README.md) · [Statistics §5.4.3](../../PLAN/V2/STATISTICS.md)
+- Test a zero paired difference against positive superiority. Require a positive estimated mean, a positive lower endpoint of the paired 95% percentile interval (10,000 scenario-cluster resamples), and the Holm decision above. Use the existing two-sided paired sign-flip p-value conservatively, retaining ties in effect counts. This test requires sign-exchangeable differences under the null. Enumerate up to 16 nonzero pairs and use 100,000 Monte Carlo draws otherwise. Fix analysis RNG settings in the signed protocol before access. Turns, runs, candidates and probes stay within scenario. [Statistical instruments](../stats/README.md)
+- At verification use `o = s + k + u > 0`, `1 − CP_upper(k + u, o) ≥ 0.90`, coverage `(s + k)/o ≥ 0.60`, at least three refutation attempts, a clean negative-control slice and the zero-counter rule. Apply dependence, per-look Holm and lifetime gates. Require later, context-disjoint verification against base-rate and block-permuted nulls. Record a generated counter-world that flips the verification outcome and record recovery or retirement. A missing or failed control blocks support. [V2-D30](../../PLAN/V2/DECISIONS_V2.md) · [Statistics §§3–7](../../PLAN/V2/STATISTICS.md)
+- Report candidate-conditioned `FAR_tau = false qualified admissions / all qualified admissions` with counts. Separately report `scenarios with any false admission / all evaluated scenarios`, including scenarios with no admission. Report one-sided 97.5% upper bounds. CP requires independent exchangeable Bernoulli units. If multiple admissions within a scenario invalidate a candidate-level CP bound, report it as descriptive only and withhold the claim unless a scenario-dependence-valid method was frozen prospectively. With zero qualified candidates the candidate rate and bound are undefined and G5 is inconclusive. A zero numerator with positive denominator still has a positive upper bound.
+- Proposed G5 candidate FAR upper limit **0.05**. Approval must explicitly bind this value and the dependence treatment. The roadmap requires a predeclared limit and supplies no numeric G5 ceiling. G4's development scenario-level floor is a separate quantity. G4 observed zero affected scenarios among 100, upper bound `0.0362166926`, and zero qualified candidates, giving undefined candidate FAR. [G4 protocol](../suites/NULL_SUITE.md)
 
-- Null hypothesis: the paired mean difference is less than or equal to zero.
-- Alternative hypothesis: the paired mean difference is positive.
-- The decision uses the pre-registered cluster bootstrap and Holm-adjusted family specified by the canonical statistics plan.
-- Results are reported separately by linguistic register and noise level. No pooled result may conceal a failed stratum.
+## Authority and provenance
 
-## Required validity criteria
+J7 requires Member 4 (`R-DB`) and Member 2 (`R-ENGINE`) co-review, plus a dated supervisor waiver for any accepted mandatory-row limitation. J8 needs actual development-only RL-100 measurements and genuine sign-off by three distinct people in the roles `methodology_owner` (Member 3/R-METHOD), `project_lead` (Member 1/R-LEAD), and `supervisor`. The Project Owner may authorize a scoped pre-W5 development pilot so the team can collect the missing measurements. Record that authorization, its allowed dev inputs and its scope before execution. J8 signatories review the resulting evidence afterward. Technical preparation alone supplies neither that authorization nor a signature or waiver. The Project Owner separately authorizes W5 implementation. A signed, committed and tagged PilotFreeze and explicit one-shot execution authorization are separate prerequisites for confirmatory access. [J7](../../PLAN/issue_drafts/RL-094.md) · [J8](../../PLAN/issue_drafts/RL-100.md) · [Execution plan](../../PLAN/V2/W5_EXECUTION_PLAN.md)
 
-1. The system must preserve the public API boundary and tenant scope.
-2. Proposals must be generated without latent rules, sealed metadata, gold predicates, or confirmatory labels.
-3. Evidence scoring must be blind to outcome labels.
-4. The engine must distinguish provisional hypotheses from threshold-qualified `verify` admissions.
-5. `FAR_tau` is computed only over threshold-qualified verification opportunities with its denominator stated.
-6. The refutation path must attempt counter-evidence and record recovery or retirement.
-7. The result must include finite-sample bounds, dependence treatment, multiplicity adjustment, missingness, exclusions, and all negative controls.
-8. The report must retain the candidate-conditioned FAR as **undefined** if no candidate crosses the verification threshold. It must never be represented as zero percent.
-
-## Frozen data contract
-
-The source split is `research/benchmarks/splits/own_P.yaml`. Its dev/test split file hash and dataset manifest hashes are recorded in `research/benchmarks/splits/FREEZE_LIST.md` and `research/benchmarks/own_P/MANIFEST.txt`. The test bytes are protected by G-TS and the `PilotFreeze` authorization guard.
-
-The confirmatory run must record the exact git tag, config execution hash, split-file hash, dataset hash, model and tokenizer identifiers, prompt hash, seed, budget ledger, adapter version, and artifact hashes before scoring. It must create the one-shot claim before the first test-split read. A crash or partial run permanently consumes the claim.
-
-## Statistical protocol
-
-- Scenario is the cluster and resampling unit.
-- Bootstrap intervals and paired comparisons use the declared finite-sample procedure in `evaluation/stats`.
-- Holm adjustment covers the pre-declared confirmatory family. No post-hoc family expansion is allowed.
-- Threshold qualification is evaluated through `verify`, with the CP bound gating verification rather than candidate creation as resolved by `V2-D40`.
-- Undetermined observations remain in conservative bounds.
-- Exclusion rules are applied before outcome inspection and recorded with reasons.
-- No result is called supported when the applicable bound, denominator, or validity control is undefined.
-
-## G4 limitation carried forward
-
-The W4 development null suite produced zero threshold-qualified false admissions. Its scenario-level one-sided 97.5% Clopper–Pearson upper bound was `0.0362166926`. The candidate-conditioned false-admission bound was undefined because zero candidates crossed the verification threshold. The confirmatory report must preserve those two denominators separately and predeclare how a zero candidate denominator affects interpretation.
-
-## Approval state
-
-This draft is ready for methodology review. It is not approved or frozen. The missing external actions are a completed development-only RL-100 pilot record, a J7 testing-matrix review, three genuine distinct sign-offs for `methodology_owner`, `project_lead`, and `supervisor`, a committed/tagged `PilotFreeze` envelope, and the one-shot claim created immediately before any authorized confirmatory run.
+Before scoring, bind the reviewed protocol, exact config, dataset and split hashes, models, tokenizer, prompts, RNG settings, adapters and budget ledger to the approved revision. Persist the suite-specific one-shot claim before the first confirmatory read. A crash or partial run consumes it. Record artifact hashes, missingness, exclusions and failed controls in the report. The unsigned review manifest binds only local review documents and cannot supply the signed envelope.

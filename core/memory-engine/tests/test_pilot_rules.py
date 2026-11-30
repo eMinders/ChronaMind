@@ -1,5 +1,6 @@
 """Unit tests for RL-011 pre-registered pilot freeze rules (D-09..D-14, D-21, D-22)."""
 
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -30,14 +31,17 @@ def test_pilot_plan_document_completeness() -> None:
 def test_d09_select_memory_token_budget() -> None:
     scores = {512: 0.72, 1024: 0.78, 2048: 0.79}
     costs = {512: 8.0, 1024: 12.0, 2048: 19.0}
-    assert select_memory_token_budget(scores, costs, budget_cap_usd=20.0) == 1024
+    choose = partial(select_memory_token_budget, projected_tokens={512: 5, 1024: 10, 2048: 20}, token_cap=20)
+    assert choose(scores, costs, budget_cap_usd=20.0) == 1024
     scores_high = {512: 0.70, 1024: 0.75, 2048: 0.79}
-    assert select_memory_token_budget(scores_high, costs, budget_cap_usd=20.0) == 2048
-    assert select_memory_token_budget(scores_high, costs, budget_cap_usd=10.0) == 512
+    assert choose(scores_high, costs, budget_cap_usd=20.0) == 2048
+    assert choose(scores_high, costs, budget_cap_usd=10.0) == 512
+    assert choose(scores_high, costs, budget_cap_usd=20.0, token_cap=9) == 512
+    assert choose({512: 0.10, 1024: 0.12, 2048: 0.12}, costs, budget_cap_usd=20) == 1024
     flat_scores = {512: 0.75, 1024: 0.755, 2048: 0.756}
-    assert select_memory_token_budget(flat_scores, costs, budget_cap_usd=20.0, truncation_rate_at_512=0.15) == 1024
+    assert choose(flat_scores, costs, budget_cap_usd=20.0, truncation_rate_at_512=0.15) == 1024
     with pytest.raises(ValueError, match="invalid_budget_cap"):
-        select_memory_token_budget(scores, costs, budget_cap_usd=0.0)
+        choose(scores, costs, budget_cap_usd=0.0)
 
 
 def test_d10_select_primary_k() -> None:
@@ -49,6 +53,8 @@ def test_d10_select_primary_k() -> None:
     low_recalls = {3: 0.15, 5: 0.20, 10: 0.40}
     all_fit = {3: 1.0, 5: 1.0, 10: 0.95}
     assert select_primary_k(low_recalls, all_fit) == 10
+    with pytest.raises(ValueError, match="no_admissible_primary_k"):
+        select_primary_k(recalls, dict.fromkeys(recalls, 0.89))
 
 
 def test_d11_compute_present_state_margin() -> None:
@@ -118,14 +124,39 @@ def test_d21_evaluate_b4_inclusion_gate() -> None:
     )
 
 
+def test_d21_both_quarter_caps_are_inclusive() -> None:
+    gate = partial(
+        evaluate_b4_inclusion_gate,
+        end_to_end_success=True,
+        uses_frozen_models=True,
+        total_budget_cap_usd=8,
+        projected_b4_cost_usd=2,
+        total_token_cap=100,
+    )
+    assert gate(projected_b4_tokens=25)
+    assert not gate(projected_b4_tokens=26)
+    assert not gate(projected_b4_tokens=25, uses_frozen_models=False)
+    assert not gate(projected_b4_tokens=25, end_to_end_success=False)
+
+
 def test_d22_select_longmemeval_budget_plan() -> None:
-    full_plan = select_longmemeval_budget_plan(cost_per_history_usd=0.08, lme_budget_cap_usd=40.0)
+    plan = partial(select_longmemeval_budget_plan, tokens_per_history=100, lme_token_cap=50_000)
+    full_plan = plan(cost_per_history_usd=0.08, lme_budget_cap_usd=40.0)
     assert full_plan.mode == "full"
     assert full_plan.test_history_count == 400
 
-    subset_plan = select_longmemeval_budget_plan(cost_per_history_usd=0.20, lme_budget_cap_usd=40.0)
+    assert full_plan.projected_cost_usd == 40
+    assert plan(cost_per_history_usd=0.08, lme_budget_cap_usd=40, lme_token_cap=25_000).test_history_count == 200
+    subset_plan = plan(cost_per_history_usd=0.20, lme_budget_cap_usd=40.0)
     assert subset_plan.mode == "stratified_subset"
-    assert subset_plan.test_history_count == 200
+    assert subset_plan.test_history_count == 160
 
     with pytest.raises(ValueError, match="budget_insufficient_for_minimum_stratified_subset"):
-        select_longmemeval_budget_plan(cost_per_history_usd=0.50, lme_budget_cap_usd=40.0)
+        plan(cost_per_history_usd=0.50, lme_budget_cap_usd=40.0)
+
+    with pytest.raises(ValueError, match="invalid_history_bounds"):
+        plan(
+            cost_per_history_usd=0.08,
+            lme_budget_cap_usd=40.0,
+            total_test_histories=500,
+        )

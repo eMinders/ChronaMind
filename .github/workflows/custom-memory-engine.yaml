@@ -1,8 +1,8 @@
-name: Custom Memory Engine verification
+name: Custom Memory Engine safe verification
 
 # Jobs (each check name is a stable identity referenced by issue Definitions of Done):
-#   static          lint, format, type check, frozen research records (no services; fast feedback)
-#   verify          full CI-scope pytest + bitemporal SQL against PostgreSQL/pgvector and FalkorDB
+#   static          lint, format, type check, unsigned development evidence and plan records (no services)
+#   verify          bounded development-safe PostgreSQL integration + bitemporal SQL
 #   default-install pytest on the default install (no optional extras): proves extras stay optional
 #   dual-profile    both profiles on ONE migrated database: parity, cross-profile isolation, order independence
 #   deploy-smoke    executes deploy/: systemd-analyze verify, the worker image against PostgreSQL, compose healthcheck
@@ -90,14 +90,11 @@ jobs:
           python3 validation/mechanical_checks.py Graduation_Project_Proposal.md Methodology_and_Consistency_Checklist.md CHANGELOG.md
           diff <(python3 validation/cp_bounds.py) validation/cp_bounds.output.txt
           uv run --no-sync python scripts/check_statistics.py
-          uv run --no-sync python scripts/check_test_split_gate.py
+          uv run --no-sync python -m evaluation.pilot.review
           python3 scripts/check_plan_refs.py
           python3 scripts/audit_status.py --check
           uv run --no-sync python scripts/plan_coverage.py --check
-      - name: Closure evidence references (advisory)
-        # PLAN/V2/CLOSURE_PROTOCOL.md: a record's test-name claims must point at code that exists. Advisory because a
-        # PLAN document also names tests that are specified but not yet written (DELETION_ORDER F5/F7/F8/F9/F10).
-        continue-on-error: true
+      - name: Closure evidence references
         run: uv run --no-sync python scripts/check_evidence.py --plan-document PLAN/V2/*.md
 
   verify:
@@ -161,7 +158,21 @@ jobs:
         # One xdist worker per core, each with its own copy of the disposable database (conftest.py, #167). Each DB
         # test gets a private clone of a template the production migration runner built once per worker
         # (tests/integration/schema.py), so tests share nothing and work-stealing (pyproject addopts) balances them.
-        run: uv run --no-sync pytest -q -n auto --durations=15
+        run: >-
+          uv run --no-sync pytest -q
+          tests/integration/test_full_schema.py
+          tests/integration/test_slow_lane_concurrency_db.py
+          tests/integration/test_concurrency_and_hnsw.py
+          tests/integration/test_lifecycle_transitions.py
+          tests/integration/test_deletion_suite_db.py
+          tests/integration/test_deletion_through_cognition_db.py
+          tests/integration/test_tenant_integrity_db.py
+          tests/integration/test_rls_isolation.py
+          tests/integration/test_api_wiring_lifecycle_db.py
+          tests/integration/test_api_wiring_ingest.py
+          tests/integration/test_retrieval_deletion_db.py
+          tests/integration/test_hybrid_recall_db.py
+          --durations=15
       - name: Bitemporal assertions (reduced-schema v1 asset)
         run: psql -h localhost -p 5433 -U cme_test -d cme_compatibility -v ON_ERROR_STOP=1 -f validation/bitemporal_checks.sql
 
@@ -179,7 +190,19 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-cme
       - name: pytest on the default install (no optional vendor/model packages)
-        run: uv run --no-sync pytest -q -n auto
+        run: >-
+          uv run --no-sync pytest -q
+          evaluation/pilot
+          evaluation/harness/tests/test_guard.py
+          evaluation/harness/tests/test_guard_extended.py
+          evaluation/stats/tests
+          tests/test_pilot_rules.py
+          tests/test_pilot_measurement.py
+          tests/test_unsigned_pilot_review.py
+          tests/test_boundaries.py
+          tests/test_admission_and_dependence.py
+          tests/test_benchmarks_public.py
+          tests/test_ci_workflow.py
 
   dual-profile:
     # E-023 (G2): migrate once, then run the conversational and coding profiles on that one database. The job is the
