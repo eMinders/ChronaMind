@@ -3,6 +3,7 @@
  * Do not make direct changes to the file.
  */
 
+// CI-03 control: a hand edit of this generated file. This commit is reverted right after the red run.
 export interface paths {
     "/": {
         parameters: {
