@@ -21,6 +21,7 @@ from evaluation.baselines.runtime import MeteredServices, OpenAITransport
 from evaluation.baselines.stores import PostgresRawStore
 from evaluation.baselines.tokenization import TiktokenTokenizer
 from evaluation.baselines.vendor import B3Mem0Adapter, B4GraphitiAdapter
+from evaluation.baselines.x_freeform import XFreeformAdapter
 from evaluation.harness.config import HarnessConfig
 from evaluation.harness.models import Record
 
@@ -84,6 +85,8 @@ def assemble_adapter(
         adapter = B0SessionAdapter(checked, selected, services)
     elif checked.system_id == "B1":
         adapter = B1FullHistoryAdapter(checked, selected, services)
+    elif checked.system_id == "X-freeform":
+        adapter = XFreeformAdapter(checked, selected, services)
     elif checked.system_id == "B2":
         adapter = B2DenseAdapter(checked, selected, services)
     elif checked.system_id == "B2h":

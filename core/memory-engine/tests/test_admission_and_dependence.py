@@ -8,6 +8,7 @@ from typing import Any, cast
 import pytest
 
 from custom_memory_engine.soundness.admission import Ledger, assess
+from evaluation.stats.ablations import assess_ignore_undetermined
 from evaluation.stats.admission import (
     DEFAULT_TAU_CONFIDENCE,
     DEFAULT_TAU_COVERAGE,
@@ -29,6 +30,16 @@ from evaluation.stats.dependence import (
 from validation.cp_bounds import cp_upper
 
 _MIN_ZERO_COUNTER_FAILING_AT_97_5 = 29
+
+
+def test_x_ignore_undetermined_is_a_named_positive_control_for_r3() -> None:
+    control = assess_ignore_undetermined(5, 0, 45)
+    corrected = assess_admission(5, 0, 45, refutation_attempts=3, negative_control_clean=True)
+    assert control.ablation == "X-ignore-undetermined"
+    assert control.admissible_by_bound is True
+    assert control.confidence_lower > 0.90
+    assert corrected.admissible is False
+    assert corrected.ledger.confidence_lower < 0.10
 
 
 def test_ledger_and_assess_admission_thresholds() -> None:
@@ -107,7 +118,7 @@ def test_closed_testing_and_far_tau() -> None:
     assert by_id["c-untested"].admissible is False
 
     # At the specification's FWER 0.05 (STATISTICS.md §5.4.3) the borderline pair passes both the per-abstraction
-    # bound (0.9026 >= 0.90 at one-sided 97.5%) and Holm (0.04506 <= 0.05).
+    # bound (0.9026 >= 0.90 at one-sided 97.5%) and Holm (0.04506 < 0.05).
     default_by_id = {o.candidate_id: o for o in closed_testing_admit(candidates)}
     assert default_by_id["c-strong"].admissible is True
     assert default_by_id["c-borderline-1"].admissible is True

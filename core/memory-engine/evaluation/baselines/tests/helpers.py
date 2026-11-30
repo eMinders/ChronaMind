@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from evaluation.baselines.contracts import (
     ADAPTER_VERSION,
+    REFLECTION_VERSION,
     BaselineSettings,
     Completion,
     Embeddings,
@@ -73,7 +74,7 @@ def config(system_id: str, selected: BaselineSettings, *, memory_budget: int = 2
     return HarnessConfig(
         config_id=f"fixture-{system_id}",
         system_id=system_id,
-        adapter_version=ADAPTER_VERSION,
+        adapter_version=REFLECTION_VERSION if system_id == "X-freeform" else ADAPTER_VERSION,
         model_id=selected.answer_model,
         embedding_model_id=f"{selected.embedding_model}@{selected.embedding_revision}",
         judge_model_id="fixture-no-judge",

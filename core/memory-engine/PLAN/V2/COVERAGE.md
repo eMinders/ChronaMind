@@ -60,7 +60,7 @@ unwired. Ownership is the `Owners` column, and `plan_coverage.py --check` fails 
 | `revoke_access` | operation | `E-039`, `E-011` | |
 | `move` | operation | `E-039`, `E-011` | `V2-D129`, `I7`, `I8` |
 | `set_visibility` | operation | `E-039`, `E-011` | `V2-D113`, `I7` |
-| `stats` | operation | `E-039`, `C-010` | unwired: `C-010` lands it through `Engine.call` (§4.1) |
+| `stats` | operation | `E-039`, `C-010` | wired through `Engine.call`; complete ledger, verification, expiry, staleness, and content-free identifier contract asserted by integration tests |
 | `cost` | operation | `E-039`, `E-036` | wired: `E-036` lands it through `Engine.call` (§4.1), with per-stage `QueryCost` and caller-scoped windowed `CostReport` |
 | `M1` | migration | `E-010` | |
 | `M2` | migration | `E-011` | |

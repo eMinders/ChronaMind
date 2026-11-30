@@ -15,8 +15,10 @@ from evaluation.stats.abstraction_metrics import (
     coverage,
     cp_lower,
     expected_calibration_error,
+    expected_calibration_error_by_facet,
     failure_rate_interval,
     partial_identification_cp_bounds,
+    precision_at_verified,
     precision_recall,
     reference_accuracy,
     reference_brier_score,
@@ -25,6 +27,7 @@ from evaluation.stats.abstraction_metrics import (
     reference_cp_lower,
     reference_cp_upper,
     reference_ece,
+    reference_ece_by_facet,
     reference_precision_recall,
     reference_undetermined_rate,
     resolved_failure_rate,
@@ -95,6 +98,27 @@ def test_summarize_precision_recall_and_calibration() -> None:
     ece = expected_calibration_error(probs, outcomes, n_bins=5)
     assert ece.monitoring_only is True
     assert ece.ece == pytest.approx(reference_ece(probs, outcomes, n_bins=5), abs=1e-9)
+
+
+def test_precision_at_verified_reports_base_rate_comparison() -> None:
+    metrics = precision_at_verified(18, 2, 5, true_negatives=25)
+    assert metrics.precision == pytest.approx(0.9)
+    assert metrics.base_rate == pytest.approx(23 / 50)
+    assert metrics.precision_delta_vs_base_rate == pytest.approx(0.44)
+    assert metrics.precision_lift_vs_base_rate == pytest.approx(0.9 / (23 / 50))
+
+
+def test_reliability_is_reported_independently_per_facet() -> None:
+    facets = ("preference", "preference", "goal", "goal")
+    probabilities = (0.9, 0.8, 0.2, 0.1)
+    outcomes = (1, 1, 0, 0)
+    summaries = expected_calibration_error_by_facet(facets, probabilities, outcomes, n_bins=5)
+    assert set(summaries) == {"goal", "preference"}
+    assert all(summary.monitoring_only is True for summary in summaries.values())
+    assert {facet: summary.ece for facet, summary in summaries.items()} == pytest.approx(
+        reference_ece_by_facet(facets, probabilities, outcomes, n_bins=5)
+    )
+    assert all(sum(item.count for item in summary.bins) == 2 for summary in summaries.values())
 
 
 def test_invalid_metric_inputs_fail_loudly() -> None:

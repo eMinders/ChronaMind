@@ -1,0 +1,28 @@
+{
+    "disagreements": [
+        "commute/paraphrase",
+        "commute/always",
+        "handover/actor",
+        "booking/paraphrase",
+        "booking/reversed",
+        "packing/negation"
+    ],
+    "inter_human": null,
+    "lexical_vs_authored": {
+        "accuracy": 0.625,
+        "false_negative": 2,
+        "false_positive": 4,
+        "kappa": 0.25,
+        "sample_size": 16,
+        "true_negative": 4,
+        "true_positive": 6
+    },
+    "manifest": {
+        "fixture_sha256": "696be649eefd67709b591fa0f6e382d0e41f2a0bc3f7a863ac84d5f3f6ab8b4a",
+        "item_count": 16,
+        "protocol_sha256": "bd2f7ed254ee2eb6ca80c81374f5c202bb4bbdbc6f861781537b2eea864912be",
+        "scenario_count": 4,
+        "split": "dev",
+        "version": "C-016-v1"
+    }
+}

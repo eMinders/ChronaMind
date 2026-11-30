@@ -28,21 +28,19 @@ def copy_splits(tmp_path: Path) -> tuple[Path, Path]:
 def test_repository_splits_pass_the_integrity_gate() -> None:
     report = check_integrity()
     assert report.integrity_passed, report.failure
-    # E-022 grows the suite family to 7; the six historic digests keep their rows.
-    assert len(report.frozen_digests) == 7
+    assert len(report.frozen_digests) == 9
     assert report.unfrozen_suites == ()
 
 
 def test_every_declared_suite_is_frozen() -> None:
-    # E-022 adds suite id C, so ALL_SUITES grows 8 -> 9 and all nine stay frozen.
-    assert len(ALL_SUITES) == 9
+    assert len(ALL_SUITES) == 11
     assert frozen_coverage() == ()
 
 
 def test_a_new_suite_without_a_frozen_split_fails_coverage() -> None:
-    """Adding own_P (or any suite) without freezing it must fail the gate."""
-    report = check_integrity(suites=(*ALL_SUITES, "P"))
-    assert not report.integrity_passed and report.unfrozen_suites == ("P",)
+    """Adding a suite without freezing it must fail the gate."""
+    report = check_integrity(suites=(*ALL_SUITES, "unregistered"))
+    assert not report.integrity_passed and report.unfrozen_suites == ("unregistered",)
 
 
 def test_a_modified_split_file_fails_integrity(tmp_path: Path) -> None:

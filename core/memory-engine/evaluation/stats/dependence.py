@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from math import ceil, floor, isfinite
+from math import floor, isfinite
 from typing import Literal
 
 import numpy as np
@@ -87,6 +87,15 @@ def _kish_cluster_size(sizes: Sequence[int]) -> float:
     return sum(size * size for size in sizes) / total
 
 
+def _validate_clusters(clusters: Sequence[Sequence[int]]) -> None:
+    if not clusters or any(not c for c in clusters):
+        raise ValueError("nonempty_clusters_required")
+    for cluster in clusters:
+        for val in cluster:
+            if isinstance(val, bool) or not isinstance(val, int) or val not in (0, 1):
+                raise ValueError("cluster_values_must_be_binary_integers")
+
+
 def estimate_intraclass_correlation(
     clusters: Sequence[Sequence[int]],
     *,
@@ -101,8 +110,7 @@ def estimate_intraclass_correlation(
       variance gives zero evidence against clustering, so ``rho_upper = 1.0`` conservatively collapses
       effective sample size toward ``G``.
     """
-    if not clusters or any(not c for c in clusters):
-        raise ValueError("nonempty_clusters_required")
+    _validate_clusters(clusters)
     if isinstance(confidence_tail, bool) or not isinstance(confidence_tail, int | float):
         raise ValueError("tail_probability_out_of_range")
     tail = float(confidence_tail)
@@ -117,15 +125,10 @@ def estimate_intraclass_correlation(
     if n_clusters == 1:
         return (1.0, 1.0)
 
-    for cluster in clusters:
-        for val in cluster:
-            if isinstance(val, bool) or not isinstance(val, int) or val not in (0, 1):
-                raise ValueError("cluster_values_must_be_binary_integers")
-
     grand_sum = sum(sum(c) for c in clusters)
     grand_mean = grand_sum / total
     ss_between = sum(len(c) * ((sum(c) / len(c)) - grand_mean) ** 2 for c in clusters)
-    ss_within = sum(sum((y - (sum(c) / len(c))) ** 2 for y in c) for c in clusters)
+    ss_within = sum(sum(c) * (len(c) - sum(c)) / len(c) for c in clusters)
 
     df_between = n_clusters - 1
     df_within = total - n_clusters
@@ -168,8 +171,7 @@ def block_bootstrap_failure_upper(
     q = float(quantile)
     if not isfinite(q) or not 0.0 < q < 1.0:
         raise ValueError("quantile_out_of_range")
-    if not clusters or any(not c for c in clusters):
-        raise ValueError("nonempty_clusters_required")
+    _validate_clusters(clusters)
 
     cluster_failures = np.asarray([sum(c) for c in clusters], dtype=np.int64)
     cluster_sizes = np.asarray([len(c) for c in clusters], dtype=np.int64)
@@ -231,7 +233,7 @@ def assess_dependence(
 
     deff = 1.0 + (kish_m - 1.0) * conservative_rho
     n_eff = design_effect_sample_size(raw_o, kish_m, conservative_rho)
-    eff_failures = min(n_eff, ceil(raw_failures * (n_eff / raw_o)))
+    eff_failures = (raw_failures * n_eff + raw_o - 1) // raw_o
 
     naive_upper = cp_upper(raw_failures, raw_o, tail_probability=tail)
     cluster_failures = sum(1 for c in clusters if any(val == 1 for val in c))

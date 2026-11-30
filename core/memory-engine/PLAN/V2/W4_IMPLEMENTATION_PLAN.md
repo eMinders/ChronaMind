@@ -1,6 +1,6 @@
 # W4 implementation preparation plan
 
-**Status:** Preparation complete. No W4 implementation has started.
+**Status:** W4 implementation complete and gates passed as documented in [`reports/w4/README.md`](../../reports/w4/README.md).
 
 **Scope decision:** W4 contains **18 tasks**. `UM-016` and `SD-009` are in scope. Both are normative V2 additions recorded in `DECISIONS_V2.md` under `V2-D88` and `V2-D92`, and both already appear in `ROADMAP_V2.md` §7. The earlier 16-task count predates those additions.
 
@@ -21,7 +21,7 @@ The W4 exit gates remain:
 
 | Task | Current basis | Preparation decision | Work remaining |
 |---|---|---|---|
-| `C-010` | `engine/abstraction_ledger.py`, `engine/statistics.py`, `abstraction_stats` schema, `read_handlers.stats`, and API-wiring tests | Reuse the evidence-derived ledger and already-wired public `stats` path | Audit the complete artifact contract, expiry and verification metadata, then add only missing W4 instrument coverage |
+| `C-010` | `engine/abstraction_ledger.py`, `engine/statistics.py`, `abstraction_stats` schema, `read_handlers.stats`, and API-wiring tests | Reuse the evidence-derived ledger and already-wired public `stats` path | **Complete in W4-A:** public stats now exposes the complete schema-backed artifact contract, including evidence-generation and counter-search metadata, expiry, verification metadata, staleness, and readable ids without content |
 | `C-011` | Seeded benchmark and harness conventions | Build the latent-rule `own_P` generator | Add deterministic event streams, probes, oracle solver, manifests, and split freeze |
 | `C-012` | `evaluation/harness`, existing `infer` and `verify` operations | Build from scratch over the public engine path | Add no-pattern streams, controls, scenario scoring, and G4 reporting |
 | `SD-001` | `evaluation/stats/abstraction_metrics.py` | Reuse and extend | Add precision at verified status, base-rate comparison, per-facet reliability, and all normative reference cases |
@@ -74,8 +74,8 @@ flowchart TD
 
 Required order:
 
-1. Confirm W3.5/G3.5 evidence and freeze W4 parameters from `V2-D30`, `V2-D31`, and `V2-D34`.
-2. Complete the reusable artifact, metrics, admission, and dependence foundations.
+1. Confirm W3.5/G3.5 evidence and freeze W4 parameters from `V2-D30`, `V2-D31`, and `V2-D34`. **Completed for W4-A.**
+2. Complete the reusable artifact, metrics, admission, and dependence foundations. **W4-A completed the artifact foundation.**
 3. Complete `own_P` and `own_U` generators before any test split is used.
 4. Build the real null suite against the public API, then complete the checker and calibration evidence.
 5. Run G4 and G4b on development data only. No W5 implementation starts before both gates pass.
@@ -86,7 +86,7 @@ The existing wave tracker remains the parent issue. When W4 implementation is au
 
 | Planned issue | Tasks | Title | Dependencies |
 |---|---|---|---|
-| `W4-A` | `C-010` | Audit and complete the abstraction artifact and public stats contract | G3.5, existing `stats` wiring |
+| `W4-A` | `C-010` | **Complete:** audit and complete the abstraction artifact and public stats contract | G3.5, existing `stats` wiring |
 | `W4-B` | `SD-001`, `SD-002`, `SD-006` | Complete abstraction metrics, admission, and ablation controls | W4-A, existing stats modules |
 | `W4-C` | `SD-003`, `SD-004`, `SD-005`, `SD-008` | Complete statistical validity and dependence instruments | W4-B, SciPy |
 | `W4-D` | `SD-007` | Wire the statistics checker and CI evidence | W4-B, W4-C |
