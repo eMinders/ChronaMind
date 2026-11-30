@@ -28,7 +28,7 @@ task **ids**, which is 90 tasks plus 3 retired aliases: `C-013`→`SD-001`, `C-0
 | W2 | 7 (`E-021`–`E-027`) | — | #72 | **0** |
 | W3 | 9 (`E-030`–`E-038`) | — | #73 | **0** |
 | W4 | 18 | — | #74 | **0** |
-| W5 | 13 | — | #75 | **0** |
+| W5 | 13 | #326–#338 | #75 | **0** |
 | W6 | 6 | — | #76 | **0** |
 | W7 | 8 | — | #79 | **0** |
 | W8 | 5 | — | #80 | **0** |
@@ -38,7 +38,7 @@ task **ids**, which is 90 tasks plus 3 retired aliases: `C-013`→`SD-001`, `C-0
 
 W0, W0b and W1 get one issue per task because they are **next** and their acceptance
 criteria are precise and stable — a tracker would hide exactly the detail an implementer
-needs. W2–W8 get one tracker each with the full task list as a checklist, because:
+needs. W2, W3, W4, W6, W7 and W8 get one tracker each with the full task list as a checklist. W5 now has dedicated child issues because its entry dependencies and implementation sequence have stabilized, because:
 
 1. the roadmap gates are **per wave**, not per task;
 2. measurement in W4/W5 will legitimately re-scope later tasks, and 60 speculative
@@ -57,7 +57,7 @@ intent, and the exit gate that must be demonstrated before the next wave starts.
 
 ### 2.1 Unmapped roadmap tasks
 
-**None.** All 90 map to an issue (24) or a tracker (66). The 18 W4 tasks are grouped under tracker #74 and detailed in [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md).
+**None.** All 90 map to an issue or tracker. The 18 W4 tasks are grouped under tracker #74 and detailed in [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md). The 13 W5 tasks are promoted under tracker #75 as child issues #326–#338. Pre-W5 PilotFreeze preparation is #325, RL-093 is #339, and J7 review is #340.
 
 ### 2.2 Tasks that intentionally have no issue
 
@@ -94,6 +94,7 @@ bodies:**
 | `E-018` (#69) ← `E-020` (#71) | Type-completeness suite asserts the facet enum and retention floors, so both must exist |
 | `E-037` (in #73) **before** W5 (#75) | Deletion closure must exist before abstractions are written, or the reflection runtime is built on an undeletable substrate and rebuilt |
 | `SD-007` (in #74) **before** W5 (#75) | The admission bound must be numerically verified before anything is admitted by it |
+| `RL-093` (#339) and J7 (#340) **before** W5 confirmatory work | The concurrency/HNSW substrate study and mandatory matrix review must be recorded before the development pilot and any confirmatory authorization |
 
 ### 2.4 Blocking issues that are **not** roadmap tasks
 

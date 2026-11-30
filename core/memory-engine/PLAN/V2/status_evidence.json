@@ -451,17 +451,22 @@
       "note": "end-to-end replay gate plus a pinned clause map to the existing clock/queue tests (r10, V2-D55)"
     },
     "RL-093": {
-      "kind": "none",
+      "kind": "code",
       "files": [
+        "tests/integration/test_concurrency_and_hnsw.py",
+        "tests/integration/report.md"
+      ],
+      "tests": [
         "tests/integration/test_concurrency_and_hnsw.py"
       ],
-      "note": "scripts/bench_retrieval.py is single-connection and is not this study"
+      "note": "development-only eight-worker bitemporal write and HNSW-versus-exact recall study; complete in #339"
     },
     "RL-094": {
-      "kind": "none",
+      "kind": "doc",
       "files": [
         "tests/integration/report.md"
-      ]
+      ],
+      "note": "technical J7 matrix evidence assembled, human sign-off remains pending"
     },
     "RL-100": {
       "kind": "none",
