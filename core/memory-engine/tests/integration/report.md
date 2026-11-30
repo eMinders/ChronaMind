@@ -1,40 +1,38 @@
-# Pre-W5 J7 testing-matrix evidence report
+# Pre-W5 J7 testing matrix
 
-**Status:** Technical evidence assembled. J7 is not signed. No confirmatory split was read.
+**J7 is unsigned.** This audit records technical evidence only. It uses synthetic fixtures and development suites. It confers no pilot, split-access, or confirmatory authorization.
 
-## Scope
+Run identifiers resolve to commands, results, and limitations in the [evidence manifest](j7-evidence.md). Test filenames are relative to `tests/integration/` unless stated otherwise. Acceptance criteria come from [PROJECT_ROADMAP.md §G](../../PROJECT_ROADMAP.md#g-mandatory-testing--verification-matrix).
 
-This report maps the pre-W5 technical evidence required before the development pilot. It records executable repository evidence and preserves the distinction between an automated pass and the required human sign-off.
+## Mandatory rows
+
+| Row | Evidence and disposition |
+|---|---|
+| M-DOC | Mechanical hard checks passed. Advisory phrasing scan hits remain for reviewer disposition. |
+| M-CP | Exact scenario-level CP bounds match the committed reference output. |
+| M-SQL-RED | Reduced-schema bitemporal SQL completed 43/43 assertions. |
+| TEMP-Q | Pure and PostgreSQL predicate tests cover current, historical as-of, change window, audit as-of, half-open boundaries, containment, future guards, archived visibility, and restricted-role execution. Passed. |
+| T1–T5 | Archival precondition and deletion-closure tests passed. T1/T2 reject invalid archival, T3/T4 accept valid S/C branches, and T5 verifies replacement deletion closure. |
+| INV-1 | Full-schema and lifecycle tests cover active provenance requirements. **Review gap remains** for a distinct archived-without-provenance rejection against the `retired/source_deleted` exception. |
+| INV-2–6 | Full-schema constraints, update guards, overlap rejection, supersession retention, staging exclusion, and transaction cases passed. |
+| INV-7-RLS | Forced RLS, restricted-role grants, cross-user access, tenant foreign keys, and deletion isolation passed. CI recorded 60 Suite I development probes with zero cross-user exposures and 20 scope rejections. |
+| INV-8-DEL | Retrieval deletion, leak scanning, content-free audit, derived closure, re-derivation, retirement, rollback, and seven/eleven-channel development reports passed. P recorded 0/20 leaking scenarios. A8 remains the positive control. |
+| INV-9-IDEM | Replay, SKIP LOCKED, same-user serialization, commit-conflict retry, durable duplicate keys, and the new eight-worker slow-lane test passed. |
+| CLK-REP | Replay sorting, exact 1 µs ties, persisted watermarks, historical target guards, and audit-belief clock guards passed. |
+| LOAD-CONC | The new mandatory test uses eight independent connections, four workers per user across two users, same-user contention, `claim_one`, `complete_one`, and `apply_extraction`. An intentional overlapping claim triggers `no_bitemporal_overlap` and rolls back. Retry commits the eighth claim. Duplicate enqueue and completion replay leave one evidence-linked claim per turn. The separate synthetic study covers 4,000 rows and eight HNSW queries with minimum recall 0.90. |
+| STAT-UNIT | Statistical tests cover cluster bootstrap, paired permutation, Holm–Bonferroni, Clopper–Pearson, and mechanical H1–H4 decisions. Software verification only. |
 
 ## Executed evidence
 
-| Area | Evidence | Result |
-|---|---|---|
-| Full migrated schema | `tests/integration/` suite against PostgreSQL 16 / pgvector 0.8.7 | Passed in the final W4 verification, 5,079 passed and 21 skipped |
-| Replay clock and queue | `test_replay_gate_db.py`, `test_clock_queue_db.py` | Included in the final engine verification |
-| Slow-lane concurrency and lease fencing | `test_slow_lane_concurrency_db.py` | 10 focused tests passed with the pinned disposable database |
-| Database and pgvector compatibility | `tests/test_database_compatibility.py` | 5 focused tests passed with the pinned disposable database |
-| RL-093 mandatory LOAD-CONC | `test_slow_lane_concurrency_db.py::test_eight_slow_lane_workers_commit_one_temporal_claim_per_turn` | Passed. Four workers per user claimed eight distinct jobs under the runtime role. A deliberately overlapping claim hit `no_bitemporal_overlap` and rolled back the first attempt. Retry produced the eighth committed claim. Each turn had one evidence-linked claim after duplicate enqueue and completion replay. |
-| RL-093 synthetic write study | `test_concurrency_and_hnsw.py::test_eight_workers_complete_bitemporal_writes_without_duplicates_or_deadlocks` | Passed, 8 independent connections and 4,000 synthetic rows. A local pinned-database run observed worker P50/P95 of 1731.187/1733.417 ms, and each run prints its measured values. |
-| RL-093 HNSW comparison | `test_concurrency_and_hnsw.py::test_hnsw_recall_is_compared_with_exact_scan` | Passed, eight deterministic queries, minimum recall threshold 0.90, HNSW plan asserted |
-| RL-093 scale qualification | Synthetic study is a concurrency and index-path regression check | It does not establish production throughput or high-scale ANN quality. The 4,000-row fixture and eight queries are deliberately reported as development evidence only. |
-| Frozen split integrity | `scripts/check_test_split_gate.py` | Passed, all nine frozen split files covered |
-| Statistical formulas | `scripts/check_statistics.py` | Passed |
-| Plan references and ownership | `scripts/check_plan_refs.py PLAN/V2`, `scripts/plan_coverage.py --check` | Passed |
-| Non-integration regression | `uv run pytest -q -m 'not integration'` | 3,479 passed, 18 skipped |
+- Full CI verify at the reviewed parent recorded **5,095 passed and 7 model-asset skips**. The skip names are reconciled in `j7-evidence.md`.
+- Focused local slow-lane and RL-093 tests after the mandatory workload correction passed **8 tests with 0 skips**.
+- The synthetic RL-093 timing observation was worker P50/P95 `1731.187/1733.417 ms` on the development host. Timing is host-dependent development evidence.
+- The synthetic HNSW comparison used eight deterministic queries and a minimum recall threshold of 0.90.
 
-The mandatory LOAD-CONC test calls `claim_one`, `complete_one`, and `apply_extraction` on the migrated tables. The separate timing and recall study uses independent connections and an isolated synthetic table. It never loads benchmark data, frozen scenario content, or confirmatory artifacts. Its worker timing and recall observations are development infrastructure evidence. The timing values are host-dependent and are recorded as an observed development run, not as a portable performance claim. They do not establish production throughput, high-scale ANN quality, or research outcomes.
+## Remaining human review
 
-## J7 rows still requiring review
-
-The repository contains the named test and evidence for the mandatory rows carried into V2. A human J7 review must verify the complete row-by-row matrix, inspect any environment-gated integration skips, and sign the gate record. Automated CI status does not impersonate that sign-off.
-
-- `RL-090` archival T1–T5 evidence is present and covered by the final engine verification.
-- `RL-091` invariant declarations and enforcement tests are present.
-- `RL-092` replay and queue clause map is present and tested.
-- `RL-093` has development evidence for slow-lane contention and a separate descriptive HNSW comparison.
-- `RL-094` remains unsigned pending the required methodology and engineering review.
+INV-1’s archived provenance exception requires methodology and engineering review. The mandatory LOAD-CONC evidence is now present and requires the same review. J7 remains unsigned pending the required reviewers and any dated supervisor waiver for accepting a mandatory row with a limitation.
 
 ## Explicit non-claims
 
-This report does not claim J7 or J8 approval. It does not freeze `D-09`–`D-14`, `D-21`, or `D-22`. It does not authorize `own_P` test access. It does not create a `PilotFreeze` envelope or one-shot claim.
+This report does not claim J7 or J8 approval. It does not freeze D-09 through D-14, D-21, or D-22. It does not authorize `own_P` test access. It does not create a `PilotFreeze` envelope or one-shot claim.
