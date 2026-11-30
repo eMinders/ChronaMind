@@ -1,0 +1,14 @@
+{
+  "kind": "RL-100/pre-W5/unsigned-review-v1",
+  "eligibility": "hold_pending_343_disposition",
+  "j7": "technical_evidence_pending_required_co_review",
+  "j8": "synthetic_smoke_only_real_dev_measurements_pending",
+  "g5": "proposed_protocol_pending_methodology_review",
+  "evidence_sha256": {
+    "evaluation/pilot/OWN_P_CONFIRMATORY_CLAIM.md": "e8f9f4ca173ff0059699302ddbeffd87e8f9930165b84c92a9d16693c7cae694",
+    "evaluation/pilot/PARAMETERS.md": "de58f332ccf62c2cef5cb89af4d1c82e7422dbe4a925a1ad0b1eae7ce5b4f0f0",
+    "evaluation/pilot/engineering_smoke.json": "236a91367f60b24c4d7d0a3d1cc0b00912af5881ca4daa5cdc24bc8032e0b79a",
+    "tests/integration/report.md": "fed51b296797d1dfc97f7e7c6bbfa14ddc2b2301a3ee3d2347472a0be4940782",
+    "tests/integration/j7-evidence.md": "02c4b77e8ddac32317a7237f217440ce4c3372e27b6f951e2f6fb0614213741e"
+  }
+}

@@ -10,10 +10,10 @@ This directory prepares the technical inputs for gates J7/J8 and the one-shot `o
 | G4 development floor | `reports/w4/g4_dev.json` | Complete with limitation documented below |
 | G4b instrument validity | `reports/w4/check_g4b.py` and public-event oracle checks | Complete |
 | G-TS J5 integrity | `python scripts/check_test_split_gate.py` | Complete |
-| Frozen `own_P` split | `research/benchmarks/splits/own_P.yaml` and `own_P/MANIFEST.txt` | Complete |
+| `own_P` eligibility | Issue #343 | On hold pending a documented disposition of prior access |
 | J7 testing matrix evidence | Existing V2 gate and regression evidence, plus the RL-093 study | Technical evidence prepared, human review pending |
 | J8 development pilot parameters | [`PARAMETERS.md`](PARAMETERS.md) | Technical record prepared, dev measurements pending |
-| Confirmatory claim | [`OWN_P_CONFIRMATORY_CLAIM.md`](OWN_P_CONFIRMATORY_CLAIM.md) | Draft, unsigned, unused |
+| Confirmatory claim | [`OWN_P_CONFIRMATORY_CLAIM.md`](OWN_P_CONFIRMATORY_CLAIM.md) | Specified for review, unsigned, subject to #343 eligibility disposition |
 | Signed human-readable freeze list | `evaluation/runs/pilot/FREEZE_LIST.md` | Missing genuine signatures |
 | Tagged `PilotFreeze` envelope | `evaluation/pilot_freeze.json` | Missing genuine signatures and tag |
 | One-shot claim | Created by `evaluation.harness.guard.claim_test_run` immediately before an authorized run | Intentionally absent |
@@ -24,10 +24,14 @@ From `core/memory-engine`, run `uv run python -m evaluation.pilot.measurement > 
 
 The toy rankings, channel flags, model identity and token charges exercise the arithmetic and selector wiring. No retrieval system, Graphiti service or model ran. Each real decision has a blocked entry under `real_pilot.required`. Completing those entries requires approved development split identities and hashes, actual system outputs and metering under the pinned models and tokenizer, and the sizing and cost assumptions in `evaluation/pilot_plan.md`. The synthetic report carries no authority to freeze a value.
 
+## Inspect the unsigned review record
+
+From `core/memory-engine`, run `python -m evaluation.pilot.review`. The validator checks the review state and SHA-256 of five allowlisted review inputs. The record is [unsigned_review.json](unsigned_review.json). A successful check establishes consistency of those files. J7, J8, #343 eligibility and research authorization require human decisions.
+
 ## Approval process
 
 1. Review this complete package without opening any confirmatory split content.
-2. Confirm the development-only parameter record and J7 matrix evidence.
+2. Resolve #343 eligibility for the intended split. Obtain the required J7 co-review and complete the development-only RL-100 parameter record.
 3. Obtain three distinct genuine sign-offs for `methodology_owner`, `project_lead`, and `supervisor` under the `PilotFreeze` contract.
 4. Commit the signed `evaluation/runs/pilot/FREEZE_LIST.md` and `evaluation/pilot_freeze.json` with exact SHA-256 values.
 5. Create the recorded git tag and verify the envelope, freeze list, and split file bytes at that tag.
