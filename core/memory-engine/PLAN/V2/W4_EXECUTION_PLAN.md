@@ -1,6 +1,6 @@
 # W4 execution plan
 
-**Status:** Implementation complete and gates evaluated. W4 implementation lanes are integrated through the main branch. G4 and G4b are recorded as failed in [`reports/w4/README.md`](../reports/w4/README.md), so W5 remains blocked.
+**Status:** Implementation complete and gates evaluated. W4 implementation lanes are integrated through the main branch. G4 and G4b are recorded as failed in [`reports/w4/README.md`](../../reports/w4/README.md), so W5 remains blocked.
 
 ## Objective and boundaries
 
@@ -84,5 +84,5 @@ uv run --no-sync pytest -q
 
 - G4's real null suite drives `infer` and `verify` over no-pattern streams and reports scenario denominators, false admissions, `FAR_tau`, finite-sample upper bounds, seeds, split hashes, model identifiers, and the exact commit.
 - G4b includes oracle recovery, hand-computed metric references, expected failure signatures for `X-static` and `X-frozen`, and linguistic-register equivalence evidence.
-- All implementation lanes are complete. G4 fails because every stored null candidate is false, yielding candidate-level `FAR_tau = 1.0` with a 1.0 upper bound. G4b fails independent own_U oracle recovery because the current generator's sealed metadata is not reconstructible from public events. These blockers are documented in [`reports/w4/README.md`](../reports/w4/README.md). No W5 runtime work is included.
+- All implementation lanes are complete. G4 fails because every stored null candidate is false, yielding candidate-level `FAR_tau = 1.0` with a 1.0 upper bound. G4b fails independent own_U oracle recovery because the current generator's sealed metadata is not reconstructible from public events. These blockers are documented in [`reports/w4/README.md`](../../reports/w4/README.md). No W5 runtime work is included.
 - The final branch passes the complete local and remote-facing static, API, Studio, and engine checks. The parent reviews the complete diff and history, pushes without force, and opens a PR that remains unmerged for review.
