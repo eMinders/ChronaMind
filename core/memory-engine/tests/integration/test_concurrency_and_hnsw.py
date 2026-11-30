@@ -24,7 +24,7 @@ from tests.integration.test_migration_m1 import database as database_fixture  # 
 
 pytestmark = pytest.mark.integration
 WORKERS = 8
-ROWS_PER_WORKER = 100
+ROWS_PER_WORKER = 500
 VECTOR_DIMENSIONS = 384
 
 
@@ -68,7 +68,8 @@ async def rl093_table(
         await conn.execute(sql.SQL("DROP TABLE {} CASCADE").format(sql.Identifier(schema, "rl093_probe")))
 
 
-async def insert_worker(config: DatabaseConfig, schema: str, worker: int) -> int:
+async def insert_worker(config: DatabaseConfig, schema: str, worker: int) -> float:
+    started = perf_counter()
     async with await AsyncConnection.connect(
         config.database_url.get_secret_value(), autocommit=False, connect_timeout=5
     ) as conn:
@@ -76,7 +77,6 @@ async def insert_worker(config: DatabaseConfig, schema: str, worker: int) -> int
         await conn.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
         await conn.execute("SET timezone = 'UTC'")
         async with conn.transaction():
-            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('rl093:alice'))")
             for offset in range(ROWS_PER_WORKER):
                 row_id = worker * ROWS_PER_WORKER + offset
                 await conn.execute(
@@ -87,29 +87,34 @@ async def insert_worker(config: DatabaseConfig, schema: str, worker: int) -> int
                     ).format(sql.Identifier(schema, "rl093_probe")),
                     (row_id, f"predicate-{row_id}", vector_literal(vector_for(row_id))),
                 )
-    return ROWS_PER_WORKER
+    return (perf_counter() - started) * 1000.0
+
+
+def percentile(values: list[float], fraction: float) -> float:
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, round(fraction * (len(ordered) - 1)))
+    return ordered[index]
 
 
 async def test_eight_workers_complete_bitemporal_writes_without_duplicates_or_deadlocks(database_fixture) -> None:  # noqa: F811
     async with rl093_table(database_fixture) as (config, schema):
-        started = perf_counter()
         inserted = await asyncio.gather(*(insert_worker(config, schema, worker) for worker in range(WORKERS)))
-        elapsed = (perf_counter() - started) * 1000.0
         async with connect(database_fixture) as conn:
             cursor = await conn.execute(
                 sql.SQL("SELECT count(*), count(DISTINCT id) FROM {}").format(sql.Identifier(schema, "rl093_probe"))
             )
             counts = await cursor.fetchone()
         assert counts == (WORKERS * ROWS_PER_WORKER, WORKERS * ROWS_PER_WORKER)
-        assert sum(inserted) == WORKERS * ROWS_PER_WORKER
-        assert elapsed >= 0.0
+        assert len(inserted) == WORKERS
+        assert all(latency >= 0.0 for latency in inserted)
+        assert percentile(inserted, 0.50) <= percentile(inserted, 0.95)
 
 
 async def test_hnsw_recall_is_compared_with_exact_scan(database_fixture) -> None:  # noqa: F811
     async with rl093_table(database_fixture) as (config, schema):
         await asyncio.gather(*(insert_worker(config, schema, worker) for worker in range(WORKERS)))
         async with connect(database_fixture) as conn:
-            queries = [vector_for(index) for index in (1, 17, 101, 255, 511, 777)]
+            queries = [vector_for(index) for index in (1, 17, 101, 255, 511, 777, 1201, 1801)]
             recalls: list[float] = []
             for query in queries:
                 async with conn.transaction():
