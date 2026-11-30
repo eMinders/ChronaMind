@@ -59,6 +59,12 @@ Local verification after remediation passed 3,509 non-integration tests with 18 
 - The existing `own_P` split remains quarantined.
 - The legacy commit-status endpoint is not a valid success signal for this repository's Actions-based checks. The authoritative remote evidence is the completed check-run set and the protected-context configuration.
 
-## Closure state
+## Final closure state
 
-The bypass was identified, its cause was documented, protection enforcement was restored, and the exact `b1ff4c2` remote checks completed successfully. The final protected-PR verification for the report update is required before this audit is considered fully closed.
+The bypass was identified and documented. Protection enforcement was restored before the closure report was merged.
+
+The closure report was merged through PR #346 (`faf6c2a8159b1ef4f50ec8754b476c2a7b784b8d`). The exact post-merge `main` commit completed Actions run `46502874348` successfully. Its required contexts `changes`, `static`, `verify`, `default-install`, `checks`, `workflows`, `deploy-smoke`, and `app-engine-boundary` all completed with success. The same commit also passed `web` in run `46502874222` and `app-engine-boundary`, `checks`, and `workflows` in run `46502874134`.
+
+The remote check-run set for `faf6c2a` was independently queried after completion and contained 10 completed successful check runs. Branch protection was queried after completion and confirmed strict required checks, `enforce_admins.enabled=true`, force pushes disabled, and branch deletion disabled.
+
+The audit is closed for the authorized Pre-W5 scope. W5 runtime implementation was not started or modified.
