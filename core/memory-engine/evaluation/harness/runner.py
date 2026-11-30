@@ -197,6 +197,8 @@ def run_evaluation(
     Adapter constructors/reset/clock methods must be local and uncharged. Provider
     operations must return usage covering every internal failed/retried call.
     """
+    if suite_id == "P" and split == "test":
+        raise ValueError("own_p_requires_paired_confirmatory_runner")
     run_destination(output_root, run_id, config.config_id, suite_id)
     authorization = authorize_run(
         config=config,
