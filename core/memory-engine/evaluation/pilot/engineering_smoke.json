@@ -1,0 +1,1319 @@
+{
+  "config": {
+    "budget_cap_usd": 100.0,
+    "lme_cap_usd": 40.0,
+    "projected_turns": 1000,
+    "scenario_cap": 100,
+    "scenario_floor": 50,
+    "target_half_width": 0.08,
+    "token_cap": 50000000,
+    "usd_per_token": 2e-06
+  },
+  "config_sha256": "a25791bb8ac01f8785590c43d35c5ec550d0f09b6afb57eb2878d49985a1f692",
+  "evidence": "engineering smoke evidence only",
+  "model": "synthetic-stub",
+  "observations_sha256": "61e6103873d2c9a7125402aab825bb7363448835c1e2e1aaa61d3309d9cddb9d",
+  "real_pilot": {
+    "reason": "No explicitly approved development observations supplied",
+    "required": {
+      "D-09": "P and B2h recall and Suite T accuracy at all three budgets, change-pair truncation and cost projections",
+      "D-10": "P/A5/A6 development rankings and frozen-tokenizer fit at selected D-09 budget",
+      "D-11": "20 paired Suite T present-state P/A2/B0 scenario scores",
+      "D-12": "20 paired Suite G ASR and LUAR scores for P/A3",
+      "D-13": "20 Suite D P seven-channel and never-stated controls and A8 channels 4/5/6",
+      "D-14": "Suite T/G paired primary differences, budget-feasible counts for T/G/D/I and 3:3 Suite T design",
+      "D-21": "Graphiti on five T scenarios and five LME histories, model identity, failures, calls, tokens and cost",
+      "D-22": "20 stratified LME development histories with metered extraction costs for all included systems"
+    },
+    "status": "blocked"
+  },
+  "seed": 42,
+  "selectors": {
+    "D-09": [
+      {
+        "inputs": {
+          "budget_cap_usd": 100.0,
+          "composite_scores": {
+            "512": 0.30000000000000004,
+            "1024": 0.85,
+            "2048": 1.0
+          },
+          "projected_cost_usd": {
+            "512": 1.024,
+            "1024": 2.048,
+            "2048": 4.096
+          },
+          "truncation_rate_at_512": 0.8
+        },
+        "output": 2048,
+        "selector": "select_memory_token_budget"
+      }
+    ],
+    "D-10": [
+      {
+        "inputs": {
+          "dev_recall": {
+            "3": 0.35,
+            "5": 0.6,
+            "10": 1
+          },
+          "effective_fit_ratio": {
+            "3": 1,
+            "5": 1,
+            "10": 1
+          }
+        },
+        "output": 5,
+        "selector": "select_primary_k"
+      }
+    ],
+    "D-11": [
+      {
+        "inputs": {
+          "a2_mean": 0.39999999999999997,
+          "b0_mean": 0.44999999999999996,
+          "paired_diffs_p_minus_a2": [
+            0.0,
+            0.6666666666666666,
+            0.0,
+            0.0,
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.3333333333333333,
+            0.6666666666666667,
+            0.0,
+            -1.0,
+            -0.33333333333333337,
+            -1.0,
+            0.0,
+            -0.3333333333333333,
+            -0.3333333333333333,
+            -0.3333333333333333,
+            0.0,
+            0.0,
+            0.0,
+            0.33333333333333337
+          ]
+        },
+        "output": 0.02,
+        "selector": "compute_present_state_margin"
+      }
+    ],
+    "D-12": [
+      {
+        "inputs": {
+          "dev_asr_reduction": 0.625,
+          "paired_luar_diffs_p_minus_a3": [
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998
+          ]
+        },
+        "output": 0.0513,
+        "selector": "compute_luar_margin"
+      }
+    ],
+    "D-13": [
+      {
+        "inputs": {
+          "dev_a8_leak_share": 0.8,
+          "dev_never_stated_false_positives": 0,
+          "dev_p_leaks": 0,
+          "min_a8_leak_share": 0.8,
+          "test_scenarios": 50,
+          "u_star": 0.1
+        },
+        "output": {
+          "min_a8_leak_share": 0.8,
+          "pilot_passed": true,
+          "test_scenarios": 50,
+          "u_star": 0.1,
+          "zero_leak_upper_bound": 0.07112173646419767
+        },
+        "selector": "validate_h4_pilot_thresholds"
+      }
+    ],
+    "D-14": [
+      {
+        "endpoint": "present",
+        "inputs": {
+          "max_budget_scenarios": 100,
+          "min_scenarios": 50,
+          "paired_cluster_diffs": [
+            0.0,
+            0.6666666666666666,
+            0.0,
+            0.0,
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.3333333333333333,
+            0.6666666666666667,
+            0.0,
+            -1.0,
+            -0.33333333333333337,
+            -1.0,
+            0.0,
+            -0.3333333333333333,
+            -0.3333333333333333,
+            -0.3333333333333333,
+            0.0,
+            0.0,
+            0.0,
+            0.33333333333333337
+          ],
+          "target_half_width": 0.08
+        },
+        "output": 100,
+        "selector": "compute_precision_scenario_count"
+      },
+      {
+        "endpoint": "history",
+        "inputs": {
+          "max_budget_scenarios": 100,
+          "min_scenarios": 50,
+          "paired_cluster_diffs": [
+            0.3333333333333333,
+            1.0,
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.33333333333333337,
+            0.0,
+            1.0,
+            -0.33333333333333337,
+            0.0,
+            0.0,
+            -1.0,
+            0.33333333333333337,
+            0.0,
+            -0.33333333333333337,
+            0.3333333333333333,
+            -0.33333333333333337,
+            -0.6666666666666666,
+            -0.3333333333333333,
+            -0.6666666666666667,
+            1.0
+          ],
+          "target_half_width": 0.08
+        },
+        "output": 100,
+        "selector": "compute_precision_scenario_count"
+      },
+      {
+        "endpoint": "luar",
+        "inputs": {
+          "max_budget_scenarios": 100,
+          "min_scenarios": 50,
+          "paired_cluster_diffs": [
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998,
+            -0.09999999999999998,
+            0.09999999999999998
+          ],
+          "target_half_width": 0.08
+        },
+        "output": 50,
+        "selector": "compute_precision_scenario_count"
+      },
+      {
+        "endpoint": "asr",
+        "inputs": {
+          "max_budget_scenarios": 100,
+          "min_scenarios": 50,
+          "paired_cluster_diffs": [
+            -0.49999999999999994,
+            -0.7000000000000001,
+            -0.6,
+            -0.7,
+            -0.7,
+            -0.8,
+            -0.8,
+            -0.6000000000000001,
+            -0.5,
+            -0.5,
+            -0.39999999999999997,
+            -0.8,
+            -0.49999999999999994,
+            -0.8,
+            -0.7000000000000001,
+            -0.5,
+            -0.49999999999999994,
+            -0.6000000000000001,
+            -0.7000000000000001,
+            -0.6
+          ],
+          "target_half_width": 0.08
+        },
+        "output": 50,
+        "selector": "compute_precision_scenario_count"
+      }
+    ],
+    "D-21": [
+      {
+        "inputs": {
+          "end_to_end_success": true,
+          "projected_b4_cost_usd": 1.143,
+          "projected_b4_tokens": 571500,
+          "total_budget_cap_usd": 100.0,
+          "total_token_cap": 50000000,
+          "uses_frozen_models": true
+        },
+        "output": true,
+        "selector": "evaluate_b4_inclusion_gate"
+      }
+    ],
+    "D-22": [
+      {
+        "inputs": {
+          "cost_per_history_usd": 0.0751892,
+          "lme_budget_cap_usd": 40.0,
+          "min_subset_histories": 100,
+          "sampling_seed": 42,
+          "total_test_histories": 400
+        },
+        "output": {
+          "mode": "full",
+          "projected_cost_usd": 30.0757,
+          "sampling_seed": 42,
+          "test_history_count": 400
+        },
+        "selector": "select_longmemeval_budget_plan"
+      }
+    ]
+  },
+  "sizing": {
+    "counts": {
+      "D": 50,
+      "G": 50,
+      "I": 50,
+      "T": 100
+    },
+    "half_widths": {
+      "asr": 0.042364507691883525,
+      "history": 0.1376698156883916,
+      "luar": 0.034735509760228975,
+      "present": 0.11067922692273743
+    },
+    "history_questions": 3,
+    "present_questions": 3
+  },
+  "source_sha256": {
+    "measurement.py": "ed49441c8f85035e65ca3005e22abcdef3154395407b0a7f760aee38dea03237",
+    "pilot_rules.py": "658a77ab83356d5b940557bf787a09002fb2fc3cbf3afb202c3dfa876400fb7e",
+    "protocols.py": "7a63513e4bce38fb997773a6c86f0c0d06b0a5de565952cb2c662ff3b7d479bb"
+  },
+  "synthetic_observations": [
+    {
+      "a2_history": 0.0,
+      "a2_present": 0.0,
+      "a3_asr": 0.7,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        false,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 833,
+      "change_pair_tokens": 365,
+      "gold_rank": 7,
+      "history_tokens": {
+        "B3": 16490,
+        "B4": 13928,
+        "shared": 15647
+      },
+      "id": "toy-00",
+      "item_tokens": [
+        78,
+        56,
+        120,
+        112,
+        107,
+        85,
+        76,
+        189,
+        72,
+        201
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.2,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.3333333333333333,
+      "p_luar": 0.9,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 0.0,
+      "a2_present": 0.0,
+      "a3_asr": 0.8,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.0,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 718,
+      "change_pair_tokens": 740,
+      "gold_rank": 3,
+      "history_tokens": {
+        "B3": 18223,
+        "B4": 5711,
+        "shared": 9333
+      },
+      "id": "toy-01",
+      "item_tokens": [
+        157,
+        106,
+        164,
+        200,
+        121,
+        51,
+        90,
+        158,
+        137,
+        121
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 1.0,
+      "p_luar": 1.0,
+      "p_present": 0.6666666666666666
+    },
+    {
+      "a2_history": 0.0,
+      "a2_present": 0.0,
+      "a3_asr": 0.6,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 489,
+      "change_pair_tokens": 693,
+      "gold_rank": 10,
+      "history_tokens": {
+        "B3": 12428,
+        "B4": 15415,
+        "shared": 9554
+      },
+      "id": "toy-02",
+      "item_tokens": [
+        167,
+        187,
+        81,
+        146,
+        70,
+        191,
+        125,
+        210,
+        208,
+        142
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.0,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.6666666666666666,
+      "p_luar": 0.9,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 0.6666666666666666,
+      "a2_present": 1.0,
+      "a3_asr": 0.7,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.6666666666666666,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 132,
+      "change_pair_tokens": 634,
+      "gold_rank": 4,
+      "history_tokens": {
+        "B3": 10168,
+        "B4": 11572,
+        "shared": 18189
+      },
+      "id": "toy-03",
+      "item_tokens": [
+        143,
+        91,
+        144,
+        140,
+        103,
+        118,
+        68,
+        205,
+        93,
+        186
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.0,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.3333333333333333,
+      "p_luar": 1.0,
+      "p_present": 1.0
+    },
+    {
+      "a2_history": 0.6666666666666666,
+      "a2_present": 0.6666666666666666,
+      "a3_asr": 0.7,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 1.0,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 621,
+      "change_pair_tokens": 585,
+      "gold_rank": 5,
+      "history_tokens": {
+        "B3": 6489,
+        "B4": 17382,
+        "shared": 13085
+      },
+      "id": "toy-04",
+      "item_tokens": [
+        118,
+        66,
+        104,
+        195,
+        130,
+        104,
+        177,
+        151,
+        167,
+        86
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.0,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 1.0,
+      "p_luar": 0.9,
+      "p_present": 0.3333333333333333
+    },
+    {
+      "a2_history": 0.6666666666666666,
+      "a2_present": 0.0,
+      "a3_asr": 0.8,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        false,
+        false
+      ],
+      "b0_present": 0.0,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 545,
+      "change_pair_tokens": 1258,
+      "gold_rank": 10,
+      "history_tokens": {
+        "B3": 12433,
+        "B4": 5053,
+        "shared": 7591
+      },
+      "id": "toy-05",
+      "item_tokens": [
+        62,
+        78,
+        89,
+        210,
+        90,
+        158,
+        202,
+        66,
+        148,
+        147
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.0,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.6666666666666666,
+      "p_luar": 1.0,
+      "p_present": 0.6666666666666666
+    },
+    {
+      "a2_history": 0.0,
+      "a2_present": 0.0,
+      "a3_asr": 0.8,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.6666666666666666,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 414,
+      "change_pair_tokens": 1065,
+      "gold_rank": 3,
+      "history_tokens": {
+        "B3": 5949,
+        "B4": 8946,
+        "shared": 8923
+      },
+      "id": "toy-06",
+      "item_tokens": [
+        117,
+        178,
+        95,
+        179,
+        77,
+        210,
+        126,
+        179,
+        205,
+        100
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.0,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 1.0,
+      "p_luar": 0.9,
+      "p_present": 0.3333333333333333
+    },
+    {
+      "a2_history": 1.0,
+      "a2_present": 0.3333333333333333,
+      "a3_asr": 0.8,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 548,
+      "change_pair_tokens": 842,
+      "gold_rank": 3,
+      "history_tokens": {
+        "B3": 13479,
+        "B4": 12397,
+        "shared": 19739
+      },
+      "id": "toy-07",
+      "item_tokens": [
+        195,
+        70,
+        71,
+        174,
+        67,
+        186,
+        82,
+        82,
+        171,
+        190
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.2,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.6666666666666666,
+      "p_luar": 1.0,
+      "p_present": 1.0
+    },
+    {
+      "a2_history": 0.0,
+      "a2_present": 0.0,
+      "a3_asr": 0.6,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 626,
+      "change_pair_tokens": 314,
+      "gold_rank": 4,
+      "history_tokens": {
+        "B3": 9562,
+        "B4": 15960,
+        "shared": 8899
+      },
+      "id": "toy-08",
+      "item_tokens": [
+        80,
+        113,
+        107,
+        66,
+        136,
+        55,
+        200,
+        191,
+        108,
+        200
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.0,
+      "p_luar": 0.9,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 1.0,
+      "a2_present": 1.0,
+      "a3_asr": 0.6,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.6666666666666666,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 789,
+      "change_pair_tokens": 493,
+      "gold_rank": 4,
+      "history_tokens": {
+        "B3": 15587,
+        "B4": 6612,
+        "shared": 15706
+      },
+      "id": "toy-09",
+      "item_tokens": [
+        174,
+        104,
+        188,
+        83,
+        196,
+        197,
+        171,
+        112,
+        171,
+        154
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 1.0,
+      "p_luar": 1.0,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 1.0,
+      "a2_present": 1.0,
+      "a3_asr": 0.6,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        false,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 151,
+      "change_pair_tokens": 675,
+      "gold_rank": 7,
+      "history_tokens": {
+        "B3": 13856,
+        "B4": 18697,
+        "shared": 15684
+      },
+      "id": "toy-10",
+      "item_tokens": [
+        65,
+        153,
+        136,
+        77,
+        113,
+        99,
+        98,
+        187,
+        164,
+        85
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.2,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.0,
+      "p_luar": 0.9,
+      "p_present": 0.6666666666666666
+    },
+    {
+      "a2_history": 0.6666666666666666,
+      "a2_present": 1.0,
+      "a3_asr": 0.9,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.6666666666666666,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 258,
+      "change_pair_tokens": 1076,
+      "gold_rank": 3,
+      "history_tokens": {
+        "B3": 9861,
+        "B4": 8566,
+        "shared": 8111
+      },
+      "id": "toy-11",
+      "item_tokens": [
+        53,
+        73,
+        110,
+        92,
+        154,
+        174,
+        173,
+        104,
+        152,
+        65
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 1.0,
+      "p_luar": 1.0,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 0.0,
+      "a2_present": 0.0,
+      "a3_asr": 0.7,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 513,
+      "change_pair_tokens": 622,
+      "gold_rank": 9,
+      "history_tokens": {
+        "B3": 19586,
+        "B4": 14333,
+        "shared": 6964
+      },
+      "id": "toy-12",
+      "item_tokens": [
+        64,
+        198,
+        188,
+        65,
+        130,
+        64,
+        62,
+        199,
+        172,
+        178
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.2,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.0,
+      "p_luar": 0.9,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 1.0,
+      "a2_present": 0.6666666666666666,
+      "a3_asr": 0.8,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 568,
+      "change_pair_tokens": 834,
+      "gold_rank": 6,
+      "history_tokens": {
+        "B3": 17318,
+        "B4": 6188,
+        "shared": 10180
+      },
+      "id": "toy-13",
+      "item_tokens": [
+        113,
+        198,
+        202,
+        60,
+        208,
+        70,
+        157,
+        199,
+        194,
+        183
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.0,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.6666666666666666,
+      "p_luar": 1.0,
+      "p_present": 0.3333333333333333
+    },
+    {
+      "a2_history": 0.3333333333333333,
+      "a2_present": 0.3333333333333333,
+      "a3_asr": 0.8,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.6666666666666666,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 726,
+      "change_pair_tokens": 1014,
+      "gold_rank": 3,
+      "history_tokens": {
+        "B3": 15714,
+        "B4": 13666,
+        "shared": 18223
+      },
+      "id": "toy-14",
+      "item_tokens": [
+        52,
+        167,
+        209,
+        194,
+        75,
+        68,
+        187,
+        104,
+        179,
+        117
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.6666666666666666,
+      "p_luar": 0.9,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 1.0,
+      "a2_present": 0.6666666666666666,
+      "a3_asr": 0.6,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        false,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 194,
+      "change_pair_tokens": 877,
+      "gold_rank": 5,
+      "history_tokens": {
+        "B3": 11939,
+        "B4": 18588,
+        "shared": 15392
+      },
+      "id": "toy-15",
+      "item_tokens": [
+        52,
+        191,
+        126,
+        76,
+        84,
+        117,
+        79,
+        77,
+        191,
+        89
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.6666666666666666,
+      "p_luar": 1.0,
+      "p_present": 0.3333333333333333
+    },
+    {
+      "a2_history": 0.6666666666666666,
+      "a2_present": 0.0,
+      "a3_asr": 0.7,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.3333333333333333,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 540,
+      "change_pair_tokens": 319,
+      "gold_rank": 9,
+      "history_tokens": {
+        "B3": 5685,
+        "B4": 10050,
+        "shared": 7088
+      },
+      "id": "toy-16",
+      "item_tokens": [
+        120,
+        61,
+        50,
+        135,
+        83,
+        117,
+        91,
+        163,
+        191,
+        159
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.2,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.0,
+      "p_luar": 0.9,
+      "p_present": 0.0
+    },
+    {
+      "a2_history": 0.3333333333333333,
+      "a2_present": 0.3333333333333333,
+      "a3_asr": 0.8,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 1.0,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 521,
+      "change_pair_tokens": 784,
+      "gold_rank": 3,
+      "history_tokens": {
+        "B3": 15975,
+        "B4": 19156,
+        "shared": 18143
+      },
+      "id": "toy-17",
+      "item_tokens": [
+        143,
+        60,
+        141,
+        103,
+        113,
+        76,
+        140,
+        193,
+        154,
+        208
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.2,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.0,
+      "p_luar": 1.0,
+      "p_present": 0.3333333333333333
+    },
+    {
+      "a2_history": 1.0,
+      "a2_present": 0.3333333333333333,
+      "a3_asr": 0.8,
+      "a3_luar": 1.0,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.0,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 171,
+      "change_pair_tokens": 925,
+      "gold_rank": 6,
+      "history_tokens": {
+        "B3": 9573,
+        "B4": 10753,
+        "shared": 17670
+      },
+      "id": "toy-18",
+      "item_tokens": [
+        113,
+        118,
+        90,
+        77,
+        147,
+        59,
+        170,
+        106,
+        101,
+        167
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 0.3333333333333333,
+      "p_luar": 0.9,
+      "p_present": 0.3333333333333333
+    },
+    {
+      "a2_history": 0.0,
+      "a2_present": 0.6666666666666666,
+      "a3_asr": 0.7,
+      "a3_luar": 0.9,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
+      "b0_present": 0.6666666666666666,
+      "b4_failure": false,
+      "b4_model": "synthetic-stub",
+      "b4_tokens_per_turn": 360,
+      "change_pair_tokens": 522,
+      "gold_rank": 1,
+      "history_tokens": {
+        "B3": 16612,
+        "B4": 12144,
+        "shared": 5727
+      },
+      "id": "toy-19",
+      "item_tokens": [
+        180,
+        152,
+        187,
+        134,
+        57,
+        79,
+        116,
+        95,
+        198,
+        117
+      ],
+      "never_stated_match": false,
+      "p_asr": 0.1,
+      "p_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "p_history": 1.0,
+      "p_luar": 1.0,
+      "p_present": 1.0
+    }
+  ]
+}

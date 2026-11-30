@@ -18,6 +18,12 @@ This directory prepares the technical inputs for gates J7/J8 and the one-shot `o
 | Tagged `PilotFreeze` envelope | `evaluation/pilot_freeze.json` | Missing genuine signatures and tag |
 | One-shot claim | Created by `evaluation.harness.guard.claim_test_run` immediately before an authorized run | Intentionally absent |
 
+## Reproduce the engineering smoke evidence
+
+From `core/memory-engine`, run `uv run python -m evaluation.pilot.measurement > /tmp/rl100-smoke.json` and `cmp /tmp/rl100-smoke.json evaluation/pilot/engineering_smoke.json`. The default seed is 42. The command generates its observations in memory and accepts only a synthetic seed. The report records raw toy observations, selector arguments and outputs, the model stub, configuration and SHA-256 digests of the observations, configuration and Python sources.
+
+The toy rankings, channel flags, model identity and token charges exercise the arithmetic and selector wiring. No retrieval system, Graphiti service or model ran. Each real decision has a blocked entry under `real_pilot.required`. Completing those entries requires approved development split identities and hashes, actual system outputs and metering under the pinned models and tokenizer, and the sizing and cost assumptions in `evaluation/pilot_plan.md`. The synthetic report carries no authority to freeze a value.
+
 ## Approval process
 
 1. Review this complete package without opening any confirmatory split content.
