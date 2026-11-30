@@ -2,7 +2,13 @@
 
 **J7 is unsigned.** This audit records technical evidence only. It uses synthetic fixtures and development suites. It confers no pilot, split-access, or confirmatory authorization.
 
+**Status:** The technical matrix is assembled. Methodology and engineering sign-off remains pending under issue #340. Issue #343 records protected-data access during pre-W5 verification and the pending independent eligibility review.
+
 Run identifiers resolve to commands, results, and limitations in the [evidence manifest](j7-evidence.md). Test filenames are relative to `tests/integration/` unless stated otherwise. Acceptance criteria come from [PROJECT_ROADMAP.md §G](../../PROJECT_ROADMAP.md#g-mandatory-testing--verification-matrix).
+
+## Scope
+
+This report maps the pre-W5 technical evidence required before the development pilot. It records executable repository evidence and preserves the distinction between an automated pass and the required human sign-off.
 
 ## Mandatory rows
 
@@ -31,7 +37,11 @@ Run identifiers resolve to commands, results, and limitations in the [evidence m
 
 ## Remaining human review
 
-The mandatory INV-1 and LOAD-CONC evidence is now present. J7 remains unsigned pending methodology and engineering review and any dated supervisor waiver for accepting a mandatory row with a limitation.
+- `RL-090` archival T1–T5 evidence is present and covered by the final engine verification.
+- `RL-091` invariant declarations and enforcement tests are present.
+- `RL-092` replay and queue clause map is present and tested.
+- `RL-093` covers synthetic exclusion-index contention and HNSW recall. The mandatory LOAD-CONC evidence is also present in the preparation branch.
+- `RL-094` remains unsigned pending the required methodology and engineering review and any dated supervisor waiver for accepting a mandatory row with a limitation.
 
 ## Explicit non-claims
 

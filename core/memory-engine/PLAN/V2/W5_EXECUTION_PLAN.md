@@ -1,6 +1,6 @@
 # W5 execution and readiness plan
 
-**W5 kickoff is on hold.** The Project Owner and Team Lead authorized development-only pre-W5 preparation and reserved W5 kickoff for a separate instruction after review. Tracker #75 links all thirteen implementation issues. J7 review is tracked in #340, J8 measurements in #342, and the independent decision on held-out `own_P` eligibility in #343.
+**W5 kickoff is on hold.** The Project Owner and Team Lead authorized development-only pre-W5 preparation and reserved W5 kickoff for a separate instruction after review. Tracker #75 links all thirteen implementation issues. Issue #325 closed the package-preparation task. J7 review is tracked in #340, J8 measurements in #342, and the independent decision on held-out `own_P` eligibility in #343.
 
 ## Purpose and boundary
 
@@ -71,7 +71,13 @@ C-027 cognition cost accounting is wired with every cognition-producing path and
 - G5b requires positive UM5 improvement over `X-nomodel`, UM6 and UM7 improvement over `X-asserted-only`, `UM8 = 0`, bounded stale-harm change, and an earned-intervention UM10 frontier.
 - Every negative result and every failed baseline comparison is retained in the evidence record.
 
-## Required verification before each lane closes
+## Verification during the pre-W5 hold
+
+Issue #343 records prior manifest access and split regeneration. The methodology owner and supervisor must decide whether `own_P` remains eligible. The G-TS result above is historical. While that review is open, use `make check` at the repository root for the API and `npm ci && npm run check` in `apps/studio` for Studio. The separate `app-engine-boundary` job exercises the live API routes with the engine interpreter and disposable PostgreSQL/pgvector. Its acceptance criterion is zero skips.
+
+For engine checks, select individual cases whose setup and inputs have been verified as synthetic. G-TS, the unrestricted engine suite, and the non-integration subset include repository-data integrity checks. The engine workflow runs G-TS for PRs touching `core/memory-engine/` (including documentation) or `.github/`, for pushes to `main`, and on manual dispatch. Keep verification local while those triggers would run restricted checks.
+
+## W5 lane closure checks after authorization
 
 ```text
 ruff check and format check
@@ -104,4 +110,4 @@ public API import-boundary and role checks
 - `UM-014`: [#337](https://github.com/eMinders/ChronaMind/issues/337)
 - `C-025`: [#338](https://github.com/eMinders/ChronaMind/issues/338)
 
-`C-020` is the first W5 implementation task after the Project Owner authorizes W5 and the missing signed `PilotFreeze` prerequisites are satisfied. Until then, only plan review, issue reconciliation, and fixture-independent design work may proceed.
+`C-020` is the first W5 implementation task after separate Project Owner kickoff authorization under tracker #75. The signed `PilotFreeze`, an eligible split, and a one-shot claim immediately before separately authorized execution govern the confirmatory run.
