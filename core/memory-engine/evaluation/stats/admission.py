@@ -22,7 +22,6 @@ from scipy.stats import binom
 
 from evaluation.stats.abstraction_metrics import (
     TAIL_PROBABILITY,
-    cp_lower,
     partial_identification_cp_bounds,
     resolved_failure_rate,
 )
@@ -120,7 +119,7 @@ class FarTauReport(StatsRecord):
     total_candidates: int = Field(ge=0)
     admitted_count: int = Field(ge=0)
     false_admitted_count: int = Field(ge=0)
-    false_admission_rate: float = Field(ge=0.0, le=1.0)
+    false_admission_rate: float | None = Field(ge=0.0, le=1.0)
     cp_lower: float | None = Field(default=None, ge=0.0, le=1.0)
     cp_upper: float | None = Field(default=None, ge=0.0, le=1.0)
     scenario_total: int | None = Field(default=None, ge=1)
@@ -351,14 +350,14 @@ def compute_far_tau(
             if not truth:
                 false_admitted += 1
 
-    far = 0.0 if admitted_count == 0 else false_admitted / admitted_count
+    far = false_admitted / admitted_count if admitted_count else None
     confidence = 0.95 if tail == TAIL_PROBABILITY else 1.0 - 2.0 * tail
     if admitted_count > 0:
         lo, hi = cp_interval(false_admitted, admitted_count, confidence=confidence)
         lo_opt: float | None = lo
         hi_opt: float | None = hi
     else:
-        lo_opt, hi_opt = cp_lower(0, 1, tail_probability=tail), None
+        lo_opt, hi_opt = None, None
 
     scen_total: int | None = None
     scen_false: int | None = None

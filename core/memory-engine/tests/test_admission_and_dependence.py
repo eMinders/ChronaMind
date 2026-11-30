@@ -69,6 +69,14 @@ def test_ledger_and_assess_admission_thresholds() -> None:
     assert dep_rejected.effective_confidence_lower == pytest.approx(1.0 - cp_upper(0, 25), abs=1e-9)
 
 
+def test_zero_qualifying_candidates_leave_candidate_rate_and_interval_undefined() -> None:
+    report = compute_far_tau([(False, False)] * 100, scenario_outcomes=[False] * 100)
+    assert report.admitted_count == 0
+    assert report.false_admission_rate is report.cp_lower is report.cp_upper is None
+    assert report.scenario_far == 0.0
+    assert report.scenario_cp_upper == pytest.approx(1 - 0.025 ** (1 / 100))
+
+
 def test_closed_testing_and_far_tau() -> None:
     p_strong = candidate_failure_p_value(0, 80)
     p_weak = candidate_failure_p_value(0, 20)

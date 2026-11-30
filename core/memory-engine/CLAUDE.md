@@ -172,13 +172,15 @@ hid answers that keep a stale value. Labels stay in the model's vocabulary; a te
 
 ## Commands
 
-**Iterating** (no database, seconds):
+**Pre-W5 verification.** While held-out inputs are closed, run `bash scripts/check_pre_w5.sh`. Full CI stays withheld while its jobs use real split inputs.
+
+**Iterating:**
 
 ```bash
 uv run --no-sync pytest -q -m 'not integration'
 ```
 
-**The full suite** (what CI `verify` runs; one private database per xdist worker, each test on its own clone):
+**The full suite** (CI `verify`, isolated database per worker):
 
 ```bash
 docker compose --env-file .env -p cme-verify up -d --wait   # disposable PostgreSQL on :5433
@@ -186,7 +188,7 @@ uv run --no-sync pytest -q -n auto                          # what CI `verify` r
 docker compose --env-file .env -p cme-verify down -v
 ```
 
-**The six static gates** (all of them are required CI, and all of them run without a database):
+**Static gates** (required CI, no database):
 
 ```bash
 uv run --no-sync ruff check src tests research/benchmarks evaluation scripts
@@ -215,7 +217,6 @@ docker compose --env-file .env -p cme-verify exec -T db psql -U cme_test -d cme_
 ```
 
 ## Conventions
-
 - Async everywhere below the API; every statement parameterised, run as the caller; `Runtime.table()` for identifiers.
 - Errors carry **static codes** and never an identifier, path, scope or content (`EntryError`, `_map`), and every
   translation uses `raise … from None` so a traceback cannot leak the original value.
@@ -228,8 +229,7 @@ docker compose --env-file .env -p cme-verify exec -T db psql -U cme_test -d cme_
 - Documentation states what is enforced and what is not, and names the gap and its owner. An optimistic claim is worse
   than a gap.
 
-## Known drift (report it, do not reproduce it)
-
+## Known drift
 Stale as of `d98f1b9`. Fix them in the commit that touches them; do not cite them as precedent.
 
 | Document | Says | Actually |

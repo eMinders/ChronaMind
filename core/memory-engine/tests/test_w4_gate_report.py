@@ -21,7 +21,7 @@ def test_report_totals_reconcile_with_the_public_calls_and_threshold_audit() -> 
     assert report.verify_admissions == sum(row.verify_admitted for row in rows) == 0
     assert report.negative_controls == sum(row.tenant_isolation_clean for row in rows)
     assert report.scenario_cp_upper == cp_upper(report.false_admissions, len(rows))
-    assert report.far_tau == 0.0
+    assert report.model_dump(mode="json")["far_tau"] is None
     assert report.cp_upper is None
     outcomes = Counter(payload["operation_outcomes"])
     assert outcomes["infer/Receipt"] == outcomes["verify/precondition_failed/admission_bound_unmet"] == len(rows)

@@ -58,11 +58,12 @@ class FrozenFixture:
         return authorize_run(
             config=self.config,
             split="test",
-            suite_id="T",
+            suite_id="P",
             split_path=self.split,
             repo_root=self.root,
             confirm_one_shot_test_run=confirm,
             pilot_freeze_path=self.freeze,
+            output_root=self.root / "runs",
         )
 
 
@@ -72,7 +73,7 @@ def frozen(tmp_path: Path) -> FrozenFixture:
     root.mkdir()
     _git(root, "init", "-q")
     _git(root, "config", "core.autocrlf", "false")
-    split = root / "synthetic-test.json"
+    split = root / "own_P.yaml"
     split.write_bytes(b'{"synthetic":"no benchmark or research split"}\n')
     signed_list = root / "FREEZE_LIST.md"
     signed_list.write_bytes(
@@ -86,7 +87,7 @@ def frozen(tmp_path: Path) -> FrozenFixture:
         "status": "frozen",
         "git_tag": "fixture-freeze",
         "config_sha256": config.execution_sha256(),
-        "dataset_split_sha256": {"T": hashlib.sha256(split.read_bytes()).hexdigest()},
+        "dataset_split_sha256": {"P": hashlib.sha256(split.read_bytes()).hexdigest()},
         "freeze_list_path": "FREEZE_LIST.md",
         "freeze_list_sha256": hashlib.sha256(signed_list.read_bytes()).hexdigest(),
         "signatures": [
@@ -144,10 +145,10 @@ def test_public_runner_denial_has_no_loader_adapter_or_output_side_effects(
 
     monkeypatch.setattr(Path, "read_bytes", forbidden_read)
     output = frozen.root / "runs"
-    with pytest.raises(ValueError, match="test_run_requires_confirmation_and_freeze"):
+    with pytest.raises(ValueError, match="own_p_requires_paired_confirmatory_runner"):
         run_evaluation(
             config=frozen.config,
-            suite_id="T",
+            suite_id="P",
             split="test",
             split_path=frozen.split,
             case_loader=forbidden_loader,
@@ -257,13 +258,13 @@ def test_list_hash_alone_cannot_substitute_for_committed_tagged_record(
 def test_exact_tagged_synthetic_freeze_authorizes_and_records_identity(frozen: FrozenFixture) -> None:
     authorization = frozen.authorize()
     assert authorization.split == "test"
-    assert authorization.suite_id == "T"
+    assert authorization.suite_id == "P"
     assert authorization.config_sha256 == frozen.config.execution_sha256()
     assert authorization.dataset_split_sha256 == hashlib.sha256(frozen.split.read_bytes()).hexdigest()
     assert authorization.pilot_freeze_sha256 == hashlib.sha256(frozen.freeze.read_bytes()).hexdigest()
     assert authorization.freeze_git_commit == _git(frozen.root, "rev-parse", "HEAD")
     assert authorization.freeze_git_tag == "fixture-freeze"
-    assert not (frozen.root / "runs").exists()
+    assert (frozen.root / "runs/.one-shot" / authorization.claim_filename).is_file()
 
 
 def test_changed_test_split_is_rejected_by_exact_digest(frozen: FrozenFixture) -> None:
@@ -274,7 +275,7 @@ def test_changed_test_split_is_rejected_by_exact_digest(frozen: FrozenFixture) -
 
 def test_matching_digest_still_requires_split_committed_at_tag(frozen: FrozenFixture) -> None:
     frozen.split.write_bytes(b'{"synthetic":"changed input"}\n')
-    frozen.document["dataset_split_sha256"]["T"] = hashlib.sha256(frozen.split.read_bytes()).hexdigest()
+    frozen.document["dataset_split_sha256"]["P"] = hashlib.sha256(frozen.split.read_bytes()).hexdigest()
     frozen.write_freeze()
     _git(frozen.root, "add", "--", "pilot_freeze.json")
     _git(
@@ -295,14 +296,13 @@ def test_matching_digest_still_requires_split_committed_at_tag(frozen: FrozenFix
 def test_persistent_claim_cannot_be_bypassed_by_renaming_display_configuration(frozen: FrozenFixture) -> None:
     root = frozen.root / "runs"
     first = frozen.authorize()
-    claim = claim_test_run(root, first)
-    assert claim is not None and claim.is_file()
+    claim = root / ".one-shot" / first.claim_filename
+    assert claim.is_file()
     old_bytes = claim.read_bytes()
     alternate = {**config_data(), "config_id": "different-name", "budget_id": "different-budget-name"}
     frozen.config = HarnessConfig.model_validate_json(json.dumps(alternate))
-    same_execution = frozen.authorize()
     with pytest.raises(ValueError, match="one_shot_test_run_already_claimed"):
-        claim_test_run(root, same_execution)
+        frozen.authorize()
     assert claim.read_bytes() == old_bytes
 
 
@@ -310,7 +310,7 @@ def test_development_authorization_does_not_create_a_one_shot_claim(frozen: Froz
     authorization = authorize_run(
         config=frozen.config,
         split="dev",
-        suite_id="T",
+        suite_id="P",
         split_path=frozen.split,
         repo_root=frozen.root,
     )
@@ -360,7 +360,6 @@ def test_linked_output_ancestors_are_refused_without_writing_target(tmp_path: Pa
 
 
 def test_linked_claim_directory_is_refused_without_writing_target(frozen: FrozenFixture, tmp_path: Path) -> None:
-    authorization = frozen.authorize()
     root = frozen.root / "runs"
     root.mkdir()
     target = tmp_path / "unrelated-claim-target"
@@ -369,7 +368,7 @@ def test_linked_claim_directory_is_refused_without_writing_target(frozen: Frozen
     directory_link(link, target)
     try:
         with pytest.raises(ValueError, match="linked_artifact_path_not_allowed"):
-            claim_test_run(root, authorization)
+            frozen.authorize()
         assert not list(target.iterdir())
     finally:
         if os.name == "nt":
@@ -399,3 +398,48 @@ def test_freeze_cannot_reference_an_absolute_outside_path(
     forbid_split_read(monkeypatch, frozen.split)
     with pytest.raises(ValueError):
         frozen.authorize()
+
+
+def test_crash_on_first_split_read_consumes_the_run(frozen: FrozenFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Path.read_bytes
+    reads = 0
+    synced = set()
+    fsync = os.fsync
+
+    def record_sync(fd: int) -> None:
+        fsync(fd)
+        synced.add(os.fstat(fd).st_ino)
+
+    monkeypatch.setattr(os, "fsync", record_sync)
+
+    def interrupted(path: Path) -> bytes:
+        nonlocal reads
+        if path == frozen.split:
+            reads += 1
+            (claim,) = (frozen.root / "runs/.one-shot").glob("*.json")
+            assert claim.stat().st_ino in synced
+            if os.name != "nt":
+                assert {path.stat().st_ino for path in (claim.parent, claim.parent.parent, frozen.root)} <= synced
+            assert json.loads(original(claim))["dataset_split_sha256"] == frozen.document["dataset_split_sha256"]["P"]
+            raise InterruptedError("synthetic crash")
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", interrupted)
+
+    def run() -> None:
+        authorize_run(
+            config=frozen.config,
+            suite_id="P",
+            split="test",
+            split_path=frozen.split,
+            repo_root=frozen.root,
+            output_root=frozen.root / "runs",
+            confirm_one_shot_test_run=True,
+            pilot_freeze_path=frozen.freeze,
+        )
+
+    with pytest.raises(InterruptedError, match="synthetic crash"):
+        run()
+    with pytest.raises(ValueError, match="one_shot_test_run_already_claimed"):
+        run()
+    assert reads == 1

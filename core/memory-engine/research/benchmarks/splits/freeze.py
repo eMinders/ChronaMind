@@ -825,6 +825,45 @@ def write_all_splits(splits_dir: Path = SPLITS_DIR, seed: int = DEFAULT_SPLIT_SE
     return file_digests
 
 
+def _verify_split(path: Path, expected: FrozenSuiteSplit, freeze_list_text: str) -> str:
+    reject_links(path)
+    raw_bytes = path.read_bytes()
+    loaded = FrozenSuiteSplit.model_validate_json(raw_bytes)
+    if loaded != expected:
+        raise ValueError(f"frozen_split_mismatch: {path.name}")
+    if raw_bytes != serialize_split_yaml(expected).encode("utf-8"):
+        raise ValueError(f"noncanonical_split_yaml_bytes: {path.name}")
+    file_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if file_sha not in freeze_list_text:
+        raise ValueError(f"split_file_sha256_missing_from_freeze_list: {path.name}")
+    if loaded.split_payload_sha256 not in freeze_list_text:
+        raise ValueError(f"split_payload_sha256_missing_from_freeze_list: {path.name}")
+    for ds_file, ds_sha in loaded.dataset_files.items():
+        if ds_sha not in freeze_list_text:
+            raise ValueError(f"dataset_sha256_missing_from_freeze_list: {ds_file}")
+    return file_sha
+
+
+def _freeze_list_text(path: Path) -> str:
+    reject_links(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"freeze_list_missing: {path}")
+    return path.read_text(encoding="utf-8")
+
+
+def verify_frozen_suite(suite_id: SuiteId, splits_dir: Path, freeze_list_path: Path) -> None:
+    """Regenerate only the requested suite's canonical split and verify its J5 digests."""
+    path = split_path_for_suite(suite_id, splits_dir)
+    freeze_list_text = _freeze_list_text(freeze_list_path)
+    if suite_id in ("LongMemEval_oracle", "LongMemEval_S", "LongMemEval_M"):
+        expected = build_longmemeval_split()
+    elif suite_id == "LoCoMo":
+        expected = build_locomo_split()
+    else:
+        expected = build_own_suite_split(suite_id)
+    _verify_split(path, expected, freeze_list_text)
+
+
 def verify_frozen_splits(
     splits_dir: Path = SPLITS_DIR,
     freeze_list_path: Path = FREEZE_LIST_PATH,
@@ -832,33 +871,12 @@ def verify_frozen_splits(
 ) -> dict[str, str]:
     """Verify all on-disk split .yaml files and FREEZE_LIST.md against recomputed splits."""
     reject_links(splits_dir)
-    reject_links(freeze_list_path)
-    if not freeze_list_path.is_file():
-        raise FileNotFoundError(f"freeze_list_missing: {freeze_list_path}")
-    freeze_list_text = freeze_list_path.read_text(encoding="utf-8")
-
-    expected_splits = build_all_splits(seed=seed)
-    digests: dict[str, str] = {}
-    for key, filename in SPLIT_FILENAMES.items():
-        path = splits_dir / filename
-        loaded = load_split_yaml(path)
-        expected = expected_splits[key]
-        if loaded != expected:
-            raise ValueError(f"frozen_split_mismatch: {filename}")
-        raw_bytes = path.read_bytes()
-        expected_bytes = serialize_split_yaml(expected).encode("utf-8")
-        if raw_bytes != expected_bytes:
-            raise ValueError(f"noncanonical_split_yaml_bytes: {filename}")
-        file_sha = hashlib.sha256(raw_bytes).hexdigest()
-        digests[filename] = file_sha
-        if file_sha not in freeze_list_text:
-            raise ValueError(f"split_file_sha256_missing_from_freeze_list: {filename}")
-        if loaded.split_payload_sha256 not in freeze_list_text:
-            raise ValueError(f"split_payload_sha256_missing_from_freeze_list: {filename}")
-        for ds_file, ds_sha in loaded.dataset_files.items():
-            if ds_sha not in freeze_list_text:
-                raise ValueError(f"dataset_sha256_missing_from_freeze_list: {ds_file}")
-    return digests
+    freeze_list_text = _freeze_list_text(freeze_list_path)
+    expected = build_all_splits(seed=seed)
+    return {
+        filename: _verify_split(splits_dir / filename, expected[key], freeze_list_text)
+        for key, filename in SPLIT_FILENAMES.items()
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -1,5 +1,11 @@
 """Verification tests for RL-020 (LongMemEval) and RL-021 (LoCoMo) public benchmarks."""
 
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
 from research.benchmarks.locomo.fetch import (
     EXPECTED_CATEGORY_COUNTS,
     ensure_locomo_file,
@@ -99,6 +105,27 @@ def test_longmemeval_d23_s_replay_schedule_and_timestamp_anomaly_audit() -> None
     assert audit.full_haystack_question_before_last_session_histories == 1
     assert audit.tied_session_timestamp_histories == 1
     assert audit.replay_schedules_verified == 1
+
+
+@pytest.mark.parametrize("omit_question", [False, True])
+def test_locomo_counts_on_synthetic_conversations(tmp_path: Path, omit_question: bool) -> None:
+    questions = [
+        {"category": category, "evidence": [] if index == 0 and category <= 4 else ["synthetic"]}
+        for category, count in EXPECTED_CATEGORY_COUNTS.items()
+        for index in range(count)
+    ]
+    if omit_question:
+        questions.pop()
+    corpus = tmp_path / "locomo10.json"
+    corpus.write_text(json.dumps([{"qa": questions[offset::10]} for offset in range(10)]), encoding="utf-8")
+    manifest = tmp_path / "MANIFEST.txt"
+    manifest.write_text(f"{hashlib.sha256(corpus.read_bytes()).hexdigest()}  {corpus.name}\n", encoding="utf-8")
+    if omit_question:
+        with pytest.raises(ValueError, match="unexpected_locomo_counts"):
+            verify_locomo_file(file_path=corpus, manifest_path=manifest)
+    else:
+        summary = verify_locomo_file(file_path=corpus, manifest_path=manifest)
+        assert (summary.conversations, summary.total_questions, summary.empty_evidence_questions) == (10, 1986, 4)
 
 
 def test_locomo_manifest_and_counts_verification() -> None:

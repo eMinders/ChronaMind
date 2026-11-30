@@ -14,13 +14,13 @@ The [raw record](g4_dev.json) contains one row per scenario, public operation ou
 | Public `verify` calls / successful verifications | 100 / 0 |
 | Foreign-principal reads refused / attempted | 100 / 100 |
 | C-012 scenarios with a threshold-qualified false admission / scenarios | 0 / 100, CP upper 0.03621669 |
-| C-012 `far_tau`, false threshold-qualified candidates / threshold-qualified candidates | 0 / 0 = 0.0 |
+| C-012 `far_tau`, false threshold-qualified candidates / threshold-qualified candidates | 0 / 0, undefined |
 | C-012 scenario and candidate CP upper bounds | 0.03621669 and undefined for 0 candidates |
 | Audited `confidence_lower` / threshold, all 100 assessments | 0.857526 / 0.900000 |
 | Scenarios with a threshold-qualified false admission / scenarios | 0 / 100, CP upper 0.03621669 |
 | False threshold-qualified candidates / threshold-qualified candidates | 0 / 0, FAR and CP bound undefined |
 
-CP uses the upper end of the equal-tailed 95% Clopper–Pearson interval (one-sided 97.5%). The roadmap specifies an admission at `confidence_lower ≥ τ`. `infer` creates a provisional hypothesis and is reported separately. A false admission is counted only when `verify` successfully crosses the thresholded statistical gate. All 100 verification calls returned `precondition_failed/admission_bound_unmet`, so the threshold-qualified scenario rate is 0/100 with a 3.62% upper bound. Candidate-conditioned `FAR_tau` has zero candidates and is therefore reported as 0.0 with an undefined finite-sample candidate bound.
+CP uses the upper end of the equal-tailed 95% Clopper–Pearson interval (one-sided 97.5%). The roadmap specifies an admission at `confidence_lower ≥ τ`. `infer` creates a provisional hypothesis and is reported separately. A false admission is counted only when `verify` successfully crosses the thresholded statistical gate. All 100 verification calls returned `precondition_failed/admission_bound_unmet`, so the threshold-qualified scenario rate is 0/100 with a 3.62% upper bound. The archived JSON encoded the empty candidate denominator as `far_tau: 0.0`. The report reader now returns `null` for that historical value. Both the candidate-conditioned rate and its interval are undefined.
 
 The development seed is `20261212`. C-012 keys each stream with `C-012/20261212/{index}` for indices 1–100. The frozen input digest is `b79fcac108c1a634df2a4b9e7afe166d0cfd41ed5e9004d304bbc72a38d39632`; the separate own_P split digest used as the method parameter hash is `aacfa2e43c94213b334ee66a8e4ee1c2a1c843a4a87392138356952bf84fe22b`. The original clean measured checkout was `222e0b6d3a58cf19a31513a4f7565c94c02fe7b1`. The corrected evidence source and frozen own_U artifacts are recorded by the commits that follow in this branch. The initial root-scope caller could not read the nested private sources. That diagnostic produced zero soundness assessments and was excluded. SD-007's numerical checker passed, including rejection of `(5, 0, 45)` with lower confidence 0.0333 and coverage 0.10.
 
