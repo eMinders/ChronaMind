@@ -7,13 +7,13 @@
     "model_identifiers": [
       "wire_engine/embedder=None/judge=None"
     ],
-    "commit_sha": "f4378eddb9432658d9e9012adab58fe92afe5014",
+    "commit_sha": "5d5263825c64d48777a872f7e384962b1d08a87d",
     "dirty_tree": false,
     "tau_confidence": 0.9,
     "scenario_total": 100,
     "false_admissions": 0,
     "far_tau": 0.0,
-    "cp_upper": 1.0,
+    "cp_upper": null,
     "scenario_cp_upper": 0.03621669264517642,
     "infer_admissions": 100,
     "verify_admissions": 0,
