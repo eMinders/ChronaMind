@@ -507,3 +507,4 @@ async def test_two_turns_of_one_session_write_in_order_even_when_the_first_class
         if body.get("operation") == "assert" and body["arguments"]["cardinality"] == "single"
     ]
     assert singles == ["I live in Berlin", "I moved to Paris"]
+    assert client._turn_locks == {}  # an idle session keeps no lock

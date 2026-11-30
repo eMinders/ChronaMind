@@ -138,8 +138,8 @@ class MemoryEngineClient:
         self._read_timeout = read_timeout
         #: ``(user_id, turn_id)`` of each user message classified as a question and so never asserted (#320)
         self._withheld: OrderedDict[tuple[str, str], None] = OrderedDict()
-        #: One lock per (user, session): a session's background writes run one at a time, in turn order.
-        self._turn_locks: dict[tuple[str, str | None], asyncio.Lock] = {}
+        #: One lock per (user, session), with the number of turns holding or awaiting it; dropped when that reaches 0.
+        self._turn_locks: dict[tuple[str, str | None], tuple[asyncio.Lock, int]] = {}
 
     # -- configuration -----------------------------------------------------------------------------------------
 
@@ -247,9 +247,18 @@ class MemoryEngineClient:
         # Two turns of one session run as two background tasks. Without this lock the second can assert its claim
         # while the first is still waiting on its classifier, and the first's single-valued claim then lands last and
         # supersedes the newer one (Paris replaced by Berlin). Holding the lock keeps a session's writes in turn order.
-        lock = self._turn_locks.setdefault((user_id, session_id), asyncio.Lock())
-        async with lock:
-            await self._add_locked(user_id, scope, messages, session_id=session_id, history_epoch=history_epoch)
+        key = (user_id, session_id)
+        lock, users = self._turn_locks.get(key, (asyncio.Lock(), 0))
+        self._turn_locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                await self._add_locked(user_id, scope, messages, session_id=session_id, history_epoch=history_epoch)
+        finally:
+            lock, users = self._turn_locks[key]
+            if users == 1:
+                del self._turn_locks[key]  # idle: a finished session leaves nothing behind
+            else:
+                self._turn_locks[key] = (lock, users - 1)
 
     async def _add_locked(
         self, user_id: str, scope: str, messages: list[dict], *, session_id: str | None, history_epoch: int
