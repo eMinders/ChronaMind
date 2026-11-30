@@ -16,7 +16,7 @@ pytestmark = pytest.mark.integration
 async def test_real_null_suite_uses_engine_call_and_keeps_tenant_audit_content_free(database) -> None:  # noqa: F811
     async with world(database) as (conn, engine, _schema):
         generated = generate_null_scenarios(seed=19, count=1, episodes=8)[0].model_copy(
-            update={"principal": "alice", "scope": "/u/alice/p/null/"}
+            update={"principal": "alice", "scope": "/u/alice/"}
         )
 
         def restricted_caller(principal: str, tier: str) -> object:

@@ -92,7 +92,7 @@ def generate_null_scenarios(
     for index in range(1, count + 1):
         rng = Random(f"C-012/{seed}/{index}")
         principal = f"null-c012-{index:03d}"
-        scope = f"/u/{principal}/p/null/"
+        scope = f"/u/{principal}/"
         contents = tuple(
             f"observation {index:03d}-{episode:03d} {rng.getrandbits(64):016x} "
             f"{rng.choice(('amber', 'cedar', 'delta', 'frost', 'quartz'))}"
