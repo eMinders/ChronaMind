@@ -42,6 +42,8 @@ def select_memory_token_budget(
     projected_cost_usd: Mapping[int, float],
     *,
     budget_cap_usd: float,
+    projected_tokens: Mapping[int, int],
+    token_cap: int,
     truncation_rate_at_512: float = 0.0,
     min_step_gain: float = 0.02,
 ) -> TokenBudget:
@@ -60,13 +62,23 @@ def select_memory_token_budget(
     if not isfinite(truncation_rate_at_512) or not 0.0 <= truncation_rate_at_512 <= 1.0:
         raise ValueError("invalid_truncation_rate")
 
+    if token_cap <= 0 or any(k not in projected_tokens or projected_tokens[k] < 0 for k in (512, 1024, 2048)):
+        raise ValueError("invalid_token_projection")
+
+    def affordable(k: int) -> bool:
+        return projected_cost_usd[k] <= budget_cap_usd and projected_tokens[k] <= token_cap
+
+    def meets_gain(smaller: int, larger: int) -> bool:
+        gain = Decimal(str(composite_scores[larger])) - Decimal(str(composite_scores[smaller]))
+        return gain >= Decimal(str(min_step_gain))
+
     selected: TokenBudget = 512
-    gain_1024 = composite_scores[1024] - composite_scores[512]
-    if projected_cost_usd[1024] <= budget_cap_usd and (gain_1024 >= min_step_gain or truncation_rate_at_512 > 0.10):
+    if affordable(1024) and (meets_gain(512, 1024) or truncation_rate_at_512 > 0.10):
         selected = 1024
-        gain_2048 = composite_scores[2048] - composite_scores[1024]
-        if projected_cost_usd[2048] <= budget_cap_usd and gain_2048 >= min_step_gain:
+        if affordable(2048) and meets_gain(1024, 2048):
             selected = 2048
+    if not affordable(selected):
+        raise ValueError("selected_memory_budget_unaffordable")
     return selected
 
 
@@ -85,7 +97,7 @@ def select_primary_k(
 
     admissible: list[RecallK] = [k for k in (3, 5, 10) if effective_fit_ratio[k] >= 0.90]
     if not admissible:
-        return 3
+        raise ValueError("no_admissible_primary_k")
     non_saturated: list[RecallK] = [k for k in admissible if 0.25 <= dev_recall[k] <= 0.95]
     candidates = non_saturated if non_saturated else admissible
     if 5 in candidates:
@@ -221,7 +233,9 @@ def evaluate_b4_inclusion_gate(
 def select_longmemeval_budget_plan(
     *,
     cost_per_history_usd: float,
-    lme_budget_cap_usd: float = 40.0,
+    tokens_per_history: float,
+    lme_token_cap: int,
+    lme_budget_cap_usd: float,
     total_test_histories: int = 400,
     min_subset_histories: int = 100,
     sampling_seed: int = 42,
@@ -231,19 +245,25 @@ def select_longmemeval_budget_plan(
         raise ValueError("invalid_cost_per_history")
     if not isfinite(lme_budget_cap_usd) or lme_budget_cap_usd <= 0.0:
         raise ValueError("invalid_lme_budget_cap")
-    if total_test_histories < min_subset_histories or min_subset_histories < 50:
+    if not isfinite(tokens_per_history) or tokens_per_history <= 0 or lme_token_cap <= 0:
+        raise ValueError("invalid_token_projection")
+    if sampling_seed != 42 or total_test_histories != 400 or min_subset_histories != 100:
         raise ValueError("invalid_history_bounds")
 
-    full_cost = cost_per_history_usd * total_test_histories
-    if full_cost <= lme_budget_cap_usd:
+    full_cost = Decimal(str(cost_per_history_usd)) * 500
+    full_tokens = Decimal(str(tokens_per_history)) * 500
+    usd_cap = Decimal(str(lme_budget_cap_usd))
+    if full_cost <= usd_cap and full_tokens <= lme_token_cap:
         return LongMemEvalBudgetPlan(
             mode="full",
             test_history_count=total_test_histories,
             sampling_seed=sampling_seed,
-            projected_cost_usd=round(full_cost, 4),
+            projected_cost_usd=float(round(full_cost, 4)),
         )
 
-    affordable = int(Decimal(str(lme_budget_cap_usd)) // Decimal(str(cost_per_history_usd)))
+    affordable = int(
+        min(total_test_histories * usd_cap // full_cost, total_test_histories * lme_token_cap // full_tokens)
+    )
     if affordable < min_subset_histories:
         raise ValueError("budget_insufficient_for_minimum_stratified_subset")
 
@@ -252,5 +272,5 @@ def select_longmemeval_budget_plan(
         mode="stratified_subset",
         test_history_count=subset_count,
         sampling_seed=sampling_seed,
-        projected_cost_usd=round(subset_count * cost_per_history_usd, 4),
+        projected_cost_usd=float(round(full_cost * subset_count / total_test_histories, 4)),
     )

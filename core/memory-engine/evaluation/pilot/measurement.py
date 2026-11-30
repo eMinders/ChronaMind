@@ -102,6 +102,8 @@ def report(seed: int = SEED) -> dict[str, Any]:
         rules.select_memory_token_budget,
         composite_scores=scores,
         projected_cost_usd=costs,
+        projected_tokens={b: b * CONFIG["projected_turns"] for b in BUDGETS},
+        token_cap=CONFIG["token_cap"],
         budget_cap_usd=CONFIG["budget_cap_usd"],
         truncation_rate_at_512=mean(r["change_pair_tokens"] > 512 for r in rows),
     )
@@ -174,6 +176,8 @@ def report(seed: int = SEED) -> dict[str, Any]:
         cost_per_history_usd=mean(sum(r["history_tokens"][s] for s in systems) for r in rows)
         * CONFIG["usd_per_token"],
         lme_budget_cap_usd=CONFIG["lme_cap_usd"],
+        tokens_per_history=mean(sum(r["history_tokens"][s] for s in systems) for r in rows),
+        lme_token_cap=20_000_000,
         sampling_seed=42,
         total_test_histories=400,
         min_subset_histories=100,

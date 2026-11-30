@@ -43,6 +43,12 @@
             "1024": 2.048,
             "2048": 4.096
           },
+          "projected_tokens": {
+            "512": 512000,
+            "1024": 1024000,
+            "2048": 2048000
+          },
+          "token_cap": 50000000,
           "truncation_rate_at_512": 0.8
         },
         "output": 2048,
@@ -299,13 +305,15 @@
         "inputs": {
           "cost_per_history_usd": 0.0751892,
           "lme_budget_cap_usd": 40.0,
+          "lme_token_cap": 20000000,
           "min_subset_histories": 100,
           "sampling_seed": 42,
+          "tokens_per_history": 37594.6,
           "total_test_histories": 400
         },
         "output": {
           "mode": "full",
-          "projected_cost_usd": 30.0757,
+          "projected_cost_usd": 37.5946,
           "sampling_seed": 42,
           "test_history_count": 400
         },
@@ -330,8 +338,8 @@
     "present_questions": 3
   },
   "source_sha256": {
-    "measurement.py": "ed49441c8f85035e65ca3005e22abcdef3154395407b0a7f760aee38dea03237",
-    "pilot_rules.py": "658a77ab83356d5b940557bf787a09002fb2fc3cbf3afb202c3dfa876400fb7e",
+    "measurement.py": "9b5e5ed75875223652159cb3b04104f14b75acfcaf7baa844fe70ab02d79715c",
+    "pilot_rules.py": "52f8794fe53e441ecd3690090368ffa0cbe86d2c91cfdf8dc1b58e3c77d7d368",
     "protocols.py": "7a63513e4bce38fb997773a6c86f0c0d06b0a5de565952cb2c662ff3b7d479bb"
   },
   "synthetic_observations": [
