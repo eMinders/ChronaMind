@@ -1,6 +1,6 @@
 # W5 execution and readiness plan
 
-**Status:** Ready for authorization only. W5 implementation has not started.
+**Status:** Ready for authorization only. W5 implementation has not started. Child issues are prepared under tracker #75. Development-only PilotFreeze preparation is tracked in issue #325.
 
 ## Purpose and boundary
 
@@ -15,14 +15,16 @@ The plan is preparation and dependency ordering only. No W5 runtime, test-split 
 | W4 merged to `main` | PR #322, merge commit `faf723cf95753527b255e3da6ac29c7a4c14800f` | Pass |
 | G4 null-suite floor | `reports/w4/g4_dev.json`, final replay at `2cdd0b7`, 0/100 threshold-qualified false admissions, scenario CP upper `0.0362166926` | Pass on development split |
 | G4b instrument validity | `reports/w4/check_g4b.py`, public-event own_U recovery 20/20 | Pass |
-| G-TS frozen-split integrity | `scripts/check_test_split_gate.py`, all nine frozen split files and coverage | Pass |
+| G-TS frozen-split integrity | `scripts/check_test_split_gate.py`, all nine frozen split files and coverage | Pass, confirmatory authorization still absent |
 | Tier-A deletion substrate | `ROADMAP_V2.md` E-037, merged implementation and integration evidence | Pass |
 | W4 statistical parameters | `V2-D30`, `V2-D31`, `V2-D34` | Resolved |
 | W5 retention decision | `V2-D14` | Resolved |
-| Confirmatory test authorization | Signed `PilotFreeze` and one-shot claim | **Missing** |
-| Project Owner W5 authorization | W5 tracker #75 | **Required before implementation** |
+| RL-093 concurrency/HNSW substrate study | `tests/integration/test_concurrency_and_hnsw.py`, issue #339 | Pass, synthetic development-only study |
+| J7 testing-matrix review | `tests/integration/report.md`, issue #340 | Technical evidence prepared, human sign-off required |
+| Confirmatory test authorization | Signed `PilotFreeze` and one-shot claim | **Missing, intentionally** |
+| Project Owner W5 authorization | W5 tracker #75 and child issues #326–#338 | **Required before implementation** |
 
-The development evidence does not authorize reading frozen confirmatory test data. G-TS is structurally green, but J7/J8 signed `PilotFreeze` requirements remain applicable before G5 or G5b claims.
+The development evidence does not authorize reading frozen confirmatory test data. G-TS is structurally green, RL-093 is complete, and the J7 technical report is assembled. J7 human review, J8 development parameter measurements, and signed `PilotFreeze` requirements remain applicable before G5 or G5b claims.
 
 ## Dependency order
 
@@ -82,6 +84,23 @@ API and Studio suites
 public API import-boundary and role checks
 ```
 
-## First safe task
+## Issue sequence
+
+- Pre-W5 PilotFreeze package preparation: [#325](https://github.com/eMinders/ChronaMind/issues/325)
+- RL-093 substrate study: [#339](https://github.com/eMinders/ChronaMind/issues/339)
+- J7 testing-matrix review: [#340](https://github.com/eMinders/ChronaMind/issues/340)
+- `C-020`: [#326](https://github.com/eMinders/ChronaMind/issues/326)
+- `C-021`: [#327](https://github.com/eMinders/ChronaMind/issues/327)
+- `C-027`: [#328](https://github.com/eMinders/ChronaMind/issues/328)
+- `C-022`: [#329](https://github.com/eMinders/ChronaMind/issues/329)
+- `C-023`: [#330](https://github.com/eMinders/ChronaMind/issues/330)
+- `C-026`: [#331](https://github.com/eMinders/ChronaMind/issues/331)
+- `UM-010`: [#332](https://github.com/eMinders/ChronaMind/issues/332)
+- `UM-011`: [#333](https://github.com/eMinders/ChronaMind/issues/333)
+- `UM-012`: [#334](https://github.com/eMinders/ChronaMind/issues/334)
+- `UM-015`: [#335](https://github.com/eMinders/ChronaMind/issues/335)
+- `UM-013`: [#336](https://github.com/eMinders/ChronaMind/issues/336)
+- `UM-014`: [#337](https://github.com/eMinders/ChronaMind/issues/337)
+- `C-025`: [#338](https://github.com/eMinders/ChronaMind/issues/338)
 
 `C-020` is the first W5 implementation task after the Project Owner authorizes W5 and the missing signed `PilotFreeze` prerequisites are satisfied. Until then, only plan review, issue reconciliation, and fixture-independent design work may proceed.

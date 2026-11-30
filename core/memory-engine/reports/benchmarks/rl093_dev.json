@@ -1,0 +1,19 @@
+{
+  "study": "RL-093",
+  "status": "development_only_observation",
+  "source_test": "tests/integration/test_concurrency_and_hnsw.py",
+  "database": "PostgreSQL 16 / pgvector 0.8.7 disposable service",
+  "workers": 8,
+  "rows_per_worker": 500,
+  "synthetic_rows": 4000,
+  "query_count": 8,
+  "minimum_recall": 0.9,
+  "observed_worker_p50_ms": 1731.187,
+  "observed_worker_p95_ms": 1733.417,
+  "observed_on": "2026-11-30",
+  "limitations": [
+    "Worker timing is host-dependent and is not a portable performance claim.",
+    "The synthetic study does not establish production throughput or high-scale ANN quality.",
+    "No benchmark, frozen scenario, or confirmatory split was read."
+  ]
+}

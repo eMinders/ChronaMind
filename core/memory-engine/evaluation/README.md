@@ -31,6 +31,10 @@ evaluation/
     └── <ts>/<config>/<suite>/{answers.jsonl, scores.jsonl, per_cluster.jsonl, manifest.json}
 ```
 
+## Pre-W5 pilot package
+
+The technical package for J7/J8 and the one-shot `own_P` claim is documented in [`pilot/README.md`](pilot/README.md). It contains development-only records and an unsigned claim draft. It does not contain a signed `PilotFreeze`, confirmatory results, or a one-shot claim. The package preserves the G4 candidate-conditioned FAR limitation as undefined when its denominator is zero.
+
 ## Reproducibility invariants
 
 - Every run writes a `manifest.json` with: config hash, data hash, seed, timing, cost, environment capture.
