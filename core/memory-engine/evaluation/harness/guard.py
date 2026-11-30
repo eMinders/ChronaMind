@@ -90,6 +90,18 @@ def _git(repo_root: Path, *arguments: str) -> bytes:
     return result.stdout
 
 
+def reject_split_overlap(path: Path, splits: tuple[Path, ...]) -> None:
+    """Compare file identities without opening any protected split."""
+    identity = path.stat()
+    for split in splits:
+        try:
+            other = split.stat()
+        except FileNotFoundError:
+            continue
+        if os.path.samestat(identity, other):
+            raise ValueError("freeze_record_overlaps_split")
+
+
 def authorize_run(
     *,
     config: HarnessConfig,
@@ -100,6 +112,7 @@ def authorize_run(
     confirm_one_shot_test_run: bool = False,
     pilot_freeze_path: Path | None = None,
     output_root: Path | None = None,
+    unrelated_splits: tuple[Path, ...] = (),
 ) -> Authorization:
     """Check explicit confirmation before accessing the test split at all."""
     if split not in {"dev", "test"}:
@@ -118,8 +131,9 @@ def authorize_run(
     if pilot_freeze_path is None:  # Also narrows the public union for type checkers.
         raise ValueError("pilot_freeze_required")
     freeze_relative = _inside(pilot_freeze_path, repo_root)
-    if pilot_freeze_path.samefile(split_path):
-        raise ValueError("freeze_record_overlaps_split")
+    reject_split_overlap(split_path, unrelated_splits)
+    protected_splits = (split_path, *unrelated_splits)
+    reject_split_overlap(pilot_freeze_path, protected_splits)
     if pilot_freeze_path.stat().st_size > 65_536:
         raise ValueError("pilot_freeze_envelope_too_large")
     raw = pilot_freeze_path.read_bytes()
@@ -137,8 +151,7 @@ def authorize_run(
         raise ValueError("freeze_envelope_not_committed_at_tag")
     freeze_list = repo_root / freeze.freeze_list_path
     list_relative = _inside(freeze_list, repo_root)
-    if freeze_list.samefile(split_path):
-        raise ValueError("freeze_record_overlaps_split")
+    reject_split_overlap(freeze_list, protected_splits)
     list_bytes = freeze_list.read_bytes()
     if hashlib.sha256(list_bytes).hexdigest() != freeze.freeze_list_sha256:
         raise ValueError("signed_freeze_list_hash_mismatch")

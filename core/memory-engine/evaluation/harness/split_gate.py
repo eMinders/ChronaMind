@@ -20,7 +20,8 @@ once   a durable one-shot claim before split access                    ``guard.c
 =====  ==========================================================  ======================
 
 :func:`authorize_confirmatory_run` verifies the human records and claims the run before
-reading split bytes, then requires J5 and coverage before returning.
+reading split bytes, then regenerates and verifies only the requested suite's split.
+The repository-wide J5 and coverage check runs separately via :func:`check_integrity`.
 """
 
 from __future__ import annotations
@@ -31,13 +32,15 @@ from pathlib import Path
 from typing import get_args
 
 from evaluation.harness.config import HarnessConfig
-from evaluation.harness.guard import Authorization, authorize_run
+from evaluation.harness.guard import Authorization, authorize_run, reject_split_overlap
 from evaluation.harness.models import SuiteId
 from research.benchmarks.splits.freeze import (
     FREEZE_LIST_PATH,
+    SPLIT_FILENAMES,
     SPLITS_DIR,
     split_path_for_suite,
     verify_frozen_splits,
+    verify_frozen_suite,
 )
 
 ALL_SUITES: tuple[SuiteId, ...] = get_args(SuiteId.__value__)
@@ -100,19 +103,24 @@ def authorize_confirmatory_run(
     freeze_list_path: Path = FREEZE_LIST_PATH,
 ) -> Authorization:
     """Validate the freeze and claim the run before any split integrity reads."""
+    split_path = split_path_for_suite(suite_id, splits_dir)
+    unrelated = tuple(splits_dir / name for name in SPLIT_FILENAMES.values() if name != split_path.name)
     authorization = authorize_run(
         output_root=output_root,
         config=config,
         split="test",
         suite_id=suite_id,
-        split_path=split_path_for_suite(suite_id, splits_dir),
+        split_path=split_path,
+        unrelated_splits=unrelated,
         repo_root=repo_root,
         confirm_one_shot_test_run=confirm_one_shot_test_run,
         pilot_freeze_path=pilot_freeze_path,
     )
-    report = check_integrity(suites=(suite_id,), splits_dir=splits_dir, freeze_list_path=freeze_list_path)
-    if not report.integrity_passed:
-        raise SplitGateError("test_split_integrity_gate_failed")
+    try:
+        reject_split_overlap(freeze_list_path, unrelated)
+        verify_frozen_suite(suite_id, splits_dir, freeze_list_path)
+    except (OSError, ValueError) as error:
+        raise SplitGateError("test_split_integrity_gate_failed") from error
     return authorization
 
 
