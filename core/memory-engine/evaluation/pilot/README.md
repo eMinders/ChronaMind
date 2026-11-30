@@ -12,7 +12,7 @@ This directory prepares the technical inputs for gates J7/J8 and the one-shot `o
 | G-TS J5 integrity | `python scripts/check_test_split_gate.py` | Complete |
 | `own_P` eligibility | Issue #343 | On hold pending a documented disposition of prior access |
 | J7 testing matrix evidence | Existing V2 gate and regression evidence, plus the RL-093 study | Technical evidence prepared, human review pending |
-| J8 development pilot parameters | [`PARAMETERS.md`](PARAMETERS.md) | Technical record prepared, dev measurements pending |
+| J8 development pilot parameters | [`PARAMETERS.md`](PARAMETERS.md), [`PRE_W5_INTERNAL_REVIEW.md`](PRE_W5_INTERNAL_REVIEW.md) | Synthetic selector mechanics verified, registered dev measurements pending |
 | Confirmatory claim | [`OWN_P_CONFIRMATORY_CLAIM.md`](OWN_P_CONFIRMATORY_CLAIM.md) | Specified for review, unsigned, subject to #343 eligibility disposition |
 | Signed human-readable freeze list | `evaluation/runs/pilot/FREEZE_LIST.md` | Missing genuine signatures |
 | Tagged `PilotFreeze` envelope | `evaluation/pilot_freeze.json` | Missing genuine signatures and tag |
@@ -26,7 +26,7 @@ The toy rankings, channel flags, model identity and token charges exercise the a
 
 ## Inspect the unsigned review record
 
-From `core/memory-engine`, run `python -m evaluation.pilot.review`. The validator checks the review state and SHA-256 of five allowlisted review inputs. The record is [unsigned_review.json](unsigned_review.json). A successful check establishes consistency of those files. J7, J8, #343 eligibility and research authorization require human decisions.
+From `core/memory-engine`, run `python -m evaluation.pilot.review`. The validator checks the review state and SHA-256 of the allowlisted review inputs, including the delegated internal review. The record is [unsigned_review.json](unsigned_review.json). A successful check establishes consistency of those files. J7, J8, #343 eligibility and research authorization require human decisions.
 
 ## Approval process
 
@@ -38,6 +38,10 @@ From `core/memory-engine`, run `python -m evaluation.pilot.review`. The validato
 6. Keep the one-shot claim absent until immediately before the separately authorized confirmatory execution.
 
 The authorization code rejects missing, placeholder, duplicate, future-dated, untagged, or hash-mismatched sign-offs. An unsigned preparation package must never be accepted by `authorize_run`.
+
+## Safe verification while eligibility is under review
+
+`.github/workflows/prew5-safe.yaml` runs provider-free pilot, guard, statistics and repository checks plus API and Studio checks. It deliberately excludes frozen-split regeneration, benchmark-source loading and confirmatory execution. The full engine workflow remains a separate restricted-data authorization boundary.
 
 ## Research limitations carried into W5
 

@@ -13,6 +13,7 @@ EVIDENCE = (
     "evaluation/pilot/dev_evidence/suite_d_dev_D13.json",
     "tests/integration/report.md",
     "tests/integration/j7-evidence.md",
+    "evaluation/pilot/PRE_W5_INTERNAL_REVIEW.md",
 )
 REVIEW_STATE = {
     "kind": "RL-100/pre-W5/unsigned-review-v1",

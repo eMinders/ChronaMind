@@ -16,14 +16,9 @@ No human approval or eligibility decision is recorded here.
 
 ## Branch-state finding
 
-The current checkout is based on `main` and does not contain the #343 correction commit `6cc179ae360ac2b4fd83f9741cd342bd39d9e9a7`. In the current sources:
+The consolidated checkout includes the #343 guard corrections. `authorize_confirmatory_run` performs suite-scoped integrity validation, and the durable one-shot claim is persisted before the selected test split is read. Regression coverage exercises unrelated-suite isolation, aliases, and interrupted first reads.
 
-- `authorize_confirmatory_run` calls repository-wide `check_integrity` before `authorize_run`.
-- The repository-wide path regenerates and verifies all frozen suites, which is broader than the suite claimed for the run.
-- `authorize_run` reads the test split to calculate its digest and does not create the one-shot claim itself before that read.
-- The current split gate and guard therefore cannot be cited as implementing the post-#343 ordering or unrelated-split exposure protections.
-
-The #343 correction history records the intended disposition of those defects. It scopes confirmatory integrity to the claimed suite, checks file-identity overlap without opening protected split contents, defers the test-split read until after the durable claim, and adds regression coverage for aliases and unrelated split paths. That historical correction remains a change to review or port. It is not present in this checkout merely because its commit is reachable elsewhere in repository history.
+These controls repair the authorization ordering and scope defects. They do not establish historical eligibility after the prior manifest access and split-regeneration exposure. Current file integrity is a mechanical property and cannot restore that eligibility.
 
 ## Own_P eligibility disposition
 
