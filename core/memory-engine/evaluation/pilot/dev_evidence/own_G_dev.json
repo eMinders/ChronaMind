@@ -1,0 +1,26 @@
+{
+  "applicability": {
+    "j7_before_rl100": true,
+    "permissible_dev_only": true,
+    "test_freeze_authorized": false
+  },
+  "artifact": "own_G_dev.json",
+  "artifact_present": false,
+  "blockers": [
+    "own_G_dev.json is absent from this checkout",
+    "no permissible G development outputs were supplied",
+    "D-12 paired P/A3 ASR and LUAR scores and D-14 G variability cannot be measured"
+  ],
+  "decision": "D-12/D-14",
+  "evidence_type": "development_measurement_blocked",
+  "frozen_configuration": {
+    "j7_before_rl100": true,
+    "rl100_pilot_freeze": "not frozen"
+  },
+  "measurements": null,
+  "status": "blocked",
+  "systems_requested": [
+    "P",
+    "A3"
+  ]
+}
