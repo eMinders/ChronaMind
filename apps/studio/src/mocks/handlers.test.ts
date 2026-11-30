@@ -117,6 +117,17 @@ describe("mock mode state machine", () => {
     );
   });
 
+  it("refuses a second registration of the same email, like the app", async () => {
+    const register = () =>
+      call("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "Demo@example.com", password: "x" }),
+      });
+    expect((await register()).status).toBe(200);
+    expect((await register()).status).toBe(400);
+  });
+
   it("refuses a request without a token, like the app", async () => {
     expect((await call("/api/v1/memory/")).status).toBe(401);
   });

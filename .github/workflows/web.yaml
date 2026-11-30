@@ -20,7 +20,7 @@ concurrency:
 jobs:
   web:
     runs-on: ubuntu-24.04
-    # measured: about 3 minutes end to end (Chromium install included); 15 leaves room for a slow runner
+    # measured on PR #344: 1 min 54 s end to end (Chromium install and the mock demo run included); 15 leaves room
     timeout-minutes: 15
     defaults:
       run:

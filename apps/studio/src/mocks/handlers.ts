@@ -172,6 +172,10 @@ export const handlers = [
   http.post("/api/v1/auth/register", async ({ request }) => {
     const { email } = (await request.json()) as { email: string };
     const state = load();
+    if (email.toLowerCase() in state.accounts) {
+      // the app's answer for a taken email (apps/api/app/api/v1/auth.py)
+      return json({ detail: "Email already registered" }, 400);
+    }
     account(state, email);
     save(state);
     return json({
