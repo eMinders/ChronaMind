@@ -20,7 +20,7 @@ All eight split files are serialized in canonical, deterministic YAML 1.2 (stric
 | [`own_D.yaml`](own_D.yaml) | `D` | `scenario_id` | `42` | `102301` / `202301` | `20` | `50` | `70` | `0` (`∅`) | `3c158a678c563ae649e526aa0d096edf115addece4e0a56b3cf14014149c1102` | `c04eea6a9e388dd1d25cbdfcce4c24f259ce02260c1afdf8c8ef07c6f65b648d` |
 | [`own_I.yaml`](own_I.yaml) | `I` | `scenario_id` | `42` | `102202` / `202202` | `20` | `50` | `70` | `0` (`∅`) | `d4831effdf9b8336b1308d30cb4d2e9990da8240b983d29f3c11d216b00aaed6` | `0050917cc478ccb2b158eca16502f5cfff323dccbbaa7d71ab8d83df40193331` |
 | [`own_C.yaml`](own_C.yaml) | `C` | `scenario_id` | `42` | `102501` / `202501` | `20` | `50` | `70` | `0` (`∅`) | `e09af4555a4a53d4af1066ad83c74610b79cf62c6ad5ac53dd74050e893d853f` | `45ffda4b43df509af8b2a09faa53c40b7886440603bc0a3d0dc75c2d5fcadfed` |
-| [`own_U.yaml`](own_U.yaml) | `U` | `scenario_id` | `42` | `102402` / `202402` | `20` | `50` | `70` | `0` (`∅`) | `714099afe67c57a5c25262b1eca6af0b4dcc93c60c6c960eb8ea422243889e60` | `bc5b02d88ccb2e828b770fe29222290ca16e87b02c6b566ff7633d784024c744` |
+| [`own_U.yaml`](own_U.yaml) | `U` | `scenario_id` | `42` | `102402` / `202402` | `20` | `50` | `70` | `0` (`∅`) | `77e21162a7b826bc06af2a98bfcfad7e0d8f3f8942706f852bb1087cffa8b21a` | `8a2871a662519b93db85a8e961fa0d39533a250eeb6bd9e20c0a88b52869b2f3` |
 
 ---
 
@@ -29,7 +29,7 @@ All eight split files are serialized in canonical, deterministic YAML 1.2 (stric
 | Split | Seeds (dev / test) | Scenario clusters (dev / test) | Split payload SHA-256 | Split file SHA-256 |
 |---|---|---|---|---|
 | [own_P.yaml](own_P.yaml) | 101101 / 201101 | 20 / 50 | `aacfa2e43c94213b334ee66a8e4ee1c2a1c843a4a87392138356952bf84fe22b` | `8588e3bd7d9e65e5dfc5020dff7890dfbd69373e4d1a9729ac78deea0bbbc564` |
-| [own_U.yaml](own_U.yaml) | 102402 / 202402 | 20 / 50 | `714099afe67c57a5c25262b1eca6af0b4dcc93c60c6c960eb8ea422243889e60` | `bc5b02d88ccb2e828b770fe29222290ca16e87b02c6b566ff7633d784024c744` |
+| [own_U.yaml](own_U.yaml) | 102402 / 202402 | 20 / 50 | `77e21162a7b826bc06af2a98bfcfad7e0d8f3f8942706f852bb1087cffa8b21a` | `8a2871a662519b93db85a8e961fa0d39533a250eeb6bd9e20c0a88b52869b2f3` |
 
 The [own_P manifest](../own_P/MANIFEST.txt) binds the dev source to `c7fe0c6f9169e55fefaba0cb20c4fadf7c581da0c9930d627b2f2ec0b4e72347` and the test source to `f58516dc4b7f80f71313e0da1683cf44537bac9f33519d5fd6ab68271347b759`. The [own_U manifest](../own_U/MANIFEST.txt) binds its generated dev and test sources. Test evaluation requires G-TS.
 
@@ -53,8 +53,8 @@ Own Suite `U` (latent user) contains 20 dev and 50 test scenarios, 24 events per
 | `Own Suite I` | `own_I_test.json` | [`../own_I/MANIFEST.txt`](../own_I/MANIFEST.txt) | `25548ba8038e4fe79335dd4491de52def32c7c36c54109bbd5d51d475983c1f9` |
 | `Own Suite C` | `own_C_dev.json` | [`../own_C/MANIFEST.txt`](../own_C/MANIFEST.txt) | `a3b400d9360fa5b018b02107ef5c9ff45606b97a9b539c5dd1bb36268ce3836d` |
 | `Own Suite C` | `own_C_test.json` | [`../own_C/MANIFEST.txt`](../own_C/MANIFEST.txt) | `2fc269fd6848da0f434a6675cda1fddb767fc43ec9c9db3d76a1f07c797a3913` |
-| `Own Suite U` | `own_U_dev.json` | [`../own_U/MANIFEST.txt`](../own_U/MANIFEST.txt) | `7265fdb18722b83c33344229430a2260474a3f8f2dd1a1b3296cc053dec5617b` |
-| `Own Suite U` | `own_U_test.json` | [`../own_U/MANIFEST.txt`](../own_U/MANIFEST.txt) | `baf00bb15dd72f6743502fc8b35fd3b7894080d8f08479cd59a326a19b1b9867` |
+| `Own Suite U` | `own_U_dev.json` | [`../own_U/MANIFEST.txt`](../own_U/MANIFEST.txt) | `643df14a6da3a8b0682fe31ac162c8309b47543d41df73e896d88ef63f59ce58` |
+| `Own Suite U` | `own_U_test.json` | [`../own_U/MANIFEST.txt`](../own_U/MANIFEST.txt) | `de2e3990e918866ad91469f8f32b57bbb010f45a6b7511ffc415a6ec2bd93db1` |
 
 ---
 

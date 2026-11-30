@@ -54,5 +54,6 @@ async def test_real_runner_uses_public_infer_verify_and_records_tenant_control()
     assert report.infer_admissions == 100
     assert report.verify_admissions == 100
     assert report.negative_controls == 100
+    assert report.cp_upper is not None
     assert report.cp_upper > 0.0
     assert set(engine.operations) >= {"register_method", "ingest_episode", "infer", "verify", "get"}

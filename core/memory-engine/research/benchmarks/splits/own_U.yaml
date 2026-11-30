@@ -2,8 +2,8 @@
   "assignment_rule": "Scenario-level split for Own Suite U with disjoint seeded generators (dev_seed=102402, test_seed=202402) and deterministic SHA-256(scenario_id) binding so no scenario ever appears in both splits.",
   "cluster_key": "scenario_id",
   "dataset_files": {
-    "own_U_dev.json": "7265fdb18722b83c33344229430a2260474a3f8f2dd1a1b3296cc053dec5617b",
-    "own_U_test.json": "baf00bb15dd72f6743502fc8b35fd3b7894080d8f08479cd59a326a19b1b9867"
+    "own_U_dev.json": "643df14a6da3a8b0682fe31ac162c8309b47543d41df73e896d88ef63f59ce58",
+    "own_U_test.json": "de2e3990e918866ad91469f8f32b57bbb010f45a6b7511ffc415a6ec2bd93db1"
   },
   "dev_count": 20,
   "dev_generator_seed": 102402,
@@ -54,7 +54,7 @@
   "gate": "J5",
   "schema_version": 1,
   "seed": 42,
-  "split_payload_sha256": "714099afe67c57a5c25262b1eca6af0b4dcc93c60c6c960eb8ea422243889e60",
+  "split_payload_sha256": "77e21162a7b826bc06af2a98bfcfad7e0d8f3f8942706f852bb1087cffa8b21a",
   "status": "frozen",
   "strata_counts": {
     "dev": {
