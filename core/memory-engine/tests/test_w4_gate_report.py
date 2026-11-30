@@ -24,7 +24,7 @@ def test_report_totals_reconcile_with_the_public_calls_and_threshold_audit() -> 
     assert report.far_tau == report.false_admissions / report.infer_admissions
     assert report.cp_upper == cp_upper(report.false_admissions, report.infer_admissions)
     outcomes = Counter(payload["operation_outcomes"])
-    assert outcomes["infer/Receipt"] == outcomes["verify/validation_error/support_window_invalid"] == len(rows)
+    assert outcomes["infer/Receipt"] == outcomes["verify/precondition_failed/admission_bound_unmet"] == len(rows)
     assert outcomes["get/forbidden/None"] == report.negative_controls
     assessments = payload["soundness_assessments"]
     assert sum(item["count"] for item in assessments) == len(rows)
