@@ -20,7 +20,7 @@ from pathlib import Path
 from random import Random
 from typing import Protocol
 
-from pydantic import Field
+from pydantic import Field, ValidationInfo, field_validator
 
 from evaluation.stats.admission import DEFAULT_TAU_CONFIDENCE, compute_far_tau
 from evaluation.stats.models import StatsRecord
@@ -68,14 +68,24 @@ class NullSuiteReport(StatsRecord):
     tau_confidence: float = Field(gt=0.0, lt=1.0)
     scenario_total: int = Field(ge=1)
     false_admissions: int = Field(ge=0)
-    far_tau: float = Field(ge=0.0, le=1.0)
+    verify_admissions: int = Field(ge=0)
+    far_tau: float | None = Field(ge=0.0, le=1.0)
     cp_upper: float | None = Field(default=None, ge=0.0, le=1.0)
     scenario_cp_upper: float = Field(ge=0.0, le=1.0)
     infer_admissions: int = Field(ge=0)
-    verify_admissions: int = Field(ge=0)
     negative_controls: int = Field(ge=0)
     passed: bool
     scenarios: tuple[NullScenarioResult, ...] = Field(min_length=1)
+
+    @field_validator("far_tau")
+    @classmethod
+    def normalize_legacy_empty_rate(cls, value: float | None, info: ValidationInfo) -> float | None:
+        """The original G4 artifact encoded 0/0 as 0.0."""
+        if info.data.get("verify_admissions") == 0:
+            if value not in (None, 0.0):
+                raise ValueError("candidate_rate_without_admissions")
+            return None
+        return value
 
 
 def generate_null_scenarios(
