@@ -100,8 +100,9 @@ than a store of its own**.
 | 22 | [`audits/PROJECT_OWNER_REVIEW_SUMMARY.md`](audits/PROJECT_OWNER_REVIEW_SUMMARY.md) | **r10, current.** AI-assisted review on the Project Owner's behalf (not a human peer review): decisions `V2-D54`-`V2-D56`, risks removed, limitations, items for the Owner. |
 | 23 | [`audits/W1_READINESS_REPORT.md`](audits/W1_READINESS_REPORT.md) | **r10, current.** Gates, the executable requirements binding every W1 task, open (unauthorized) W1 PRs, recommended order. W1 has not started. |
 | 24 | [`W4_IMPLEMENTATION_PLAN.md`](W4_IMPLEMENTATION_PLAN.md) | **r4.3, current.** W4 task audit, reuse decisions, dependencies, planned issue breakdown, and verification requirements. |
-| 25 | [`W4_EXECUTION_PLAN.md`](W4_EXECUTION_PLAN.md) | Active W4 execution order, child-lane ownership, acceptance evidence, and G4/G4b completion procedure. |
-| 24 | [`audits/FINAL_PRE_W1_VERIFICATION.md`](audits/FINAL_PRE_W1_VERIFICATION.md) | **r10, current.** Fresh-clone verification procedure and results on the final `main`. |
+| 25 | [`W4_EXECUTION_PLAN.md`](W4_EXECUTION_PLAN.md) | Completed W4 execution order, lane ownership, acceptance evidence, and G4/G4b record. |
+| 26 | [`W5_EXECUTION_PLAN.md`](W5_EXECUTION_PLAN.md) | Planning-only W5 dependency order, acceptance gates, readiness checklist, and first safe task. No W5 implementation authorization. |
+| 27 | [`audits/FINAL_PRE_W1_VERIFICATION.md`](audits/FINAL_PRE_W1_VERIFICATION.md) | **r10, current.** Fresh-clone verification procedure and results on the final `main`. |
 
 ---
 

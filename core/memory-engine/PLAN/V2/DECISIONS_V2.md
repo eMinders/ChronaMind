@@ -9,8 +9,7 @@ decision. When r4.1 was written, V2 was still `Proposed`, so these records were 
 binding. On **2026-10-31** the Project Owner approved V2 as the canonical implementation plan
 ([`APPROVAL.md`](APPROVAL.md)). Every `ADOPTED` record here is now **binding for
 post-v1.0.0 work**, and so is "Normative" in `STATISTICS.md` and `USER_MODEL.md`.
-Decisions marked open (`V2-D13`, `V2-D14`, `V2-D16`, `V2-D17`, `V2-D30`–`V2-D32`, `V2-D34`)
-remain open. Approving the plan does not resolve them.
+Decisions marked open (`V2-D13`, `V2-D16`, `V2-D17`, `V2-D32`) remain open. `V2-D14`, `V2-D30`, `V2-D31`, and `V2-D34` were resolved for W4/W5 in §4.1. Approving the plan does not resolve the remaining open decisions.
 
 ---
 
@@ -600,7 +599,7 @@ signatures) and requires exact equality. **Status:** implemented and verified.
 **Rationale.** `STATISTICS.md` §4.1 point 3 (an abstraction must be stored to be tested)
 and §4.2's "hypothesis only" rendering. Nothing is weakened: one-sided 97.5%,
 `confidence_lower = 1 − CP_upper(k + u, o)`, coverage and refutation gates, documented
-default thresholds (`V2-D30` remains open on final values).
+default thresholds (`V2-D30` is resolved at `tau_confidence = 0.90`).
 **Implementation.** `custom_memory_engine.soundness.admission` (exact bound, no
 `evaluation/` import). **Verification.** `tests/test_soundness_admission.py` (equality with
 both reference implementations on 104 `(k, n)` pairs; §4.2 table; `o = 35/36` boundary; r3

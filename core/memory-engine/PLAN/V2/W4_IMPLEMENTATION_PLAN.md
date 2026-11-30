@@ -1,6 +1,6 @@
 # W4 implementation preparation plan
 
-**Status:** W4 implementation complete and gates passed as documented in [`reports/w4/README.md`](../../reports/w4/README.md).
+**Status:** W4 implementation complete, independently audited, and merged through PR #322. Gates passed as documented in [`reports/w4/README.md`](../../reports/w4/README.md).
 
 **Scope decision:** W4 contains **18 tasks**. `UM-016` and `SD-009` are in scope. Both are normative V2 additions recorded in `DECISIONS_V2.md` under `V2-D88` and `V2-D92`, and both already appear in `ROADMAP_V2.md` §7. The earlier 16-task count predates those additions.
 
