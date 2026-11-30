@@ -81,11 +81,12 @@ async def insert_worker(config: DatabaseConfig, schema: str, worker: int) -> flo
                 row_id = worker * ROWS_PER_WORKER + offset
                 await conn.execute(
                     sql.SQL(
-                        "INSERT INTO {} VALUES (%s, 'alice', 'subject', %s, "
-                        "tstzrange('2026-01-01', NULL, '[)'), "
+                        "INSERT INTO {} VALUES (%s, 'alice', 'subject', 'predicate', "
+                        "tstzrange('2026-01-01'::timestamptz + (%s * interval '1 second'), "
+                        "'2026-01-01'::timestamptz + ((%s + 1) * interval '1 second'), '[)'), "
                         "tstzrange(clock_timestamp(), NULL, '[)'), %s::vector)"
                     ).format(sql.Identifier(schema, "rl093_probe")),
-                    (row_id, f"predicate-{row_id}", vector_literal(vector_for(row_id))),
+                    (row_id, row_id, row_id, vector_literal(vector_for(row_id))),
                 )
     return (perf_counter() - started) * 1000.0
 
@@ -107,7 +108,10 @@ async def test_eight_workers_complete_bitemporal_writes_without_duplicates_or_de
         assert counts == (WORKERS * ROWS_PER_WORKER, WORKERS * ROWS_PER_WORKER)
         assert len(inserted) == WORKERS
         assert all(latency >= 0.0 for latency in inserted)
-        assert percentile(inserted, 0.50) <= percentile(inserted, 0.95)
+        p50 = percentile(inserted, 0.50)
+        p95 = percentile(inserted, 0.95)
+        assert p50 > 0.0 and p95 > 0.0
+        print(f"rl093_worker_timings_ms p50={p50:.3f} p95={p95:.3f}")
 
 
 async def test_hnsw_recall_is_compared_with_exact_scan(database_fixture) -> None:  # noqa: F811

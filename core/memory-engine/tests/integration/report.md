@@ -14,7 +14,7 @@ This report maps the pre-W5 technical evidence required before the development p
 | Replay clock and queue | `test_replay_gate_db.py`, `test_clock_queue_db.py` | Included in the final engine verification |
 | Slow-lane concurrency and lease fencing | `test_slow_lane_concurrency_db.py` | 10 focused tests passed with the pinned disposable database |
 | Database and pgvector compatibility | `tests/test_database_compatibility.py` | 5 focused tests passed with the pinned disposable database |
-| RL-093 eight-worker write study | `test_concurrency_and_hnsw.py::test_eight_workers_complete_bitemporal_writes_without_duplicates_or_deadlocks` | Passed, 8 independent connections and 4,000 synthetic rows, with worker P50/P95 timing recorded by the test |
+| RL-093 eight-worker write study | `test_concurrency_and_hnsw.py::test_eight_workers_complete_bitemporal_writes_without_duplicates_or_deadlocks` | Passed, 8 independent connections and 4,000 synthetic rows. A local pinned-database run observed worker P50/P95 of 1731.187/1733.417 ms, and each run prints its measured values. |
 | RL-093 HNSW comparison | `test_concurrency_and_hnsw.py::test_hnsw_recall_is_compared_with_exact_scan` | Passed, eight deterministic queries, minimum recall threshold 0.90, HNSW plan asserted |
 | RL-093 scale qualification | Synthetic study is a concurrency and index-path regression check | It does not establish production throughput or high-scale ANN quality. The 4,000-row fixture and eight queries are deliberately reported as development evidence only. |
 | Frozen split integrity | `scripts/check_test_split_gate.py` | Passed, all nine frozen split files covered |
@@ -22,7 +22,7 @@ This report maps the pre-W5 technical evidence required before the development p
 | Plan references and ownership | `scripts/check_plan_refs.py PLAN/V2`, `scripts/plan_coverage.py --check` | Passed |
 | Non-integration regression | `uv run pytest -q -m 'not integration'` | 3,479 passed, 18 skipped |
 
-The RL-093 study uses independent connections without a shared advisory lock and an isolated synthetic table. It never loads benchmark data, frozen scenario content, or confirmatory artifacts. Its worker timing and recall observations are development infrastructure evidence. They do not establish production throughput, high-scale ANN quality, or research outcomes.
+The RL-093 study uses independent connections without a shared advisory lock and an isolated synthetic table. It never loads benchmark data, frozen scenario content, or confirmatory artifacts. Its worker timing and recall observations are development infrastructure evidence. The timing values are host-dependent and are recorded as an observed development run, not as a portable performance claim. They do not establish production throughput, high-scale ANN quality, or research outcomes.
 
 ## J7 rows still requiring review
 
