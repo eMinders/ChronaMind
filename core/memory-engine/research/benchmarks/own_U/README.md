@@ -12,4 +12,4 @@ uv run --no-sync python research/benchmarks/own_U/generator.py --write
 
 The dev split contains 20 scenarios and the test split contains 50. `MANIFEST.txt` binds both generated JSON files to their generator seeds and SHA-256 digests. `research/benchmarks/splits/freeze.py` applies the common scenario-level SHA-256 split and records event, change-point, and noise strata.
 
-An adapter must consume `UserScenario.public_events()` or `SuiteUDataset.public_scenarios()`. `oracle_recover()` is an evaluation-only operation over the sealed scenario envelope and is not a user-model implementation.
+An adapter must consume `UserScenario.public_events()` or `SuiteUDataset.public_scenarios()`. `oracle_recover()` is an evaluation-only reference solver that consumes only public events. The sealed `latent_user` and `oracle_events` fields are used for comparison and dataset validation, never by the solver.

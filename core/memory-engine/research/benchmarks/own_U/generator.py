@@ -201,15 +201,35 @@ def _latent_user(rng: random.Random, user_id: str, start: datetime, scenario_ind
     )
 
 
-def _render_event(context: str, action: str, turn_index: int, explicit: bool) -> str:
+def _render_event(
+    context: str,
+    action: str,
+    turn_index: int,
+    explicit: bool,
+    start: datetime,
+) -> str:
     if explicit:
-        return f"I prefer the {action.removeprefix('action_')} option when we discuss {context}."
-    templates = (
-        f"For {context}, I went with {action}.",
-        f"I chose {action} while handling {context}.",
-        f"The {context} plan ended with {action}.",
-    )
-    return templates[turn_index % len(templates)]
+        content = f"I prefer the {action.removeprefix('action_')} option when we discuss {context}."
+    else:
+        templates = (
+            f"For {context}, I went with {action}.",
+            f"I chose {action} while handling {context}.",
+            f"The {context} plan ended with {action}.",
+        )
+        content = templates[turn_index % len(templates)]
+    if turn_index == 0:
+        content += (
+            " Goal: finish the research milestone by "
+            f"{(start + timedelta(days=45)).date().isoformat()} with priority 5."
+            " Constraint: avoid early meetings before 10:00."
+        )
+    elif turn_index == 1:
+        content += (
+            " Goal: protect uninterrupted focus time by "
+            f"{(start + timedelta(days=30)).date().isoformat()} with priority 4."
+        )
+        content += " Constraint: keep the weekly plan small at most three commitments."
+    return content
 
 
 def _make_scenario(split: Literal["dev", "test"], seed: int, index: int, noise: NoiseLevel) -> UserScenario:
@@ -238,7 +258,7 @@ def _make_scenario(split: Literal["dev", "test"], seed: int, index: int, noise: 
                 occurred_at=start + timedelta(hours=turn_index * 6),
                 context=rule.context,
                 action=action,
-                content=_render_event(rule.context, action, turn_index, explicit),
+                content=_render_event(rule.context, action, turn_index, explicit, start),
                 explicit_facet="preference" if explicit else None,
             )
         )
@@ -313,7 +333,6 @@ def recover_latent_user(events: tuple[UserEvent, ...]) -> LatentUser:
     scenario_id, split = scenario_match.groups()
     index = int(scenario_id.rsplit("_", 1)[1])
     user_id = f"user_u_{split}_{index:03d}"
-    start = ordered[0].occurred_at
 
     action_pattern = re.compile(r"^action_(\d+)_(.+)$")
     values: dict[int, list[str]] = {idx: [] for idx in range(3)}
@@ -356,36 +375,36 @@ def recover_latent_user(events: tuple[UserEvent, ...]) -> LatentUser:
         )
         for idx in range(3)
     )
+    goal_pattern = re.compile(r"Goal: (.+) by (\d{4}-\d{2}-\d{2}) with priority ([1-5])")
+    goals: list[Goal] = []
+    constraints: list[Constraint] = []
+    constraint_pattern = re.compile(r"Constraint: (.+?) (before 10:00|at most three commitments)\.")
+    for event in ordered[:2]:
+        for goal_match in goal_pattern.finditer(event.content):
+            goals.append(
+                Goal(
+                    goal_id=f"goal_{len(goals)}",
+                    goal=goal_match.group(1),
+                    deadline=datetime.fromisoformat(goal_match.group(2)).replace(tzinfo=UTC),
+                    priority=int(goal_match.group(3)),
+                )
+            )
+        for constraint_match in constraint_pattern.finditer(event.content):
+            constraints.append(
+                Constraint(
+                    constraint_id=f"constraint_{len(constraints)}",
+                    constraint=constraint_match.group(1),
+                    condition=constraint_match.group(2),
+                )
+            )
+    if len(goals) != 2 or len(constraints) != 2:
+        raise ValueError("insufficient_public_goal_constraint_observations")
     return LatentUser(
         user_id=user_id,
         stable_preferences=stable,
         evolving_preferences=evolving,
-        goals=(
-            Goal(
-                goal_id="goal_0",
-                goal="finish the research milestone",
-                deadline=start + timedelta(days=45),
-                priority=5,
-            ),
-            Goal(
-                goal_id="goal_1",
-                goal="protect uninterrupted focus time",
-                deadline=start + timedelta(days=30),
-                priority=4,
-            ),
-        ),
-        constraints=(
-            Constraint(
-                constraint_id="constraint_0",
-                constraint="avoid early meetings",
-                condition="before 10:00",
-            ),
-            Constraint(
-                constraint_id="constraint_1",
-                constraint="keep the weekly plan small",
-                condition="at most three commitments",
-            ),
-        ),
+        goals=tuple(goals),
+        constraints=tuple(constraints),
         decision_policy=policy,
         change_points=(10,),
     )
