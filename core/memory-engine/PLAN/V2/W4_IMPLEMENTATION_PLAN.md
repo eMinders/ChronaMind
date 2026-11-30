@@ -1,6 +1,6 @@
 # W4 implementation preparation plan
 
-**Status:** W4-A (`C-010`) complete. Dependent W4 issues remain unstarted.
+**Status:** W4 implementation complete and gates evaluated. G4 and G4b failed as documented in [`reports/w4/README.md`](../reports/w4/README.md), so W5 remains blocked.
 
 **Scope decision:** W4 contains **18 tasks**. `UM-016` and `SD-009` are in scope. Both are normative V2 additions recorded in `DECISIONS_V2.md` under `V2-D88` and `V2-D92`, and both already appear in `ROADMAP_V2.md` §7. The earlier 16-task count predates those additions.
 
