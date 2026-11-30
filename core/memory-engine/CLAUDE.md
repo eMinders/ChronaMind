@@ -172,6 +172,19 @@ hid answers that keep a stale value. Labels stay in the model's vocabulary; a te
 
 ## Commands
 
+**Pre-W5 verification.** While real held-out inputs are closed, run `bash scripts/check_pre_w5.sh` from the engine
+workspace with its locked development dependencies installed. It compares `HEAD` against the pinned commit using Git
+trees for the nine split files, freeze list, nine suite manifests and two tracked mixed-corpus caches. This checks
+committed identity only. The runner then stages named Python sources in a temporary directory for synthetic LongMemEval
+replay, LoCoMo count controls and Git identity controls. It requires local commit and tree history for both revisions.
+
+Full verification remains withheld during that restriction. Required `static` runs `scripts/check_test_split_gate.py`,
+whose `check_integrity()` calls `verify_frozen_splits()` and `build_all_splits()`. Required `verify` and `default-install`
+collect real-input tests in `tests/test_benchmarks_public.py`, `tests/test_own_suites.py`,
+`research/benchmarks/tests/test_splits.py` and `evaluation/harness/tests/test_split_gate.py`. The benchmark fetch helpers
+can copy tracked mixed-corpus caches even with downloads disabled. A push to a PR can trigger these checks. The commands
+below include these independently required checks and need authorization for the corresponding inputs.
+
 **Iterating** (no database, seconds):
 
 ```bash
