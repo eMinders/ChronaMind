@@ -1,6 +1,6 @@
 # W4 development gate record
 
-**G4 PASS. G4b PASS. W4 acceptance criteria are satisfied.** The decision criteria are in [Roadmap §7](../../PLAN/V2/ROADMAP_V2.md) and the [W4 implementation plan](../../PLAN/V2/W4_IMPLEMENTATION_PLAN.md). The implementation audited ends at `222e0b6d3a58cf19a31513a4f7565c94c02fe7b1`. Only development streams were generated or scored.
+**G4 PASS. G4b PASS. W4 acceptance criteria are satisfied.** The decision criteria are in [Roadmap §7](../../PLAN/V2/ROADMAP_V2.md) and the [W4 implementation plan](../../PLAN/V2/W4_IMPLEMENTATION_PLAN.md). The implementation audited ends at `5d5263825c64d48777a872f7e384962b1d08a87d`. Only development streams were generated or scored.
 
 ## G4 · Public-engine null suite
 
@@ -13,7 +13,7 @@ The [raw record](g4_dev.json) contains one row per scenario, public operation ou
 | Public `infer` calls / stored candidates | 100 / 100 |
 | Public `verify` calls / successful verifications | 100 / 0 |
 | Foreign-principal reads refused / attempted | 100 / 100 |
-| C-012 scenarios with a threshold-qualified false admission / scenarios | 0 / 100 |
+| C-012 scenarios with a threshold-qualified false admission / scenarios | 0 / 100, CP upper 0.03621669 |
 | C-012 `far_tau`, false threshold-qualified candidates / threshold-qualified candidates | 0 / 0 = 0.0 |
 | C-012 scenario and candidate CP upper bounds | 0.03621669 and undefined for 0 candidates |
 | Audited `confidence_lower` / threshold, all 100 assessments | 0.857526 / 0.900000 |
