@@ -1,6 +1,6 @@
 # W5 execution and readiness plan
 
-**Status:** Ready for authorization only. W5 implementation has not started. Child issues are prepared under tracker #75. Development-only PilotFreeze preparation is tracked in issue #325.
+**W5 kickoff is on hold.** The Project Owner and Team Lead authorized development-only pre-W5 preparation and reserved W5 kickoff for a separate instruction after review. Tracker #75 links all thirteen implementation issues. J7 review is tracked in #340, J8 measurements in #342, and the independent decision on held-out `own_P` eligibility in #343.
 
 ## Purpose and boundary
 
@@ -21,7 +21,8 @@ The plan is preparation and dependency ordering only. No W5 runtime, test-split 
 | W5 retention decision | `V2-D14` | Resolved |
 | RL-093 slow-lane contention and HNSW | `tests/integration/test_slow_lane_concurrency_db.py`, `tests/integration/test_concurrency_and_hnsw.py`, issue #339 | Pass, eight slow-lane workers across two users and a descriptive synthetic HNSW comparison |
 | J7 testing-matrix review | `tests/integration/report.md`, issue #340 | Technical evidence prepared, human sign-off required |
-| Confirmatory test authorization | Signed `PilotFreeze` and one-shot claim | **Missing, intentionally** |
+| Held-out `own_P` eligibility | Manifest access and split regeneration during pre-W5 verification, issue #343 | Independent methodology-owner and supervisor decision pending |
+| Confirmatory test authorization | Signed `PilotFreeze`, eligible split and one-shot claim immediately before separately authorized execution | Pending |
 | Project Owner W5 authorization | W5 tracker #75 and child issues #326–#338 | **Required before implementation** |
 
 The development evidence does not authorize reading frozen confirmatory test data. G-TS is structurally green, RL-093 is complete, and the J7 technical report is assembled. J7 human review, J8 development parameter measurements, and signed `PilotFreeze` requirements remain applicable before G5 or G5b claims.
