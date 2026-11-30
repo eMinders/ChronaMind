@@ -38,6 +38,7 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` �
 | `032_visibility_sync.sql` | Migration 32 (`I7`, `V2-D113`): a child artifact row's readability delegates to its parent's -- seven `*_scope_read` policies on `memory_evidence`, `memory_derivation`, `memory_embedding`, `abstraction_stats`, `verification`, `outcome_stats` and `procedure_shape`; the text of `scope.access.rls_parent_read` |
 | `033_erasure_markers.sql` | Migration 33 (`T-46`, `V2-D125`): `erasure_marker`, `erased_turn` and `restore_reconciliation` -- what a deletion erased besides its target, and the identity of the database the journal was last replayed into |
 | `034_restore_identity_witness.sql` | Migration 34 (`T-49`, `V2-D128`): the reconciliation identity gains the witnesses a restore that keeps the relation cannot fake -- the row's own `xmin`, the row count it saw, the cluster timeline -- plus `reconciled_by`/`restored_mode`; the primary key goes so a restored copy can land its own row |
+| `035_fail_closed_provenance.sql` | Migration 35 (`INV-1`): replaces migration 22's NULL-sensitive archived provenance exemption so only explicit `retired`/`source_deleted` tombstones bypass the evidence-or-derivation requirement |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
@@ -66,7 +67,7 @@ Only schemas created and marked by this runner, owned by the current role, are
 managed. Existing unmarked schemas are never adopted or erased. The twelve
 canonical tables stay unchanged; `_cme_schema_migrations` is a private migration-history
 table recording version, filename, canonical-LF source SHA-256, live-catalog digest
-and application time. Migrations **1–24** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
+and application time. Migrations **1–35** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
 schema from the same list (`tests/integration/schema.py`), so every migration is exercised by every suite.
 Unknown versions and edited historical sources are refused, rather than reapplied.
 
