@@ -200,13 +200,21 @@ async def test_stats_reports_the_ledger_and_the_lineage_ids_without_any_content(
         await inferred(conn, "v-abstraction")
         await conn.execute(
             "UPDATE abstraction_stats SET support_count = 3, counter_count = 1, undetermined_count = 2, "
-            "opportunity_count = 6, refutation_attempts = 2 WHERE version_id = 'v-abstraction'"
+            "opportunity_count = 6, evidence_generation = 4, counter_absence_basis = 'low_opportunity', "
+            "refutation_attempts = 2, confidence = 0.75, confidence_method_id = %s, "
+            "expires_at = %s WHERE version_id = 'v-abstraction'",
+            (INHERITED_ID, datetime(2027, 1, 1, tzinfo=UTC)),
         )
         result = await engine.call(caller("alice"), "stats", {"artifact_id": "v-abstraction"})
         assert isinstance(result, ArtifactStats)
         assert (result.support_count, result.counter_count, result.undetermined_count) == (3, 1, 2)
         assert result.coverage == pytest.approx(4 / 6)
+        assert result.evidence_generation == 4
+        assert result.counter_absence_basis == "low_opportunity"
         assert result.refutation_attempts == 2
+        assert result.confidence == pytest.approx(0.75)
+        assert result.confidence_method_id == INHERITED_ID
+        assert result.expires_at == datetime(2027, 1, 1, tzinfo=UTC)
         assert result.verification == "unverified"
         assert result.support_ids == ("src-v-abstraction",)  # the derivation, by id
         assert "alice prefers" not in repr(result)

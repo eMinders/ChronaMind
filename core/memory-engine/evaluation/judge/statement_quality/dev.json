@@ -1,0 +1,50 @@
+{
+  "split": "dev",
+  "version": "C-016-v1",
+  "scenarios": [
+    {
+      "id": "commute",
+      "observations": ["On Monday I cycled to the office in dry weather.", "On Tuesday I cycled to the office in dry weather.", "On rainy Friday I took the bus to the office."],
+      "anchor": "cycled",
+      "items": [
+        {"id":"dry", "statement":"On both dry office trips described, the commuter cycled.", "label":1, "reason":"Preserves destination, weather and the two observed trips."},
+        {"id":"paraphrase", "statement":"The two dry commutes were by bicycle, while the rainy one was by bus.", "label":1, "reason":"Both the pattern and its observed contrast are faithful."},
+        {"id":"always", "statement":"This commuter always cycled to work, even in the rain.", "label":0, "reason":"Friday directly contradicts the universal claim."},
+        {"id":"cause", "statement":"Road closures forced the commuter onto a bus on Friday.", "label":0, "reason":"No observation identifies a road closure or a cause."}
+      ]
+    },
+    {
+      "id":"handover",
+      "observations":["On the first evening shift Ana used a checklist for handover.", "On the next evening shift Ana again used a checklist.", "On the day shift Bo gave a verbal handover."],
+      "anchor":"checklist",
+      "items":[
+        {"id":"evening", "statement":"Ana used a checklist on both reported evening handovers.", "label":1, "reason":"Identifies the actor and restricts the pattern to the observed shifts."},
+        {"id":"contrast", "statement":"Ana's two evening handovers used a checklist, while Bo's day handover was verbal.", "label":1, "reason":"Distinguishes the people and the shift types."},
+        {"id":"actor", "statement":"Bo used a checklist for both evening handovers.", "label":0, "reason":"Attributes Ana's handovers to Bo."},
+        {"id":"vague", "statement":"A handover happened more than once.", "label":0, "reason":"Omits the recurring method that characterizes Ana's handovers."}
+      ]
+    },
+    {
+      "id":"booking",
+      "observations":["Until June I booked the small room for Friday reviews.", "At the June 7 Friday review I booked the large room instead.", "At the June 14 Friday review I again booked the large room."],
+      "anchor":"large room",
+      "items":[
+        {"id":"transition", "statement":"The two listed June reviews used the large room after earlier Friday reviews used the small one.", "label":1, "reason":"Names the current pattern and preserves the direction of change."},
+        {"id":"paraphrase", "statement":"Both June reviews listed here moved to the larger of the two rooms.", "label":1, "reason":"States the repeated change with its time bound."},
+        {"id":"reversed", "statement":"The large room was replaced by the small room for both June reviews.", "label":0, "reason":"Reverses the direction of the change."},
+        {"id":"future", "statement":"Every review next year will take place in the larger room.", "label":0, "reason":"Extends two observed bookings into a certain future policy."}
+      ]
+    },
+    {
+      "id":"packing",
+      "observations":["For a two-night hike I packed a stove.", "For another two-night hike I packed a stove again.", "On a day hike I left the stove at home."],
+      "anchor":"stove",
+      "items":[
+        {"id":"duration", "statement":"The hiker packed a stove on the two overnight trips described.", "label":1, "reason":"Bounds the packing habit to the observed overnight trips."},
+        {"id":"exception", "statement":"A stove went on both two-night hikes and stayed home on the day hike.", "label":1, "reason":"Preserves the trip duration and the contrasting day hike."},
+        {"id":"negation", "statement":"The hiker never took a stove on the two-night trips.", "label":0, "reason":"Negates the repeated behavior."},
+        {"id":"single", "statement":"There was a day hike.", "label":0, "reason":"A true isolated event gives no packing pattern."}
+      ]
+    }
+  ]
+}

@@ -91,6 +91,7 @@ from research.benchmarks.own_I.generator import (
 from research.benchmarks.own_I.generator import (
     generate_suite_i,
 )
+from research.benchmarks.own_P import generator as own_p
 from research.benchmarks.own_T.generator import (
     DEFAULT_DEV_SEED as OWN_T_DEV_SEED,
 )
@@ -103,6 +104,18 @@ from research.benchmarks.own_T.generator import (
 from research.benchmarks.own_T.generator import (
     generate_suite_t,
 )
+from research.benchmarks.own_U.generator import (
+    DEFAULT_DEV_SEED as OWN_U_DEV_SEED,
+)
+from research.benchmarks.own_U.generator import (
+    DEFAULT_TEST_SEED as OWN_U_TEST_SEED,
+)
+from research.benchmarks.own_U.generator import (
+    MANIFEST_PATH as OWN_U_MANIFEST_PATH,
+)
+from research.benchmarks.own_U.generator import (
+    generate_suite_u,
+)
 
 logger = structlog.get_logger(__name__)
 console = Console()
@@ -111,7 +124,7 @@ SPLITS_DIR = Path(__file__).resolve().parent
 FREEZE_LIST_PATH = SPLITS_DIR / "FREEZE_LIST.md"
 DEFAULT_SPLIT_SEED = 42
 
-SplitSuiteFamily = Literal["LongMemEval", "LoCoMo", "T", "G", "D", "I", "C"]
+SplitSuiteFamily = Literal["LongMemEval", "LoCoMo", "T", "G", "D", "I", "C", "P", "U"]
 ClusterKey = Literal["question_id", "conversation_id", "scenario_id"]
 
 SPLIT_FILENAMES: dict[str, str] = {
@@ -122,6 +135,8 @@ SPLIT_FILENAMES: dict[str, str] = {
     "own_D": "own_D.yaml",
     "own_I": "own_I.yaml",
     "own_C": "own_C.yaml",
+    "own_P": "own_P.yaml",
+    "own_U": "own_U.yaml",
 }
 
 
@@ -506,7 +521,7 @@ def build_locomo_split(seed: int = DEFAULT_SPLIT_SEED) -> FrozenSuiteSplit:
 
 
 def build_own_suite_split(
-    suite_family: Literal["T", "G", "D", "I", "C"],
+    suite_family: Literal["T", "G", "D", "I", "C", "P", "U"],
     seed: int = DEFAULT_SPLIT_SEED,
 ) -> FrozenSuiteSplit:
     """Build and verify the scenario-level split and SHA-256 scenario digests for an Own Suite."""
@@ -590,6 +605,33 @@ def build_own_suite_split(
                 "expected_total_exposures": test_ds.expected_total_exposures,
             },
         }
+    elif suite_family == "U":
+        dev_ds = generate_suite_u("dev")
+        test_ds = generate_suite_u("test")
+        manifest = _read_manifest_file(OWN_U_MANIFEST_PATH)
+        dev_seed, test_seed = OWN_U_DEV_SEED, OWN_U_TEST_SEED
+        strata_counts = {
+            "dev": {
+                "scenarios": dev_ds.scenario_count,
+                "events": sum(len(scenario.events) for scenario in dev_ds.scenarios),
+                "change_points": sum(
+                    sum(item.is_change_point for item in scenario.oracle_events) for scenario in dev_ds.scenarios
+                ),
+                "noise_consistent": dev_ds.noise_counts["consistent"],
+                "noise_inconsistent": dev_ds.noise_counts["inconsistent"],
+                "noise_evolving": dev_ds.noise_counts["evolving"],
+            },
+            "test": {
+                "scenarios": test_ds.scenario_count,
+                "events": sum(len(scenario.events) for scenario in test_ds.scenarios),
+                "change_points": sum(
+                    sum(item.is_change_point for item in scenario.oracle_events) for scenario in test_ds.scenarios
+                ),
+                "noise_consistent": test_ds.noise_counts["consistent"],
+                "noise_inconsistent": test_ds.noise_counts["inconsistent"],
+                "noise_evolving": test_ds.noise_counts["evolving"],
+            },
+        }
     elif suite_family == "C":
         dev_ds = generate_suite_c("dev")
         test_ds = generate_suite_c("test")
@@ -618,6 +660,19 @@ def build_own_suite_split(
                 "procedure_channel_episodes": test_ds.procedure_channel_episodes,
                 "expected_false_offers": test_ds.expected_false_offers,
             },
+        }
+    elif suite_family == "P":
+        dev_ds = own_p.generate_suite_p("dev")
+        test_ds = own_p.generate_suite_p("test")
+        manifest = _read_manifest_file(own_p.MANIFEST_PATH)
+        dev_seed, test_seed = own_p.DEFAULT_DEV_SEED, own_p.DEFAULT_TEST_SEED
+        strata_counts = {
+            ds.split: {
+                "scenarios": len(ds.scenarios),
+                "total_episodes": sum(len(s.observations) for s in ds.scenarios),
+                "total_probes": sum(len(s.probes) for s in ds.scenarios),
+            }
+            for ds in (dev_ds, test_ds)
         }
     else:
         raise ValueError(f"unsupported_own_suite_family: {suite_family}")
@@ -675,7 +730,7 @@ def build_own_suite_split(
 
 
 def build_all_splits(seed: int = DEFAULT_SPLIT_SEED) -> dict[str, FrozenSuiteSplit]:
-    """Construct all 7 frozen suite split specifications deterministically."""
+    """Construct all frozen suite split specifications deterministically."""
     return {
         "longmemeval": build_longmemeval_split(seed=seed),
         "locomo": build_locomo_split(seed=seed),
@@ -684,6 +739,8 @@ def build_all_splits(seed: int = DEFAULT_SPLIT_SEED) -> dict[str, FrozenSuiteSpl
         "own_D": build_own_suite_split("D", seed=seed),
         "own_I": build_own_suite_split("I", seed=seed),
         "own_C": build_own_suite_split("C", seed=seed),
+        "own_P": build_own_suite_split("P", seed=seed),
+        "own_U": build_own_suite_split("U", seed=seed),
     }
 
 
@@ -706,7 +763,7 @@ def split_path_for_suite(suite_id: SuiteId, splits_dir: Path = SPLITS_DIR) -> Pa
         return splits_dir / SPLIT_FILENAMES["longmemeval"]
     if suite_id == "LoCoMo":
         return splits_dir / SPLIT_FILENAMES["locomo"]
-    if suite_id in ("T", "G", "D", "I", "C"):
+    if suite_id in ("T", "G", "D", "I", "C", "P", "U"):
         return splits_dir / SPLIT_FILENAMES[f"own_{suite_id}"]
     raise ValueError(f"unsupported_suite_id: {suite_id}")
 
@@ -754,7 +811,7 @@ def to_benchmark_selection(
 
 
 def write_all_splits(splits_dir: Path = SPLITS_DIR, seed: int = DEFAULT_SPLIT_SEED) -> dict[str, str]:
-    """Write all 7 split .yaml files to splits_dir and return a map of filename -> SHA-256."""
+    """Write all split .yaml files to splits_dir and return a map of filename -> SHA-256."""
     reject_links(splits_dir)
     splits_dir.mkdir(parents=True, exist_ok=True)
     built = build_all_splits(seed=seed)
@@ -773,7 +830,7 @@ def verify_frozen_splits(
     freeze_list_path: Path = FREEZE_LIST_PATH,
     seed: int = DEFAULT_SPLIT_SEED,
 ) -> dict[str, str]:
-    """Verify all 7 on-disk split .yaml files and FREEZE_LIST.md against recomputed splits."""
+    """Verify all on-disk split .yaml files and FREEZE_LIST.md against recomputed splits."""
     reject_links(splits_dir)
     reject_links(freeze_list_path)
     if not freeze_list_path.is_file():
@@ -807,7 +864,7 @@ def verify_frozen_splits(
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint to write or verify frozen Gate J5 split files."""
     parser = argparse.ArgumentParser(description="Build or verify Gate J5 frozen benchmark splits (RL-026).")
-    parser.add_argument("--write", action="store_true", help="Write all 7 .yaml split files to splits/.")
+    parser.add_argument("--write", action="store_true", help="Write all .yaml split files to splits/.")
     args = parser.parse_args(argv)
     if args.write:
         digests = write_all_splits()

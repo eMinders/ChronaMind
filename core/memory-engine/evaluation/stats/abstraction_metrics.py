@@ -116,6 +116,8 @@ class PrecisionRecallMetrics(StatsRecord):
     precision_cp_lower: float | None = Field(default=None, ge=0.0, le=1.0)
     precision_cp_upper: float | None = Field(default=None, ge=0.0, le=1.0)
     base_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    precision_delta_vs_base_rate: float | None = Field(default=None, ge=-1.0, le=1.0)
+    precision_lift_vs_base_rate: float | None = Field(default=None, ge=0.0)
 
 
 class ReliabilityBin(StatsRecord):
@@ -301,7 +303,14 @@ def precision_recall(
     true_negatives: int = 0,
     tail_probability: float = TAIL_PROBABILITY,
 ) -> PrecisionRecallMetrics:
-    """Precision (with CP interval), recall, and positive base rate (``STATISTICS.md`` §7)."""
+    """Precision@verified, recall, and comparison with the positive base-rate predictor.
+
+    The counts are evaluated on the verified slice. ``base_rate`` is the prevalence of
+    positive ground-truth outcomes in that same slice. A base-rate predictor that emits
+    a positive prediction has expected precision equal to that prevalence, so the two
+    comparison fields make the reference explicit without turning it into an admission
+    gate.
+    """
     tp = _nonneg_int(true_positives, "true_positives_invalid")
     fp = _nonneg_int(false_positives, "false_positives_invalid")
     fn = _nonneg_int(false_negatives, "false_negatives_invalid")
@@ -326,6 +335,26 @@ def precision_recall(
         precision_cp_lower=prec_lo,
         precision_cp_upper=prec_hi,
         base_rate=base,
+        precision_delta_vs_base_rate=None if prec is None or base is None else prec - base,
+        precision_lift_vs_base_rate=None if prec is None or base in (None, 0.0) else prec / base,
+    )
+
+
+def precision_at_verified(
+    true_positives: int,
+    false_positives: int,
+    false_negatives: int,
+    *,
+    true_negatives: int = 0,
+    tail_probability: float = TAIL_PROBABILITY,
+) -> PrecisionRecallMetrics:
+    """Named precision@verified entry point required by the V2 metric contract."""
+    return precision_recall(
+        true_positives,
+        false_positives,
+        false_negatives,
+        true_negatives=true_negatives,
+        tail_probability=tail_probability,
     )
 
 
@@ -509,6 +538,52 @@ def reference_precision_recall(
     return prec, rec
 
 
+def expected_calibration_error_by_facet(
+    facets: Sequence[str],
+    probabilities: Sequence[float],
+    outcomes: Sequence[int | bool],
+    *,
+    n_bins: int = 10,
+) -> dict[str, CalibrationSummary]:
+    """Return independent reliability summaries for each declared facet.
+
+    Facets are grouped before binning. This prevents a large facet from hiding
+    calibration failures in a sparse facet through an aggregated ECE.
+    """
+    if not facets or len(facets) != len(probabilities) or len(facets) != len(outcomes):
+        raise ValueError("nonempty_equal_length_sequences_required")
+    if any(not isinstance(facet, str) or not facet.strip() for facet in facets):
+        raise ValueError("facet_identifiers_must_be_nonblank_strings")
+    grouped: dict[str, tuple[list[float], list[int | bool]]] = {}
+    for facet, probability, outcome in zip(facets, probabilities, outcomes, strict=True):
+        probabilities_for_facet, outcomes_for_facet = grouped.setdefault(facet, ([], []))
+        probabilities_for_facet.append(probability)
+        outcomes_for_facet.append(outcome)
+    return {
+        facet: expected_calibration_error(probs, values, n_bins=n_bins)
+        for facet, (probs, values) in sorted(grouped.items())
+    }
+
+
+def reference_ece_by_facet(
+    facets: Sequence[str],
+    probabilities: Sequence[float],
+    outcomes: Sequence[int | bool],
+    *,
+    n_bins: int = 10,
+) -> dict[str, float]:
+    """Pure reference ECE for each facet, using the same grouping contract."""
+    summaries = expected_calibration_error_by_facet(facets, probabilities, outcomes, n_bins=n_bins)
+    return {
+        facet: reference_ece(
+            [p for f, p in zip(facets, probabilities, strict=True) if f == facet],
+            [y for f, y in zip(facets, outcomes, strict=True) if f == facet],
+            n_bins=n_bins,
+        )
+        for facet in summaries
+    }
+
+
 __all__ = [
     "TAIL_PROBABILITY",
     "AbstractionMetricsReport",
@@ -524,8 +599,10 @@ __all__ = [
     "coverage",
     "cp_lower",
     "expected_calibration_error",
+    "expected_calibration_error_by_facet",
     "failure_rate_interval",
     "partial_identification_cp_bounds",
+    "precision_at_verified",
     "precision_recall",
     "reference_accuracy",
     "reference_brier_score",
@@ -534,6 +611,7 @@ __all__ = [
     "reference_cp_lower",
     "reference_cp_upper",
     "reference_ece",
+    "reference_ece_by_facet",
     "reference_precision_recall",
     "reference_undetermined_rate",
     "resolved_failure_rate",

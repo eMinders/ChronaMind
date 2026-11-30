@@ -19,7 +19,7 @@ def main() -> int:
     parser.add_argument(
         "--suite",
         required=True,
-        choices=("T", "G", "D", "I", "C", "LongMemEval_oracle", "LongMemEval_S", "LongMemEval_M", "LoCoMo"),
+        choices=("T", "G", "D", "I", "C", "P", "LongMemEval_oracle", "LongMemEval_S", "LongMemEval_M", "LoCoMo"),
     )
     parser.add_argument("--split", required=True, choices=("dev", "test"))
     parser.add_argument("--run-id", required=True)
@@ -27,6 +27,8 @@ def main() -> int:
     parser.add_argument("--confirm-one-shot-test-run", action="store_true")
     parser.add_argument("--pilot-freeze", type=Path)
     args = parser.parse_args()
+    if args.suite == "P" and args.split != "dev":
+        parser.error("own_P fixture replay is dev-only")
     repo_root = Path(__file__).resolve().parents[3]
     console = Console()
     try:

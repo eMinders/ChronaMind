@@ -55,6 +55,8 @@ class ArtifactStats:
     undetermined_count: int
     opportunity_count: int
     coverage: float
+    evidence_generation: int
+    counter_absence_basis: str | None
     refutation_attempts: int
     confidence: float | None
     confidence_method_id: str | None
@@ -94,7 +96,8 @@ async def _row(connection: AsyncConnection, user_id: str, artifact_id: str, sche
                 " COALESCE(s.verification_status, 'none'),"
                 " COALESCE(s.support_count, 0), COALESCE(s.counter_count, 0),"
                 " COALESCE(s.undetermined_count, 0), COALESCE(s.opportunity_count, 0),"
-                " COALESCE(s.coverage, 0)::double precision, COALESCE(s.refutation_attempts, 0),"
+                " COALESCE(s.coverage, 0)::double precision, COALESCE(s.evidence_generation, 0),"
+                " s.counter_absence_basis, COALESCE(s.refutation_attempts, 0),"
                 " s.confidence, s.confidence_method_id, s.expires_at, s.closed_over_hash"
                 " FROM {v} AS v LEFT JOIN {s} AS s ON s.version_id = v.id AND s.user_id = v.user_id"
                 " WHERE v.id = %s"
@@ -342,11 +345,13 @@ async def read_stats(
         undetermined_count=int(row[6]),  # type: ignore[arg-type]
         opportunity_count=int(row[7]),  # type: ignore[arg-type]
         coverage=float(row[8]),  # type: ignore[arg-type]
-        refutation_attempts=int(row[9]),  # type: ignore[arg-type]
-        confidence=None if row[10] is None else float(row[10]),  # type: ignore[arg-type]
-        confidence_method_id=None if row[11] is None else str(row[11]),
-        expires_at=row[12] if isinstance(row[12], datetime) else None,
-        closed_over_hash=None if row[13] is None else str(row[13]),
+        evidence_generation=int(row[9]),  # type: ignore[arg-type]
+        counter_absence_basis=None if row[10] is None else str(row[10]),
+        refutation_attempts=int(row[11]),  # type: ignore[arg-type]
+        confidence=None if row[12] is None else float(row[12]),  # type: ignore[arg-type]
+        confidence_method_id=None if row[13] is None else str(row[13]),
+        expires_at=row[14] if isinstance(row[14], datetime) else None,
+        closed_over_hash=None if row[15] is None else str(row[15]),
         support_ids=support_ids,
         counter_ids=counter_ids,
         verified_on=verified_on,
