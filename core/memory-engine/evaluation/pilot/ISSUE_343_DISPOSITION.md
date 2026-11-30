@@ -4,7 +4,7 @@
 
 This record audits the protected split contract, the authorization design, and the public own_P manifests. It does not access, regenerate, inspect, execute, or score protected held-out data. The reviewed identity records are the public `research/benchmarks/splits/own_P.yaml`, `research/benchmarks/own_P/MANIFEST.txt`, `research/benchmarks/splits/FREEZE_LIST.md`, the guard and split-gate sources, and the issue-related repository commits.
 
-No human approval or eligibility decision is recorded here.
+A project-owner-delegated internal methodological decision is recorded below. It is not independent external review and does not claim the split was untouched.
 
 ## Facts that can be decided mechanically
 
@@ -22,20 +22,17 @@ These controls repair the authorization ordering and scope defects. They do not 
 
 ## Own_P eligibility disposition
 
-**Disposition without human approval:** hold.
+**Disposition under delegated Project Owner authority:** quarantine and retire the existing split from future confirmatory use.
 
-The available records support a mechanical hold on confirmatory own_P use. They do not support a decision that any prior access was eligible, ineligible, harmless, or scientifically admissible. The hold applies until an authorized reviewer records a dated, suite-specific determination based on the actual access history and the governing protocol. The protected data must remain unopened while that determination is pending.
+The recorded manifest access and split-regeneration exposure prevent a defensible claim of historical eligibility. Current byte integrity cannot reverse that history. The existing split remains preserved for audit, but no one-shot claim or confirmatory result may use it under the current protocol. A future confirmatory study requires a fresh prospective replacement protocol with a new generation and access ledger.
 
-A future confirmatory run also requires the corrected guard behavior, a signed and tagged `PilotFreeze`, a suite-specific one-shot claim created before the first protected read, and the remaining J7/J8 requirements. The manifests and integrity records cannot substitute for those human actions.
+The corrected guard behavior remains mandatory for any future protected run. PDP-1 does not read or regenerate the quarantined split.
 
-## Human decisions still required
+## Future authorization requirements
 
-1. Determine the eligibility effect of any prior own_P access and record the evidence basis.
-2. Decide whether the existing frozen split remains eligible or whether a prospective replacement protocol is required.
-3. Complete the required methodology, project-lead, and supervisor sign-offs under the `PilotFreeze` contract.
-4. Approve any code change that ports the #343 correction into the branch used for evaluation.
-
-Until those decisions are recorded, no confirmatory own_P claim, result, or scientific conclusion should be issued.
+1. A new confirmatory protocol must define a fresh prospective replacement split and access ledger.
+2. Any future protected test-split run still requires the existing signed `PilotFreeze` roles and durable one-shot claim.
+3. No confirmatory own_P claim, result, or scientific conclusion may use the quarantined split.
 
 ## Review provenance
 

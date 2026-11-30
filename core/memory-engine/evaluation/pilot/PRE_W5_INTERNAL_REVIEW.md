@@ -68,11 +68,11 @@ The repository contains no provider credentials, no Graphiti service, and no sep
 ## Decisions recorded under delegated authority
 
 1. Keep W5 runtime implementation untouched.
-2. Keep `own_P` confirmatory eligibility on hold because prior exposure history cannot be resolved mechanically.
+2. Quarantine and retire the existing `own_P` split from future confirmatory use because prior exposure history cannot be resolved mechanically.
 3. Treat the synthetic pilot package as engineering evidence only.
 4. Do not create a PilotFreeze, signatures, one-shot claim, confirmatory result, or replacement claim from unavailable evidence.
 5. Keep the registered J8 parameters unfrozen until an admissible development source and provider-backed measurements exist.
 
 ## Completion assessment
 
-The Pre-W5 engineering preparation and internal self-review are complete for the locally admissible scope. Full Pre-W5 governance closure is not established by this record because the registered J8 evidence, historical `own_P` eligibility decision, and protected-data authorization prerequisites are absent.
+The Pre-W5 engineering preparation, redesigned PDP-1 development scope, quarantine decision and internal self-review are complete for the authorized provider-free scope. This record does not claim LongMemEval, Graphiti, provider, protected-split or confirmatory results.

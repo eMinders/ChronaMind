@@ -8,19 +8,25 @@ ROOT = Path(__file__).resolve().parents[2]
 RECORD = ROOT / "evaluation/pilot/unsigned_review.json"
 EVIDENCE = (
     "evaluation/pilot/OWN_P_CONFIRMATORY_CLAIM.md",
-    "evaluation/pilot/PARAMETERS.md",
     "evaluation/pilot/engineering_smoke.json",
     "evaluation/pilot/dev_evidence/suite_d_dev_D13.json",
     "tests/integration/report.md",
     "tests/integration/j7-evidence.md",
+    "evaluation/pilot/ISSUE_343_DISPOSITION.md",
     "evaluation/pilot/PRE_W5_INTERNAL_REVIEW.md",
+    "evaluation/pilot/PDP-1_PROTOCOL.md",
+    "evaluation/pilot/OWN_P_QUARANTINE.md",
+    "evaluation/pilot/pdp1_measurements.json",
+    "evaluation/pilot/DEVELOPMENT_SCOPE_FREEZE.json",
+    "evaluation/pilot/README.md",
+    "evaluation/pilot/PARAMETERS.md",
 )
 REVIEW_STATE = {
     "kind": "RL-100/pre-W5/unsigned-review-v1",
-    "eligibility": "hold_pending_343_disposition",
-    "j7": "technical_evidence_pending_required_co_review",
-    "j8": "d13_development_evidence_remaining_measurements_pending",
-    "g5": "proposed_protocol_pending_methodology_review",
+    "eligibility": "own_p_quarantined_pending_future_protocol",
+    "j7": "internal_self_review_complete_external_review_not_claimed",
+    "j8": "pdp1_complete_registered_measurements_not_claimed",
+    "g5": "confirmatory_scope_retired_pending_new_authorization",
 }
 
 
@@ -49,4 +55,4 @@ def validate_review(data: bytes) -> None:
 
 if __name__ == "__main__":
     validate_review(RECORD.read_bytes())
-    print("Unsigned technical review validated. Confirmatory eligibility remains on hold (#343).")
+    print("Unsigned development review validated. own_P remains quarantined under #343.")

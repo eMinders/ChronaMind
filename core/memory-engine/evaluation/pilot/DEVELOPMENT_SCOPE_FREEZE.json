@@ -1,0 +1,21 @@
+{
+  "kind": "ChronaMind/pre-W5/PDP-1-development-scope-v1",
+  "status": "authorized_development_only",
+  "authorized_by": "Project Owner and Team Lead, delegated instruction in current task",
+  "authorized_at": "2026-12-01",
+  "protocol": "PDP-1",
+  "protocol_sha256": "76c25a8cc3df08ee5d73835c949082d260d66f8892db029aa07de395abd8244b",
+  "measurements": "evaluation/pilot/pdp1_measurements.json",
+  "measurements_sha256": "724cdeeed0251c7fcfa3b9003be8f70041353dba5bea3d36c456b856d5424078",
+  "source_boundary": "generated in-memory synthetic records only",
+  "excluded": [
+    "LongMemEval",
+    "LoCoMo",
+    "Graphiti",
+    "provider-backed calls",
+    "protected held-out splits",
+    "confirmatory claims",
+    "W5 runtime implementation"
+  ],
+  "governance": "This development scope freeze is not a PilotFreeze and cannot authorize a protected test-split run. The existing three-role PilotFreeze remains mandatory for any future confirmatory execution."
+}

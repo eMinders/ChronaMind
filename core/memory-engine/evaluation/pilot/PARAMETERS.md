@@ -1,19 +1,19 @@
 # Development pilot parameter record
 
-**Status:** Technical record prepared for the RL-100 development pilot. The synthetic selector replay is recorded as engineering smoke evidence only in `engineering_smoke.json`. No real pilot parameter is frozen by this file, and no confirmatory split was opened.
+**Status:** The original RL-100 provider-backed scope is retired for Pre-W5. PDP-1 is the authorized provider-free development replacement and is recorded in `PDP-1_PROTOCOL.md` and `pdp1_measurements.json`. PDP-1 values are frozen for the replacement development scope only. No confirmatory split was opened.
 
 The normative selection functions are in `src/custom_memory_engine/pilot_rules.py` and the pre-registered procedures are in `evaluation/pilot_plan.md`.
 
 | Parameter | Selection rule | Current status |
 |---|---|---|
-| `D-09` `B_mem` | Development composite coverage and budget | Real development measurement pending; synthetic selector replay recorded |
-| `D-10` primary `k` | Development recall and effective-fit rule | Real development measurement pending; synthetic selector replay recorded |
-| `D-11` `delta_pres` | Development paired differences and persistent-memory floor | Real development measurement pending; synthetic selector replay recorded |
-| `D-12` `delta_luar` | Development LUAR differences and poisoning reduction | Real development measurement pending; synthetic selector replay recorded |
+| `D-09` `B_mem` | Development composite coverage and budget | PDP-1 selected 2048 for synthetic replacement scope |
+| `D-10` primary `k` | Development recall and effective-fit rule | PDP-1 selected 5 for synthetic replacement scope |
+| `D-11` `delta_pres` | Development paired differences and persistent-memory floor | PDP-1 measured 0.0257 for synthetic replacement scope |
+| `D-12` `delta_luar` | Development LUAR differences and poisoning reduction | PDP-1 measured 0.0300 for synthetic replacement scope |
 | `D-13` `u_star`, A8 share | Development P/A8 controls and test scenario count | Extractive development configuration: 0/20 P scenarios leaked, zero never-stated false positives, 20/20 A8 detections. At target N=50 the zero-event upper bound is 0.07112. Freeze pending. |
-| `D-14` scenario counts | Development cluster variation and budget floor | Real development measurement pending; synthetic selector replay recorded |
-| `D-21` B4 | Development adapter success, frozen models, token and cost cap | Real development measurement pending; synthetic selector replay recorded |
-| `D-22` LongMemEval coverage | Development cost projection and fixed seed 42 | Real development measurement pending; synthetic selector replay recorded |
+| `D-14` scenario counts | Development cluster variation and budget floor | PDP-1 selected 50 T and 50 G clusters for synthetic replacement scope |
+| `D-21` B4 | Development adapter success, frozen models, token and cost cap | Graphiti retired from PDP-1. Local graph index metered separately |
+| `D-22` LongMemEval coverage | Development cost projection and fixed seed 42 | LongMemEval retired from PDP-1. Local history replay projects 400 histories |
 
 ### Acquisition prerequisites for D-09, D-10, D-21 and D-22
 
