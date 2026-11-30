@@ -53,13 +53,17 @@ async def collect() -> dict[str, object]:
             scenarios=scenarios,
             model_identifiers=("wire_engine/embedder=None/judge=None",),
         )
-        assessments = await conn.execute("SELECT count(*) FROM audit_event WHERE event_type = 'soundness_assessed'")
-        count = await assessments.fetchone()
-        assert count is not None
+        assessments = await conn.execute(
+            "SELECT details->>'confidence_lower', details->>'tau_confidence', details->>'admissible_by_bound', "
+            "count(*) FROM audit_event WHERE event_type = 'soundness_assessed' GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+        )
         return {
             "null_suite": report.model_dump(mode="json"),
             "operation_outcomes": dict(sorted(observed.outcomes.items())),
-            "soundness_assessments": count[0],
+            "soundness_assessments": [
+                {"confidence_lower": lower, "tau": tau, "admissible_by_bound": allowed, "count": count}
+                for lower, tau, allowed, count in await assessments.fetchall()
+            ],
         }
 
 
