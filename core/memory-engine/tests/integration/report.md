@@ -13,7 +13,7 @@ Run identifiers resolve to commands, results, and limitations in the [evidence m
 | M-SQL-RED | Reduced-schema bitemporal SQL completed 43/43 assertions. |
 | TEMP-Q | Pure and PostgreSQL predicate tests cover current, historical as-of, change window, audit as-of, half-open boundaries, containment, future guards, archived visibility, and restricted-role execution. Passed. |
 | T1–T5 | Archival precondition and deletion-closure tests passed. T1/T2 reject invalid archival, T3/T4 accept valid S/C branches, and T5 verifies replacement deletion closure. |
-| INV-1 | Full-schema and lifecycle tests cover active provenance requirements. **Review gap remains** for a distinct archived-without-provenance rejection against the `retired/source_deleted` exception. |
+| INV-1 | Full-schema regression creates a legal active row, archives it, removes its evidence, and verifies the deferred trigger rejects the ordinary archived row. A separate legal deletion transition verifies the explicit `retired/source_deleted` tombstone remains exempt. |
 | INV-2–6 | Full-schema constraints, update guards, overlap rejection, supersession retention, staging exclusion, and transaction cases passed. |
 | INV-7-RLS | Forced RLS, restricted-role grants, cross-user access, tenant foreign keys, and deletion isolation passed. CI recorded 60 Suite I development probes with zero cross-user exposures and 20 scope rejections. |
 | INV-8-DEL | Retrieval deletion, leak scanning, content-free audit, derived closure, re-derivation, retirement, rollback, and seven/eleven-channel development reports passed. P recorded 0/20 leaking scenarios. A8 remains the positive control. |
@@ -31,7 +31,7 @@ Run identifiers resolve to commands, results, and limitations in the [evidence m
 
 ## Remaining human review
 
-INV-1’s archived provenance exception requires methodology and engineering review. The mandatory LOAD-CONC evidence is now present and requires the same review. J7 remains unsigned pending the required reviewers and any dated supervisor waiver for accepting a mandatory row with a limitation.
+The mandatory INV-1 and LOAD-CONC evidence is now present. J7 remains unsigned pending methodology and engineering review and any dated supervisor waiver for accepting a mandatory row with a limitation.
 
 ## Explicit non-claims
 
