@@ -1,0 +1,21 @@
+{
+  "request_id": "00000000-0000-4000-8000-000000000001",
+  "cleared_chat_sessions": 2,
+  "failed_chat_sessions": 0,
+  "checks": {
+    "chat_history_cleared": true,
+    "export_artifact_count": 0,
+    "memory_list_empty": true,
+    "old_item_not_found": true
+  },
+  "receipt": {
+    "deleted_entities": 0,
+    "deleted_mentions": 0,
+    "deleted_turns": 4,
+    "deleted_versions": 6,
+    "deletion_epoch": 1,
+    "dependents": 0,
+    "rederived_dependents": 0,
+    "retired_dependents": 0
+  }
+}

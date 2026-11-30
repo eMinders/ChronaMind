@@ -1,0 +1,80 @@
+{
+  "request_id": "00000000-0000-4000-8000-000000000001",
+  "start": "2026-11-30T10:00:00Z",
+  "end": "2026-11-30T10:05:00Z",
+  "changes": [
+    {
+      "outcome": "changed",
+      "previous": [
+        {
+          "bound": null,
+          "channel": "facts",
+          "conflict_sides": [],
+          "content": "I live in Berlin",
+          "id": "v_demo_berlin",
+          "kind": "claim",
+          "label": null,
+          "lifecycle": "asserted",
+          "sources": [
+            {
+              "derivation_type": "evidence",
+              "readable": true,
+              "ref": "app://session/demo-session",
+              "source_type": "turn"
+            }
+          ],
+          "support_summary": "",
+          "verification": "none"
+        }
+      ],
+      "current": [
+        {
+          "bound": null,
+          "channel": "facts",
+          "conflict_sides": [],
+          "content": "I moved to Paris last week",
+          "id": "v_demo_paris",
+          "kind": "claim",
+          "label": null,
+          "lifecycle": "asserted",
+          "sources": [
+            {
+              "derivation_type": "evidence",
+              "readable": true,
+              "ref": "app://session/demo-session",
+              "source_type": "turn"
+            }
+          ],
+          "support_summary": "",
+          "verification": "none"
+        }
+      ]
+    },
+    {
+      "outcome": "added",
+      "previous": [],
+      "current": [
+        {
+          "bound": null,
+          "channel": "facts",
+          "conflict_sides": [],
+          "content": "I moved to Paris last week",
+          "id": "v_demo_turn_3",
+          "kind": "episode",
+          "label": null,
+          "lifecycle": "observed",
+          "sources": [
+            {
+              "derivation_type": "evidence",
+              "readable": true,
+              "ref": "app://session/demo-session",
+              "source_type": "turn"
+            }
+          ],
+          "support_summary": "",
+          "verification": "none"
+        }
+      ]
+    }
+  ]
+}

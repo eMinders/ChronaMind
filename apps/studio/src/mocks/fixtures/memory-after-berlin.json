@@ -1,0 +1,70 @@
+{
+  "request_id": "00000000-0000-4000-8000-000000000001",
+  "known_facts": [
+    {
+      "bound": null,
+      "channel": "facts",
+      "conflict_sides": [],
+      "content": "I live in Berlin",
+      "id": "v_demo_berlin",
+      "kind": "claim",
+      "label": null,
+      "lifecycle": "asserted",
+      "sources": [
+        {
+          "derivation_type": "evidence",
+          "readable": true,
+          "ref": "app://session/demo-session",
+          "source_type": "turn"
+        }
+      ],
+      "support_summary": "",
+      "verification": "none"
+    }
+  ],
+  "hypotheses": [],
+  "procedures": [],
+  "conflicts": [],
+  "conversation": [
+    {
+      "bound": null,
+      "channel": "facts",
+      "conflict_sides": [],
+      "content": "I live in Berlin",
+      "id": "v_demo_turn_1",
+      "kind": "episode",
+      "label": null,
+      "lifecycle": "observed",
+      "sources": [
+        {
+          "derivation_type": "evidence",
+          "readable": true,
+          "ref": "app://session/demo-session",
+          "source_type": "turn"
+        }
+      ],
+      "support_summary": "",
+      "verification": "none"
+    },
+    {
+      "bound": null,
+      "channel": "facts",
+      "conflict_sides": [],
+      "content": "Recorded reply (demo data).",
+      "id": "v_demo_turn_2",
+      "kind": "episode",
+      "label": null,
+      "lifecycle": "observed",
+      "sources": [
+        {
+          "derivation_type": "evidence",
+          "readable": true,
+          "ref": "app://session/demo-session",
+          "source_type": "turn"
+        }
+      ],
+      "support_summary": "",
+      "verification": "none"
+    }
+  ]
+}

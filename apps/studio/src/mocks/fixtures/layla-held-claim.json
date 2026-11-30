@@ -1,0 +1,21 @@
+{
+  "bound": null,
+  "channel": "conflicts",
+  "conflict_sides": [],
+  "content": "I might switch to a vegetarian diet",
+  "id": "v_layla_held",
+  "kind": "claim",
+  "label": null,
+  "lifecycle": "contested",
+  "sources": [
+    {
+      "derivation_type": "evidence",
+      "readable": true,
+      "ref": "app://session/demo-session",
+      "source_type": "turn"
+    }
+  ],
+  "support_summary": "",
+  "verification": "none",
+  "request_id": "00000000-0000-4000-8000-000000000001"
+}
