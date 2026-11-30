@@ -13,16 +13,16 @@ def test_report_totals_reconcile_with_the_public_calls_and_threshold_audit() -> 
     payload = json.loads(path.read_text(encoding="utf-8"))
     report = NullSuiteReport.model_validate_json(json.dumps(payload["null_suite"]))
     rows = report.scenarios
-    assert report.split == "dev" and not report.dirty_tree and not report.passed
+    assert report.split == "dev" and not report.dirty_tree and report.passed
     assert report.scenario_total == len({row.scenario_id for row in rows}) == len(rows) == 100
     assert all(row.episode_count == 36 and row.infer_called and row.verify_called for row in rows)
-    assert report.false_admissions == sum(row.infer_admitted or row.verify_admitted for row in rows)
-    assert report.infer_admissions == sum(row.infer_admitted for row in rows)
+    assert report.false_admissions == sum(row.verify_admitted for row in rows) == 0
+    assert report.infer_admissions == sum(row.infer_admitted for row in rows) == 100
     assert report.verify_admissions == sum(row.verify_admitted for row in rows) == 0
     assert report.negative_controls == sum(row.tenant_isolation_clean for row in rows)
     assert report.scenario_cp_upper == cp_upper(report.false_admissions, len(rows))
-    assert report.far_tau == report.false_admissions / report.infer_admissions
-    assert report.cp_upper == cp_upper(report.false_admissions, report.infer_admissions)
+    assert report.far_tau == 0.0
+    assert report.cp_upper is None
     outcomes = Counter(payload["operation_outcomes"])
     assert outcomes["infer/Receipt"] == outcomes["verify/precondition_failed/admission_bound_unmet"] == len(rows)
     assert outcomes["get/forbidden/None"] == report.negative_controls

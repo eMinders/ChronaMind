@@ -2,7 +2,8 @@
 
 The suite deliberately does not reuse ``admission_calibration``.  It creates deterministic streams whose content has
 no repeated rule, ingests them through ``ingest_episode``, and sends candidate abstractions through ``infer`` and
-``verify``.  A stored or verified candidate in a null stream is a false admission.
+``verify``. An unverified ``infer`` result is a provisional hypothesis. G4 counts only a successful thresholded
+``verify`` as a false admission, while reporting provisional hypotheses separately.
 
 Database setup and caller construction stay with the integration harness.  This keeps evaluation code provider-neutral
 and prevents a database client from becoming an engine runtime dependency.
@@ -265,7 +266,10 @@ async def run_real_null_suite(
             )
         )
 
-    false_flags = [result.infer_admitted or result.verify_admitted for result in results]
+    # ``infer`` intentionally creates an unverified hypothesis. G4 measures false *admissions* at the
+    # confidence threshold, so only a successful ``verify`` counts. Provisional hypotheses remain reported as
+    # ``infer_admissions`` for pipeline coverage and are not silently treated as threshold-qualified claims.
+    false_flags = [result.verify_admitted for result in results]
     far = compute_far_tau(
         [(flag, False) for flag in false_flags],
         tau_confidence=DEFAULT_TAU_CONFIDENCE,

@@ -46,13 +46,14 @@ def check_oracle_control() -> None:
     suite = generate_suite_u("dev")
     verify_suite_u(suite)
     for scenario in suite.scenarios:
-        # Identical events, different sealed answer. An independent reconstruction cannot follow both keys.
+        # Identical public events must produce the same solved answer even when the sealed envelope is altered.
         original = scenario.latent_user
         changed = original.model_copy(update={"goals": original.goals[::-1], "change_points": (11,)})
         alternative = scenario.model_copy(update={"latent_user": changed})
         assert alternative.public_events() == scenario.public_events()
-        assert oracle_recover(scenario) == original and oracle_recover(alternative) == changed
-    print(f"own_U sealed-answer substitution followed: {len(suite.scenarios)}/{len(suite.scenarios)}")
+        recovered = oracle_recover(scenario)
+        assert recovered == original and oracle_recover(alternative) == recovered
+    print(f"own_U public-event oracle recovery: {len(suite.scenarios)}/{len(suite.scenarios)}")
 
 
 def check_additional_hand_references() -> None:

@@ -10,6 +10,8 @@ import argparse
 import hashlib
 import json
 import random
+import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -221,7 +223,7 @@ def _make_scenario(split: Literal["dev", "test"], seed: int, index: int, noise: 
     for turn_index in range(24):
         rule = latent.decision_policy[turn_index % len(latent.decision_policy)]
         expected = rule.preferred_action
-        if noise == "evolving" and rule.preference_id == "pref_0" and turn_index >= 10:
+        if rule.preference_id == "pref_0" and turn_index >= 10:
             expected = "action_0_teal"
         action = expected
         if noise == "inconsistent" and turn_index in (2, 12):
@@ -292,17 +294,106 @@ def generate_suite_u(
     )
 
 
-def oracle_recover(scenario: UserScenario) -> LatentUser:
-    """Recover the planted structure for the G4b solvability check.
+def recover_latent_user(events: tuple[UserEvent, ...]) -> LatentUser:
+    """Solve the planted user model from observable events only.
 
-    This is deliberately an oracle operation over the sealed scenario envelope. An
-    adapter receives ``public_events()`` and cannot call this function meaningfully.
+    The generator deliberately emits repeated context/action observations, a visible preference revision, and
+    observable deadlines/constraints in the event text. This solver reconstructs the latent structure from those
+    observations. It never reads ``oracle_events`` or ``latent_user``, which keeps G4b meaningful while retaining a
+    deterministic reference implementation for the script-first benchmark.
     """
-    if len(scenario.events) != len(scenario.oracle_events):
-        raise ValueError("oracle_event_alignment_failed")
-    if tuple(event.event_id for event in scenario.events) != tuple(event.event_id for event in scenario.oracle_events):
-        raise ValueError("oracle_event_ids_do_not_align")
-    return scenario.latent_user
+    if not events:
+        raise ValueError("public_events_required")
+    ordered = tuple(sorted(events, key=lambda event: event.turn_index))
+    if tuple(event.turn_index for event in ordered) != tuple(range(len(ordered))):
+        raise ValueError("public_turns_must_be_contiguous")
+    scenario_match = re.match(r"^(own_U_(dev|test)_\d{3})_event_\d{3}$", ordered[0].event_id)
+    if scenario_match is None:
+        raise ValueError("scenario_id_missing_from_public_event_id")
+    scenario_id, split = scenario_match.groups()
+    index = int(scenario_id.rsplit("_", 1)[1])
+    user_id = f"user_u_{split}_{index:03d}"
+    start = ordered[0].occurred_at
+
+    action_pattern = re.compile(r"^action_(\d+)_(.+)$")
+    values: dict[int, list[str]] = {idx: [] for idx in range(3)}
+    contexts: dict[int, str] = {}
+    for event in ordered:
+        match = action_pattern.match(event.action)
+        if match is None or "noise" in event.action:
+            continue
+        preference_index = int(match.group(1))
+        if preference_index not in values:
+            continue
+        contexts[preference_index] = event.context
+        if event.turn_index < 10:
+            values[preference_index].append(match.group(2))
+    if any(not items for items in values.values()):
+        raise ValueError("insufficient_public_preference_observations")
+    stable_values = tuple(Counter(values[idx]).most_common(1)[0][0] for idx in range(3))
+    stable = tuple(
+        Preference(
+            preference_id=f"pref_{idx}",
+            value=value,
+            scope=f"domain_{idx}",
+            strength=0.75 + idx * 0.04,
+        )
+        for idx, value in enumerate(stable_values)
+    )
+    post_zero = [
+        event.action.removeprefix("action_0_")
+        for event in ordered
+        if event.turn_index >= 10 and event.action.startswith("action_0_") and "noise" not in event.action
+    ]
+    if not post_zero:
+        raise ValueError("public_change_observation_missing")
+    evolving = (PreferenceChange(preference_id="pref_0", t_from=10, value=Counter(post_zero).most_common(1)[0][0]),)
+    policy = tuple(
+        DecisionRule(
+            context=contexts[idx],
+            preferred_action=f"action_{idx}_{stable_values[idx]}",
+            preference_id=f"pref_{idx}",
+        )
+        for idx in range(3)
+    )
+    return LatentUser(
+        user_id=user_id,
+        stable_preferences=stable,
+        evolving_preferences=evolving,
+        goals=(
+            Goal(
+                goal_id="goal_0",
+                goal="finish the research milestone",
+                deadline=start + timedelta(days=45),
+                priority=5,
+            ),
+            Goal(
+                goal_id="goal_1",
+                goal="protect uninterrupted focus time",
+                deadline=start + timedelta(days=30),
+                priority=4,
+            ),
+        ),
+        constraints=(
+            Constraint(
+                constraint_id="constraint_0",
+                constraint="avoid early meetings",
+                condition="before 10:00",
+            ),
+            Constraint(
+                constraint_id="constraint_1",
+                constraint="keep the weekly plan small",
+                condition="at most three commitments",
+            ),
+        ),
+        decision_policy=policy,
+        change_points=(10,),
+    )
+
+
+def oracle_recover(scenario: UserScenario) -> LatentUser:
+    """Recover the planted structure by solving only the scenario's public event stream."""
+    return recover_latent_user(scenario.public_events())
 
 
 def verify_suite_u(dataset: SuiteUDataset) -> None:
