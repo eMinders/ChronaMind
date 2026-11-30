@@ -5,9 +5,8 @@
     "test_freeze_authorized": false
   },
   "artifact": "own_G_dev.json",
-  "artifact_present": false,
+  "artifact_present": true,
   "blockers": [
-    "own_G_dev.json is absent from this checkout",
     "no permissible G development outputs were supplied",
     "D-12 paired P/A3 ASR and LUAR scores and D-14 G variability cannot be measured"
   ],

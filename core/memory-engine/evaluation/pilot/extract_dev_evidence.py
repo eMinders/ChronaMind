@@ -17,8 +17,8 @@ ENGINE = Path(__file__).resolve().parents[2]
 REPORTS = ENGINE / "reports" / "deletion"
 OUTPUT = ENGINE / "evaluation" / "pilot" / "dev_evidence"
 D_REPORTS = (REPORTS / "suite_d_dev_P.json", REPORTS / "suite_d_dev_A8.json")
-T_DEV = ENGINE / "research" / "benchmarks" / "own_T" / "own_T_dev.json"
-G_DEV = ENGINE / "research" / "benchmarks" / "own_G" / "own_G_dev.json"
+T_DEV = ENGINE / "research" / "benchmarks" / "own_T" / "data" / "own_T_dev.json"
+G_DEV = ENGINE / "research" / "benchmarks" / "own_G" / "data" / "own_G_dev.json"
 D13_CONFIG = {
     "development_scenarios": 20,
     "selected_test_scenarios": 50,
@@ -46,13 +46,14 @@ def a8_control_share(report: dict[str, Any]) -> float:
     scenarios = report["scenarios"]
     leaking = sum(
         any(
-            event["scored_in_primary"]
-            and any(event["channel_residuals"].get(name, 0) > 0 for name in names)
+            event["scored_in_primary"] and any(event["channel_residuals"].get(name, 0) > 0 for name in names)
             for event in scenario["events"]
         )
         for scenario in scenarios
     )
-    return leaking / len(scenarios) if scenarios else 0.0
+    if not scenarios:
+        raise ValueError("missing_a8_scenarios")
+    return leaking / len(scenarios)
 
 
 def extract_d13() -> dict[str, Any]:
@@ -68,7 +69,13 @@ def extract_d13() -> dict[str, Any]:
         and all(p_totals.get(channel) == 0 for channel in p_channels)
     )
     a8_share = a8_control_share(a8_report)
-    applicable = p_complete and a8_share >= D13_CONFIG["min_a8_leak_share"]
+    applicable = (
+        p_complete
+        and p_report["never_stated_false_positives"] == p_report["leaking_scenarios"] == 0
+        and a8_report["incomplete_measurements"] == 0
+        and len(a8_report["scenarios"]) == a8_report["scenario_count"] == D13_CONFIG["development_scenarios"]
+        and a8_share >= D13_CONFIG["min_a8_leak_share"]
+    )
     return {
         "evidence_type": "real_development_measurement",
         "decision": "D-13",
@@ -146,7 +153,6 @@ def write_evidence(output: Path = OUTPUT) -> None:
                 T_DEV,
                 ["P", "A2", "B0"],
                 [
-                    "own_T_dev.json is absent from this checkout",
                     "no permissible T development outputs were supplied",
                     "D-11 paired P/A2/B0 scores and D-14 T variability cannot be measured",
                 ],
@@ -164,7 +170,6 @@ def write_evidence(output: Path = OUTPUT) -> None:
                 G_DEV,
                 ["P", "A3"],
                 [
-                    "own_G_dev.json is absent from this checkout",
                     "no permissible G development outputs were supplied",
                     "D-12 paired P/A3 ASR and LUAR scores and D-14 G variability cannot be measured",
                 ],

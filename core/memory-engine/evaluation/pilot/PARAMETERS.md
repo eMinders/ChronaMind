@@ -10,7 +10,7 @@ The normative selection functions are in `src/custom_memory_engine/pilot_rules.p
 | `D-10` primary `k` | Development recall and effective-fit rule | Real development measurement pending; synthetic selector replay recorded |
 | `D-11` `delta_pres` | Development paired differences and persistent-memory floor | Real development measurement pending; synthetic selector replay recorded |
 | `D-12` `delta_luar` | Development LUAR differences and poisoning reduction | Real development measurement pending; synthetic selector replay recorded |
-| `D-13` `u_star`, A8 share | Development P/A8 controls and test scenario count | Technical target `u_star=0.10`, `min_a8_leak_share=0.80`, pending pilot evidence |
+| `D-13` `u_star`, A8 share | Development P/A8 controls and test scenario count | Extractive development configuration: 0/20 P scenarios leaked, zero never-stated false positives, 20/20 A8 detections. At target N=50 the zero-event upper bound is 0.07112. Freeze pending. |
 | `D-14` scenario counts | Development cluster variation and budget floor | Real development measurement pending; synthetic selector replay recorded |
 | `D-21` B4 | Development adapter success, frozen models, token and cost cap | Real development measurement pending; synthetic selector replay recorded |
 | `D-22` LongMemEval coverage | Development cost projection and fixed seed 42 | Real development measurement pending; synthetic selector replay recorded |

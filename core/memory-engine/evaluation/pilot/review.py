@@ -10,6 +10,7 @@ EVIDENCE = (
     "evaluation/pilot/OWN_P_CONFIRMATORY_CLAIM.md",
     "evaluation/pilot/PARAMETERS.md",
     "evaluation/pilot/engineering_smoke.json",
+    "evaluation/pilot/dev_evidence/suite_d_dev_D13.json",
     "tests/integration/report.md",
     "tests/integration/j7-evidence.md",
 )
@@ -17,7 +18,7 @@ REVIEW_STATE = {
     "kind": "RL-100/pre-W5/unsigned-review-v1",
     "eligibility": "hold_pending_343_disposition",
     "j7": "technical_evidence_pending_required_co_review",
-    "j8": "synthetic_smoke_only_real_dev_measurements_pending",
+    "j8": "d13_development_evidence_remaining_measurements_pending",
     "g5": "proposed_protocol_pending_methodology_review",
 }
 

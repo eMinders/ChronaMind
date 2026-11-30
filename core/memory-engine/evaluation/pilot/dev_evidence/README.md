@@ -15,8 +15,8 @@ The extractor reads only the two named Suite D development reports. It records t
 ## Available components
 
 - `suite_d_dev_D13.json` contains the measured P and A8 Suite D development evidence.
-- `own_T_dev.json` records that the named T development artifact and permissible P/A2/B0 outputs are absent, so D11 and the T component of D14 are blocked.
-- `own_G_dev.json` records that the named G development artifact and permissible P/A3 outputs are absent, so D12 and the G component of D14 are blocked.
+- `own_T_dev.json` records that paired P/A2/B0 system outputs are missing, so D11 and the T component of D14 are blocked.
+- `own_G_dev.json` records that paired P/A3 system outputs are missing, so D12 and the G component of D14 are blocked.
 
 The measured Suite D reports use the pinned `BAAI/bge-small-en-v1.5` embedding model and the extractive answerer. P covers all seven channels with zero incomplete measurements. A8 leaks in all 20 development scenarios, including channels 4, 5, and 6. Never-stated false positives are zero in both reports.
 
