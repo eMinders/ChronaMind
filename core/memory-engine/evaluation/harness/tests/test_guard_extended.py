@@ -145,7 +145,7 @@ def test_public_runner_denial_has_no_loader_adapter_or_output_side_effects(
 
     monkeypatch.setattr(Path, "read_bytes", forbidden_read)
     output = frozen.root / "runs"
-    with pytest.raises(ValueError, match="test_run_requires_confirmation_and_freeze"):
+    with pytest.raises(ValueError, match="own_p_requires_paired_confirmatory_runner"):
         run_evaluation(
             config=frozen.config,
             suite_id="P",
@@ -426,8 +426,8 @@ def test_crash_on_first_split_read_consumes_the_run(frozen: FrozenFixture, monke
 
     monkeypatch.setattr(Path, "read_bytes", interrupted)
 
-    def run(run_id: str) -> None:
-        run_evaluation(
+    def run() -> None:
+        authorize_run(
             config=frozen.config,
             suite_id="P",
             split="test",
@@ -436,14 +436,10 @@ def test_crash_on_first_split_read_consumes_the_run(frozen: FrozenFixture, monke
             output_root=frozen.root / "runs",
             confirm_one_shot_test_run=True,
             pilot_freeze_path=frozen.freeze,
-            run_id=run_id,
-            case_loader=lambda: pytest.fail("loader reached"),
-            adapter_factory=lambda _: pytest.fail("adapter reached"),
-            scorer=dummy_score,
         )
 
     with pytest.raises(InterruptedError, match="synthetic crash"):
-        run("first")
+        run()
     with pytest.raises(ValueError, match="one_shot_test_run_already_claimed"):
-        run("retry")
+        run()
     assert reads == 1

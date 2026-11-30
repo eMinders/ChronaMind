@@ -6,10 +6,10 @@
   "g5": "proposed_protocol_pending_methodology_review",
   "evidence_sha256": {
     "evaluation/pilot/OWN_P_CONFIRMATORY_CLAIM.md": "e8f9f4ca173ff0059699302ddbeffd87e8f9930165b84c92a9d16693c7cae694",
-    "evaluation/pilot/PARAMETERS.md": "41021e6216a41b92c428f174ac970267ac71c059f7d44b30046b6873131594a8",
+    "evaluation/pilot/PARAMETERS.md": "f1cc621c293ba9ab37090bb6eac9f96943dcf1783673e09d2c41a6e4f045f62d",
     "evaluation/pilot/engineering_smoke.json": "279604d029667a6775b444b9bbe2ce0976c980b8e6f1e515beb8dab4df1db805",
     "evaluation/pilot/dev_evidence/suite_d_dev_D13.json": "b7db210f0e2ed18be3dc597bb3ec4c1c157d16f36ff5a3476419ff712733cfb9",
-    "tests/integration/report.md": "90f43934c2036af9d3cf404ba59403ddec64bdc61a78ecd17d8215c11645e599",
+    "tests/integration/report.md": "186a14d0e7768f2ce1039ca696c457f5a7b5890a567c35524bb7ee46f8674873",
     "tests/integration/j7-evidence.md": "fb7566833bd9a38c68c23ee75085aa891568b00af36b21a46be2f2e8c16e52f8"
   }
 }

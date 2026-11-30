@@ -172,26 +172,15 @@ hid answers that keep a stale value. Labels stay in the model's vocabulary; a te
 
 ## Commands
 
-**Pre-W5 verification.** While real held-out inputs are closed, run `bash scripts/check_pre_w5.sh` from the engine
-workspace with its locked development dependencies installed. It compares `HEAD` against the pinned commit using Git
-trees for the nine split files, freeze list, nine suite manifests and two tracked mixed-corpus caches. This checks
-committed identity only. The runner then stages named Python sources in a temporary directory for synthetic LongMemEval
-replay, LoCoMo count controls and Git identity controls. It requires local commit and tree history for both revisions.
+**Pre-W5 verification.** While held-out inputs are closed, run `bash scripts/check_pre_w5.sh`. Full CI stays withheld while its jobs use real split inputs.
 
-Full verification remains withheld during that restriction. Required `static` runs `scripts/check_test_split_gate.py`,
-whose `check_integrity()` calls `verify_frozen_splits()` and `build_all_splits()`. Required `verify` and `default-install`
-collect real-input tests in `tests/test_benchmarks_public.py`, `tests/test_own_suites.py`,
-`research/benchmarks/tests/test_splits.py` and `evaluation/harness/tests/test_split_gate.py`. The benchmark fetch helpers
-can copy tracked mixed-corpus caches even with downloads disabled. A push to a PR can trigger these checks. The commands
-below include these independently required checks and need authorization for the corresponding inputs.
-
-**Iterating** (no database, seconds):
+**Iterating:**
 
 ```bash
 uv run --no-sync pytest -q -m 'not integration'
 ```
 
-**The full suite** (what CI `verify` runs; one private database per xdist worker, each test on its own clone):
+**The full suite** (CI `verify`, isolated database per worker):
 
 ```bash
 docker compose --env-file .env -p cme-verify up -d --wait   # disposable PostgreSQL on :5433
@@ -199,7 +188,7 @@ uv run --no-sync pytest -q -n auto                          # what CI `verify` r
 docker compose --env-file .env -p cme-verify down -v
 ```
 
-**The six static gates** (all of them are required CI, and all of them run without a database):
+**Static gates** (required CI, no database):
 
 ```bash
 uv run --no-sync ruff check src tests research/benchmarks evaluation scripts
@@ -228,7 +217,6 @@ docker compose --env-file .env -p cme-verify exec -T db psql -U cme_test -d cme_
 ```
 
 ## Conventions
-
 - Async everywhere below the API; every statement parameterised, run as the caller; `Runtime.table()` for identifiers.
 - Errors carry **static codes** and never an identifier, path, scope or content (`EntryError`, `_map`), and every
   translation uses `raise … from None` so a traceback cannot leak the original value.
@@ -241,8 +229,7 @@ docker compose --env-file .env -p cme-verify exec -T db psql -U cme_test -d cme_
 - Documentation states what is enforced and what is not, and names the gap and its owner. An optimistic claim is worse
   than a gap.
 
-## Known drift (report it, do not reproduce it)
-
+## Known drift
 Stale as of `d98f1b9`. Fix them in the commit that touches them; do not cite them as precedent.
 
 | Document | Says | Actually |
