@@ -3,11 +3,11 @@
     "suite": "C-012-real-null",
     "seed": 20261212,
     "split": "dev",
-    "split_hash": "b79fcac108c1a634df2a4b9e7afe166d0cfd41ed5e9004d304bbc72a38d39632",
+    "split_hash": "759d3a39eea3013d9fa5630ff668b3c2b16700e3df591eef650636a47a098c81",
     "model_identifiers": [
       "wire_engine/embedder=None/judge=None"
     ],
-    "commit_sha": "c50c9fd7ae137a73fef85263a1670f54327dfdd1",
+    "commit_sha": "222e0b6b0b5ec16ab2a3dc87063d1f4851ed11b9",
     "dirty_tree": false,
     "tau_confidence": 0.9,
     "scenario_total": 100,
@@ -1127,7 +1127,7 @@
     "infer/Receipt": 100,
     "ingest_episode/Receipt": 3600,
     "register_method/str": 100,
-    "verify/validation_error/support_window_invalid": 100
+    "verify/precondition_failed/admission_bound_unmet": 100
   },
   "soundness_assessments": [
     {

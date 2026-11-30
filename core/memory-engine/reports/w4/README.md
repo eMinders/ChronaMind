@@ -1,10 +1,10 @@
 # W4 development gate record
 
-**G4 FAIL. G4b FAIL. W5 entry remains blocked.** The decision criteria are in [Roadmap §7](../../PLAN/V2/ROADMAP_V2.md) and the [W4 implementation plan](../../PLAN/V2/W4_IMPLEMENTATION_PLAN.md). The implementation audited ends at `540792dba12048092bdedb4ffe9e3aebd841e70d`. Only development streams were generated or scored.
+**G4 FAIL. G4b FAIL. W5 entry remains blocked.** The decision criteria are in [Roadmap §7](../../PLAN/V2/ROADMAP_V2.md) and the [W4 implementation plan](../../PLAN/V2/W4_IMPLEMENTATION_PLAN.md). The implementation audited ends at `222e0b6d3a58cf19a31513a4f7565c94c02fe7b1`. Only development streams were generated or scored.
 
 ## G4 · Public-engine null suite
 
-The [raw record](g4_dev.json) contains one row per scenario, public operation outcomes, and the distribution of the engine's recorded confidence bounds. The [replay](replay_g4.py) provisions a fresh principal for each scenario and selects the private scenario scope explicitly. It calls the unmodified C-012 runner against `wire_engine` and the restricted database role. The runner generates candidate statements deterministically. The embedder and relevance judge are both disabled. No provider model participated.
+The [raw record](g4_dev.json) contains one row per scenario, public operation outcomes, and the distribution of the engine's recorded confidence bounds. The [replay](replay_g4.py) provisions a fresh principal for each scenario and selects the private user-root scope explicitly. It calls the unmodified C-012 runner against `wire_engine` and the restricted database role. The runner generates candidate statements deterministically. The embedder and relevance judge are both disabled. No provider model participated.
 
 | Quantity | Development result |
 | --- | ---: |
@@ -20,9 +20,9 @@ The [raw record](g4_dev.json) contains one row per scenario, public operation ou
 | Scenarios with a threshold-qualified false admission / scenarios | 0 / 100, CP upper 0.03621669 |
 | False threshold-qualified candidates / threshold-qualified candidates | 0 / 0, FAR and CP bound undefined |
 
-CP uses the upper end of the equal-tailed 95% Clopper–Pearson interval (one-sided 97.5%). The implemented C-012 endpoint counts any stored null candidate, including a provisional inference receipt, and fails its 5% floor. The roadmap specifies an admission at `confidence_lower ≥ τ`. Its scenario bound clears 5%, but its candidate-conditioned `FAR_tau` has an empty denominator. Neither the runner's `1.0` nor a zero is an estimate of that conditional rate. All 100 verification calls returned `validation_error/support_window_invalid`. C-012 sends an object with `start` and `end`; `engine.verification.windows_from` requires a pair of instants. The verification decisions therefore provide no evidence of rejection on statistical grounds.
+CP uses the upper end of the equal-tailed 95% Clopper–Pearson interval (one-sided 97.5%). The implemented C-012 endpoint counts any stored null candidate, including a provisional inference receipt, and fails its 5% floor. The roadmap specifies an admission at `confidence_lower ≥ τ`. Every stored candidate is false, so candidate-conditioned `FAR_tau` is 100% with a 100% upper bound. All 100 verification calls returned `precondition_failed/admission_bound_unmet`, confirming rejection at the statistical admission gate. The threshold-qualified scenario rate is 0/100 with a 3.62% upper bound, but this does not erase the stored-candidate failure.
 
-The development seed is `20261212`. C-012 keys each stream with `C-012/20261212/{index}` for indices 1–100. The frozen input digest is `b79fcac108c1a634df2a4b9e7afe166d0cfd41ed5e9004d304bbc72a38d39632`; the separate own_P split digest used as the method parameter hash is `aacfa2e43c94213b334ee66a8e4ee1c2a1c843a4a87392138356952bf84fe22b`. The clean measured checkout was `c50c9fd7ae137a73fef85263a1670f54327dfdd1`. The initial root-scope caller could not read the nested private sources. That diagnostic produced zero soundness assessments and was excluded. SD-007's numerical checker passed, including rejection of `(5, 0, 45)` with lower confidence 0.0333 and coverage 0.10.
+The development seed is `20261212`. C-012 keys each stream with `C-012/20261212/{index}` for indices 1–100. The frozen input digest is `b79fcac108c1a634df2a4b9e7afe166d0cfd41ed5e9004d304bbc72a38d39632`; the separate own_P split digest used as the method parameter hash is `aacfa2e43c94213b334ee66a8e4ee1c2a1c843a4a87392138356952bf84fe22b`. The clean measured checkout was `222e0b6d3a58cf19a31513a4f7565c94c02fe7b1`. The initial root-scope caller could not read the nested private sources. That diagnostic produced zero soundness assessments and was excluded. SD-007's numerical checker passed, including rejection of `(5, 0, 45)` with lower confidence 0.0333 and coverage 0.10.
 
 ## G4b · Instrument evidence
 
