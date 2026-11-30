@@ -6,17 +6,17 @@
   "g5": "confirmatory_scope_retired_pending_new_authorization",
   "evidence_sha256": {
     "evaluation/pilot/OWN_P_CONFIRMATORY_CLAIM.md": "e8f9f4ca173ff0059699302ddbeffd87e8f9930165b84c92a9d16693c7cae694",
-    "evaluation/pilot/PARAMETERS.md": "1abd8a06c0fbbbb3410598a6d7c2c14956f3759228c45b9c2cd72f751fd1a61f",
+    "evaluation/pilot/PARAMETERS.md": "9dc6fa58e7e0c7c5f1d5dc2281b397bc7c052f7c1fc3c1c4bb46dbca6205548a",
     "evaluation/pilot/engineering_smoke.json": "279604d029667a6775b444b9bbe2ce0976c980b8e6f1e515beb8dab4df1db805",
     "evaluation/pilot/dev_evidence/suite_d_dev_D13.json": "b7db210f0e2ed18be3dc597bb3ec4c1c157d16f36ff5a3476419ff712733cfb9",
     "tests/integration/report.md": "186a14d0e7768f2ce1039ca696c457f5a7b5890a567c35524bb7ee46f8674873",
     "tests/integration/j7-evidence.md": "fb7566833bd9a38c68c23ee75085aa891568b00af36b21a46be2f2e8c16e52f8",
     "evaluation/pilot/PRE_W5_INTERNAL_REVIEW.md": "a2a2f9991aa16ef07a9faa3d530ee685c122b04d1da28852979a98b7f4acd98c",
-    "evaluation/pilot/PDP-1_PROTOCOL.md": "76c25a8cc3df08ee5d73835c949082d260d66f8892db029aa07de395abd8244b",
+    "evaluation/pilot/PDP-1_PROTOCOL.md": "20d69c2bad64292e60834a2d79fd17853a4b92ecbb2fb243d403c7faeb49fdd8",
     "evaluation/pilot/OWN_P_QUARANTINE.md": "a5c8736c3cda5f27db7cce6cf327887f62d0c4e1aa25a8ad2a922d8ef268294c",
-    "evaluation/pilot/pdp1_measurements.json": "724cdeeed0251c7fcfa3b9003be8f70041353dba5bea3d36c456b856d5424078",
+    "evaluation/pilot/pdp1_measurements.json": "c2d044aa87d999608ccff0b2276d726c81dd30c665eea898d6a28444a3334957",
     "evaluation/pilot/ISSUE_343_DISPOSITION.md": "56c77401435cc18b875e55fcc5c7387ef055e082068b0afa8b3be70f3d37900b",
     "evaluation/pilot/DEVELOPMENT_SCOPE_FREEZE.json": "49f570b85cb06c28ab73c299c5218ea0571754de30e691db33cddd07b03091c7",
-    "evaluation/pilot/README.md": "65a8ab0d51b8969149bdec4393759fb4a546a2421a0c24d92cef7350a51b8f59"
+    "evaluation/pilot/README.md": "d22397abbf680020533ac49662b7859e31766037c869f6102f71e0d7c0befd10"
   }
 }

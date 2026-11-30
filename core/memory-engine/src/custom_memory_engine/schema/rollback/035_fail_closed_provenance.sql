@@ -12,6 +12,7 @@ DECLARE
   current_method text;
   current_retirement_reason text;
 BEGIN
+  -- Judge what is committed: re-read the current row, and stop if it was deleted before commit.
   SELECT status, lifecycle, layer, kind, method_id, retirement_reason
     INTO current_status, current_lifecycle, current_layer, current_kind, current_method, current_retirement_reason
     FROM memory_version WHERE id = NEW.id;

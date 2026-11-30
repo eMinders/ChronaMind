@@ -31,12 +31,12 @@ The committed output is reproducible with seed 42. The test suite checks determi
 | Decision | PDP-1 result | Interpretation |
 |---|---:|---|
 | D-09 | `B_mem = 2048` | Local synthetic context-fit rule selected the budget. |
-| D-10 | `k = 5` | Local synthetic ranking selected the primary retrieval depth. |
+| D-10 | `k = 10` | Local synthetic ranking selected the primary retrieval depth under the explicit k-dependent fit rule. |
 | D-11 | `delta_pres = 0.0257` | Local paired present-state calibration result. |
 | D-12 | `delta_luar = 0.0300` | Local paired update calibration result with ASR reduction `0.4242`. |
-| D-13 | passed at `N=50` | Zero synthetic leaks, zero never-stated false positives, A8 share 1.0. |
+| D-13 | passed at `N=50` | Explicit synthetic control fields produce zero leaks, zero never-stated false positives, and A8 share 1.0. |
 | D-14 | `T=50`, `G=50` | Local variability-based design floor. |
-| D-21 | excluded | Graphiti is replaced by a local token-counted graph index for engineering cost accounting. |
+| D-21 | excluded | Graphiti is replaced by a local graph fixture with whitespace-delimited token accounting for engineering cost accounting. |
 | D-22 | 400 projected histories | Local history replay projection, not LongMemEval coverage. |
 
 ## Non-claims and governance

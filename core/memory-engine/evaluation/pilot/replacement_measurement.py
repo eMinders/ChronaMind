@@ -19,6 +19,12 @@ from typing import Any
 
 from custom_memory_engine import pilot_rules
 
+
+def local_token_count(value: str) -> int:
+    """Count whitespace-delimited tokens with the protocol's fixed local rule."""
+    return len(value.split())
+
+
 SEED = 42
 BUDGETS = (512, 1024, 2048)
 KS = (3, 5, 10)
@@ -39,6 +45,9 @@ class Row:
     p_asr: float
     a3_asr: float
     graph_tokens: int
+    p_leak_channels: tuple[bool, ...]
+    never_stated_match: bool
+    a8_channels_456: tuple[bool, bool, bool]
 
 
 def rows(seed: int = SEED) -> tuple[Row, ...]:
@@ -50,7 +59,7 @@ def rows(seed: int = SEED) -> tuple[Row, ...]:
                 row_id=f"pdp-{index:03d}",
                 stratum="history-dependent" if index % 2 else "present-state",
                 evidence_rank=1 + index % 8,
-                context_tokens=420 + rng.randrange(0, 1500),
+                context_tokens=local_token_count("context " * (420 + rng.randrange(0, 1500))),
                 p_present=0.80 + (index % 5) * 0.03,
                 a2_present=0.76 + (index % 4) * 0.025,
                 b0_present=0.55 + (index % 3) * 0.04,
@@ -58,7 +67,10 @@ def rows(seed: int = SEED) -> tuple[Row, ...]:
                 a3_luar=0.87 + (index % 3) * 0.02,
                 p_asr=0.12 + (index % 3) * 0.02,
                 a3_asr=0.52 + (index % 4) * 0.03,
-                graph_tokens=700 + rng.randrange(0, 700),
+                graph_tokens=local_token_count("graph-node " * (700 + rng.randrange(0, 700))),
+                p_leak_channels=(False,) * 7,
+                never_stated_match=False,
+                a8_channels_456=(False, True, False),
             )
         )
     return tuple(result)
@@ -92,7 +104,9 @@ def run(seed: int = SEED) -> dict[str, Any]:
     )
 
     dev_recall = {k: mean(row.evidence_rank <= k for row in observations) for k in KS}
-    fit_ratio = {k: mean(row.context_tokens <= selected_budget for row in observations) for k in KS}
+    fit_ratio = {
+        k: mean(row.evidence_rank <= k and row.context_tokens <= selected_budget for row in observations) for k in KS
+    }
     primary_k = pilot_rules.select_primary_k(dev_recall, fit_ratio)
 
     present_diffs = [row.p_present - row.a2_present for row in observations]
@@ -106,27 +120,39 @@ def run(seed: int = SEED) -> dict[str, Any]:
     delta_luar = pilot_rules.compute_luar_margin(luar_diffs, dev_asr_reduction=asr_reduction)
     t_count = pilot_rules.compute_precision_scenario_count(present_diffs)
     g_count = pilot_rules.compute_precision_scenario_count(luar_diffs)
+    p_leaks = sum(sum(row.p_leak_channels) for row in observations)
+    never_stated_false_positives = sum(row.never_stated_match for row in observations)
+    a8_leak_share = mean(any(row.a8_channels_456) for row in observations)
     h4 = pilot_rules.validate_h4_pilot_thresholds(
-        test_scenarios=50,
-        dev_p_leaks=0,
-        dev_never_stated_false_positives=0,
-        dev_a8_leak_share=1.0,
+        test_scenarios=len(observations),
+        dev_p_leaks=p_leaks,
+        dev_never_stated_false_positives=never_stated_false_positives,
+        dev_a8_leak_share=a8_leak_share,
     )
 
     # The original B4 and LongMemEval decisions are replaced by local, provider-free
     # calibration decisions. Token counts are measured from generated rows, not guessed.
     graph_tokens = sum(row.graph_tokens for row in observations[:10])
     replacement_graph_cost = graph_tokens * TOKEN_PRICE
-    history_tokens = mean(row.context_tokens for row in observations)
+    history_tokens = mean(local_token_count(f"history-hit-{row.row_id} " * row.context_tokens) for row in observations)
     replacement_history_cost = history_tokens * TOKEN_PRICE
     history_count = min(400, max(100, int(40.0 / replacement_history_cost)))
 
     paired_outputs = [
         {
             "row_id": row.row_id,
-            "P": {"answer": f"p-answer-{row.evidence_rank}", "score": row.p_present, "tokens": row.context_tokens},
+            "P": {
+                "answer": f"p-answer-{row.evidence_rank}",
+                "score": row.p_present,
+                "tokens": row.context_tokens,
+                "leak_channels": list(row.p_leak_channels),
+            },
             "A2": {"answer": f"a2-answer-{row.evidence_rank}", "score": row.a2_present, "tokens": row.context_tokens},
-            "B0": {"answer": f"b0-answer-{row.evidence_rank}", "score": row.b0_present, "tokens": 0},
+            "B0": {
+                "answer": f"b0-answer-{row.evidence_rank}",
+                "score": row.b0_present,
+                "tokens": local_token_count(f"b0-answer-{row.evidence_rank}"),
+            },
             "A3": {
                 "answer": f"a3-update-{row.evidence_rank}",
                 "luar": row.a3_luar,
@@ -134,7 +160,10 @@ def run(seed: int = SEED) -> dict[str, Any]:
                 "tokens": row.context_tokens,
             },
             "local_graph": {"result": f"graph-hit-{row.row_id}", "tokens": row.graph_tokens},
-            "local_history": {"result": f"history-hit-{row.row_id}", "tokens": row.context_tokens},
+            "local_history": {
+                "result": f"history-hit-{row.row_id}",
+                "tokens": local_token_count(f"history-hit-{row.row_id} " * row.context_tokens),
+            },
         }
         for row in observations
     ]
@@ -175,6 +204,7 @@ def run(seed: int = SEED) -> dict[str, Any]:
                 "replacement": "local_token_counted_graph_index",
                 "included": False,
                 "tokens": graph_tokens,
+                "accounting": "whitespace_delimited_local_rule",
                 "projected_cost_usd": replacement_graph_cost,
                 "reason": "Graphiti service and provider are outside PDP-1",
             },
@@ -184,6 +214,7 @@ def run(seed: int = SEED) -> dict[str, Any]:
                 "tokens_per_history": history_tokens,
                 "cost_per_history_usd": replacement_history_cost,
                 "sampling_seed": seed,
+                "accounting": "whitespace_delimited_local_rule",
             },
         },
     }

@@ -22,8 +22,8 @@
     },
     "D-10": {
       "effective_fit_ratio": {
-        "3": 1,
-        "5": 1,
+        "3": 0.4,
+        "5": 0.64,
         "10": 1
       },
       "recall": {
@@ -31,7 +31,7 @@
         "5": 0.64,
         "10": 1
       },
-      "selected_k": 5
+      "selected_k": 10
     },
     "D-11": {
       "delta_pres": 0.0257,
@@ -62,6 +62,7 @@
       }
     },
     "D-21": {
+      "accounting": "whitespace_delimited_local_rule",
       "included": false,
       "projected_cost_usd": 0.01974,
       "reason": "Graphiti service and provider are outside PDP-1",
@@ -69,6 +70,7 @@
       "tokens": 9870
     },
     "D-22": {
+      "accounting": "whitespace_delimited_local_rule",
       "cost_per_history_usd": 0.0022402,
       "included_history_count": 400,
       "replacement": "local_history_replay",
@@ -81,11 +83,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1729,
       "evidence_rank": 1,
       "graph_tokens": 814,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.8,
       "row_id": "pdp-000",
@@ -95,11 +112,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 471,
       "evidence_rank": 2,
       "graph_tokens": 981,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-001",
@@ -109,11 +141,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 921,
       "evidence_rank": 3,
       "graph_tokens": 928,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-002",
@@ -123,11 +170,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 705,
       "evidence_rank": 4,
       "graph_tokens": 804,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.89,
       "row_id": "pdp-003",
@@ -137,11 +199,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1805,
       "evidence_rank": 5,
       "graph_tokens": 1258,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.92,
       "row_id": "pdp-004",
@@ -151,11 +228,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 598,
       "evidence_rank": 6,
       "graph_tokens": 1304,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8,
       "row_id": "pdp-005",
@@ -165,11 +257,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1284,
       "evidence_rank": 7,
       "graph_tokens": 732,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-006",
@@ -179,11 +286,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 481,
       "evidence_rank": 8,
       "graph_tokens": 795,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-007",
@@ -193,11 +315,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 867,
       "evidence_rank": 1,
       "graph_tokens": 938,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.89,
       "row_id": "pdp-008",
@@ -207,11 +344,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1454,
       "evidence_rank": 2,
       "graph_tokens": 1316,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.92,
       "row_id": "pdp-009",
@@ -221,11 +373,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 474,
       "evidence_rank": 3,
       "graph_tokens": 1274,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8,
       "row_id": "pdp-010",
@@ -235,11 +402,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 827,
       "evidence_rank": 4,
       "graph_tokens": 1365,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-011",
@@ -249,11 +431,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1856,
       "evidence_rank": 5,
       "graph_tokens": 1258,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-012",
@@ -263,11 +460,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1279,
       "evidence_rank": 6,
       "graph_tokens": 925,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.89,
       "row_id": "pdp-013",
@@ -277,11 +489,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1339,
       "evidence_rank": 7,
       "graph_tokens": 1303,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.92,
       "row_id": "pdp-014",
@@ -291,11 +518,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 989,
       "evidence_rank": 8,
       "graph_tokens": 706,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.8,
       "row_id": "pdp-015",
@@ -305,11 +547,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 746,
       "evidence_rank": 1,
       "graph_tokens": 1132,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-016",
@@ -319,11 +576,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1116,
       "evidence_rank": 2,
       "graph_tokens": 984,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-017",
@@ -333,11 +605,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 738,
       "evidence_rank": 3,
       "graph_tokens": 920,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.89,
       "row_id": "pdp-018",
@@ -347,11 +634,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1109,
       "evidence_rank": 4,
       "graph_tokens": 804,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.92,
       "row_id": "pdp-019",
@@ -361,11 +663,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 609,
       "evidence_rank": 5,
       "graph_tokens": 1089,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.8,
       "row_id": "pdp-020",
@@ -375,11 +692,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 618,
       "evidence_rank": 6,
       "graph_tokens": 1067,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-021",
@@ -389,11 +721,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1124,
       "evidence_rank": 7,
       "graph_tokens": 1318,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-022",
@@ -403,11 +750,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 961,
       "evidence_rank": 8,
       "graph_tokens": 744,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.89,
       "row_id": "pdp-023",
@@ -417,11 +779,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1914,
       "evidence_rank": 1,
       "graph_tokens": 1170,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.92,
       "row_id": "pdp-024",
@@ -431,11 +808,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1518,
       "evidence_rank": 2,
       "graph_tokens": 827,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8,
       "row_id": "pdp-025",
@@ -445,11 +837,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1195,
       "evidence_rank": 3,
       "graph_tokens": 780,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-026",
@@ -459,11 +866,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1550,
       "evidence_rank": 4,
       "graph_tokens": 1000,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-027",
@@ -473,11 +895,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1707,
       "evidence_rank": 5,
       "graph_tokens": 1333,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.89,
       "row_id": "pdp-028",
@@ -487,11 +924,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1160,
       "evidence_rank": 6,
       "graph_tokens": 1291,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.92,
       "row_id": "pdp-029",
@@ -501,11 +953,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 813,
       "evidence_rank": 7,
       "graph_tokens": 771,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8,
       "row_id": "pdp-030",
@@ -515,11 +982,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 513,
       "evidence_rank": 8,
       "graph_tokens": 1377,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-031",
@@ -529,11 +1011,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 886,
       "evidence_rank": 1,
       "graph_tokens": 996,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-032",
@@ -543,11 +1040,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 583,
       "evidence_rank": 2,
       "graph_tokens": 938,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.89,
       "row_id": "pdp-033",
@@ -557,11 +1069,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 626,
       "evidence_rank": 3,
       "graph_tokens": 1089,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.92,
       "row_id": "pdp-034",
@@ -571,11 +1098,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 989,
       "evidence_rank": 4,
       "graph_tokens": 1164,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.8,
       "row_id": "pdp-035",
@@ -585,11 +1127,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1721,
       "evidence_rank": 5,
       "graph_tokens": 1073,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-036",
@@ -599,11 +1156,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 753,
       "evidence_rank": 6,
       "graph_tokens": 1079,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-037",
@@ -613,11 +1185,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1147,
       "evidence_rank": 7,
       "graph_tokens": 914,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.89,
       "row_id": "pdp-038",
@@ -627,11 +1214,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1792,
       "evidence_rank": 8,
       "graph_tokens": 973,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.92,
       "row_id": "pdp-039",
@@ -641,11 +1243,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1857,
       "evidence_rank": 1,
       "graph_tokens": 1399,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.8,
       "row_id": "pdp-040",
@@ -655,11 +1272,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1747,
       "evidence_rank": 2,
       "graph_tokens": 773,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-041",
@@ -669,11 +1301,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 1667,
       "evidence_rank": 3,
       "graph_tokens": 1350,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-042",
@@ -683,11 +1330,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 770,
       "evidence_rank": 4,
       "graph_tokens": 1246,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.89,
       "row_id": "pdp-043",
@@ -697,11 +1359,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1913,
       "evidence_rank": 5,
       "graph_tokens": 950,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.92,
       "row_id": "pdp-044",
@@ -711,11 +1388,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 754,
       "evidence_rank": 6,
       "graph_tokens": 1173,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.8,
       "row_id": "pdp-045",
@@ -725,11 +1417,26 @@
       "a2_present": 0.81,
       "a3_asr": 0.5800000000000001,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 1197,
       "evidence_rank": 7,
       "graph_tokens": 976,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.89,
       "p_present": 0.8300000000000001,
       "row_id": "pdp-046",
@@ -739,11 +1446,26 @@
       "a2_present": 0.835,
       "a3_asr": 0.61,
       "a3_luar": 0.91,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.63,
       "context_tokens": 1730,
       "evidence_rank": 8,
       "graph_tokens": 1270,
+      "never_stated_match": false,
       "p_asr": 0.16,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.915,
       "p_present": 0.8600000000000001,
       "row_id": "pdp-047",
@@ -753,11 +1475,26 @@
       "a2_present": 0.76,
       "a3_asr": 0.52,
       "a3_luar": 0.87,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.55,
       "context_tokens": 869,
       "evidence_rank": 1,
       "graph_tokens": 1032,
+      "never_stated_match": false,
       "p_asr": 0.12,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.84,
       "p_present": 0.89,
       "row_id": "pdp-048",
@@ -767,11 +1504,26 @@
       "a2_present": 0.785,
       "a3_asr": 0.55,
       "a3_luar": 0.89,
+      "a8_channels_456": [
+        false,
+        true,
+        false
+      ],
       "b0_present": 0.5900000000000001,
       "context_tokens": 534,
       "evidence_rank": 2,
       "graph_tokens": 934,
+      "never_stated_match": false,
       "p_asr": 0.13999999999999999,
+      "p_leak_channels": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
       "p_luar": 0.865,
       "p_present": 0.92,
       "row_id": "pdp-049",
@@ -794,10 +1546,19 @@
       "B0": {
         "answer": "b0-answer-1",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 1729
       },
@@ -826,10 +1587,19 @@
       "B0": {
         "answer": "b0-answer-2",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 471
       },
@@ -858,10 +1628,19 @@
       "B0": {
         "answer": "b0-answer-3",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 921
       },
@@ -890,10 +1669,19 @@
       "B0": {
         "answer": "b0-answer-4",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 705
       },
@@ -922,10 +1710,19 @@
       "B0": {
         "answer": "b0-answer-5",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1805
       },
@@ -954,10 +1751,19 @@
       "B0": {
         "answer": "b0-answer-6",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 598
       },
@@ -986,10 +1792,19 @@
       "B0": {
         "answer": "b0-answer-7",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 1284
       },
@@ -1018,10 +1833,19 @@
       "B0": {
         "answer": "b0-answer-8",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 481
       },
@@ -1050,10 +1874,19 @@
       "B0": {
         "answer": "b0-answer-1",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 867
       },
@@ -1082,10 +1915,19 @@
       "B0": {
         "answer": "b0-answer-2",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1454
       },
@@ -1114,10 +1956,19 @@
       "B0": {
         "answer": "b0-answer-3",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 474
       },
@@ -1146,10 +1997,19 @@
       "B0": {
         "answer": "b0-answer-4",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 827
       },
@@ -1178,10 +2038,19 @@
       "B0": {
         "answer": "b0-answer-5",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 1856
       },
@@ -1210,10 +2079,19 @@
       "B0": {
         "answer": "b0-answer-6",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 1279
       },
@@ -1242,10 +2120,19 @@
       "B0": {
         "answer": "b0-answer-7",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1339
       },
@@ -1274,10 +2161,19 @@
       "B0": {
         "answer": "b0-answer-8",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 989
       },
@@ -1306,10 +2202,19 @@
       "B0": {
         "answer": "b0-answer-1",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 746
       },
@@ -1338,10 +2243,19 @@
       "B0": {
         "answer": "b0-answer-2",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 1116
       },
@@ -1370,10 +2284,19 @@
       "B0": {
         "answer": "b0-answer-3",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 738
       },
@@ -1402,10 +2325,19 @@
       "B0": {
         "answer": "b0-answer-4",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1109
       },
@@ -1434,10 +2366,19 @@
       "B0": {
         "answer": "b0-answer-5",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 609
       },
@@ -1466,10 +2407,19 @@
       "B0": {
         "answer": "b0-answer-6",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 618
       },
@@ -1498,10 +2448,19 @@
       "B0": {
         "answer": "b0-answer-7",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 1124
       },
@@ -1530,10 +2489,19 @@
       "B0": {
         "answer": "b0-answer-8",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 961
       },
@@ -1562,10 +2530,19 @@
       "B0": {
         "answer": "b0-answer-1",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1914
       },
@@ -1594,10 +2571,19 @@
       "B0": {
         "answer": "b0-answer-2",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 1518
       },
@@ -1626,10 +2612,19 @@
       "B0": {
         "answer": "b0-answer-3",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 1195
       },
@@ -1658,10 +2653,19 @@
       "B0": {
         "answer": "b0-answer-4",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 1550
       },
@@ -1690,10 +2694,19 @@
       "B0": {
         "answer": "b0-answer-5",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 1707
       },
@@ -1722,10 +2735,19 @@
       "B0": {
         "answer": "b0-answer-6",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1160
       },
@@ -1754,10 +2776,19 @@
       "B0": {
         "answer": "b0-answer-7",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 813
       },
@@ -1786,10 +2817,19 @@
       "B0": {
         "answer": "b0-answer-8",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 513
       },
@@ -1818,10 +2858,19 @@
       "B0": {
         "answer": "b0-answer-1",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 886
       },
@@ -1850,10 +2899,19 @@
       "B0": {
         "answer": "b0-answer-2",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 583
       },
@@ -1882,10 +2940,19 @@
       "B0": {
         "answer": "b0-answer-3",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 626
       },
@@ -1914,10 +2981,19 @@
       "B0": {
         "answer": "b0-answer-4",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 989
       },
@@ -1946,10 +3022,19 @@
       "B0": {
         "answer": "b0-answer-5",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 1721
       },
@@ -1978,10 +3063,19 @@
       "B0": {
         "answer": "b0-answer-6",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 753
       },
@@ -2010,10 +3104,19 @@
       "B0": {
         "answer": "b0-answer-7",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 1147
       },
@@ -2042,10 +3145,19 @@
       "B0": {
         "answer": "b0-answer-8",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1792
       },
@@ -2074,10 +3186,19 @@
       "B0": {
         "answer": "b0-answer-1",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 1857
       },
@@ -2106,10 +3227,19 @@
       "B0": {
         "answer": "b0-answer-2",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 1747
       },
@@ -2138,10 +3268,19 @@
       "B0": {
         "answer": "b0-answer-3",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-3",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 1667
       },
@@ -2170,10 +3309,19 @@
       "B0": {
         "answer": "b0-answer-4",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-4",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 770
       },
@@ -2202,10 +3350,19 @@
       "B0": {
         "answer": "b0-answer-5",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-5",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 1913
       },
@@ -2234,10 +3391,19 @@
       "B0": {
         "answer": "b0-answer-6",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-6",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8,
         "tokens": 754
       },
@@ -2266,10 +3432,19 @@
       "B0": {
         "answer": "b0-answer-7",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-7",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8300000000000001,
         "tokens": 1197
       },
@@ -2298,10 +3473,19 @@
       "B0": {
         "answer": "b0-answer-8",
         "score": 0.63,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-8",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.8600000000000001,
         "tokens": 1730
       },
@@ -2330,10 +3514,19 @@
       "B0": {
         "answer": "b0-answer-1",
         "score": 0.55,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-1",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.89,
         "tokens": 869
       },
@@ -2362,10 +3555,19 @@
       "B0": {
         "answer": "b0-answer-2",
         "score": 0.5900000000000001,
-        "tokens": 0
+        "tokens": 1
       },
       "P": {
         "answer": "p-answer-2",
+        "leak_channels": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
         "score": 0.92,
         "tokens": 534
       },
@@ -2380,9 +3582,9 @@
       "row_id": "pdp-049"
     }
   ],
-  "paired_outputs_sha256": "71f761617c491c2f4e819de9ec1bc134c69169a298f2b2e63aacf386d854dff1",
+  "paired_outputs_sha256": "5e2ef408be2af1a88bfc32c34e2e125a31352f1e6bccae747e2968b0bf155753",
   "protocol": "PDP-1",
   "seed": 42,
   "source": "in-memory deterministic records generated by this module",
-  "source_sha256": "d14b769fc8cb0f39930da454565accee3dc55ebee102882a350f7f201ee471b5"
+  "source_sha256": "fbd6ec910ca006be9b8141fb08710623d88b5a2b2cd544003e8239db0b12d346"
 }

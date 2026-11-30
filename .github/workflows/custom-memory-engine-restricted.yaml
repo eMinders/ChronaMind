@@ -60,6 +60,7 @@ jobs:
   static:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
+    environment: restricted-benchmark-review
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -99,6 +100,7 @@ jobs:
   verify:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
+    environment: restricted-benchmark-review
     runs-on: ubuntu-24.04
     timeout-minutes: 12  # about 2 minutes since per-test clones (#178); a hang should fail fast
     services:
@@ -164,6 +166,7 @@ jobs:
   default-install:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
+    environment: restricted-benchmark-review
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -183,6 +186,7 @@ jobs:
     # separate check in `static`. A skipped job reports success, so a root-only PR is not blocked (CONTRIBUTING 1.2).
     needs: changes
     if: needs.changes.outputs.engine == 'true'
+    environment: restricted-benchmark-review
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -251,6 +255,7 @@ jobs:
     # network, which is how the containers reach the service database on localhost:5433.
     needs: changes
     if: needs.changes.outputs.engine == 'true'
+    environment: restricted-benchmark-review
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:

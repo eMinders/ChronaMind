@@ -22,7 +22,7 @@ This directory prepares the technical inputs for gates J7/J8 and the one-shot `o
 
 From `core/memory-engine`, run `uv run python -m evaluation.pilot.measurement > /tmp/rl100-smoke.json` and `cmp /tmp/rl100-smoke.json evaluation/pilot/engineering_smoke.json`. The default seed is 42. The command generates its observations in memory and accepts only a synthetic seed. The report records raw toy observations, selector arguments and outputs, the model stub, configuration and SHA-256 digests of the observations, configuration and Python sources.
 
-The toy report remains engineering smoke evidence. The redesigned PDP-1 report provides actual deterministic paired outputs and local token metering for the replacement development scope. Neither report establishes LongMemEval, Graphiti, provider, own_P or confirmatory claims.
+The toy report remains engineering smoke evidence. The redesigned PDP-1 report provides deterministic synthetic paired records and token counts under its stated whitespace-delimited local accounting rule for the replacement development scope. Neither report establishes LongMemEval, Graphiti, provider, own_P or confirmatory claims.
 
 ## Inspect the unsigned review record
 

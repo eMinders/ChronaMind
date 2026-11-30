@@ -7,12 +7,12 @@ The normative selection functions are in `src/custom_memory_engine/pilot_rules.p
 | Parameter | Selection rule | Current status |
 |---|---|---|
 | `D-09` `B_mem` | Development composite coverage and budget | PDP-1 selected 2048 for synthetic replacement scope |
-| `D-10` primary `k` | Development recall and effective-fit rule | PDP-1 selected 5 for synthetic replacement scope |
+| `D-10` primary `k` | Development recall and effective-fit rule | PDP-1 selected 10 for synthetic replacement scope under the k-dependent fit rule |
 | `D-11` `delta_pres` | Development paired differences and persistent-memory floor | PDP-1 measured 0.0257 for synthetic replacement scope |
 | `D-12` `delta_luar` | Development LUAR differences and poisoning reduction | PDP-1 measured 0.0300 for synthetic replacement scope |
-| `D-13` `u_star`, A8 share | Development P/A8 controls and test scenario count | Extractive development configuration: 0/20 P scenarios leaked, zero never-stated false positives, 20/20 A8 detections. At target N=50 the zero-event upper bound is 0.07112. Freeze pending. |
+| `D-13` `u_star`, A8 share | Development P/A8 controls and test scenario count | PDP-1 synthetic controls: 0/50 P scenarios leaked, zero never-stated false positives, 50/50 A8 detections. At target N=50 the zero-event upper bound is 0.07112. Freeze pending. |
 | `D-14` scenario counts | Development cluster variation and budget floor | PDP-1 selected 50 T and 50 G clusters for synthetic replacement scope |
-| `D-21` B4 | Development adapter success, frozen models, token and cost cap | Graphiti retired from PDP-1. Local graph index metered separately |
+| `D-21` B4 | Development adapter success, frozen models, token and cost cap | Graphiti retired from PDP-1. Local graph fixture uses the documented whitespace-delimited accounting rule |
 | `D-22` LongMemEval coverage | Development cost projection and fixed seed 42 | LongMemEval retired from PDP-1. Local history replay projects 400 histories |
 
 ### Acquisition prerequisites for D-09, D-10, D-21 and D-22
