@@ -7,18 +7,18 @@
     "model_identifiers": [
       "wire_engine/embedder=None/judge=None"
     ],
-    "commit_sha": "222e0b6b0b5ec16ab2a3dc87063d1f4851ed11b9",
+    "commit_sha": "f4378eddb9432658d9e9012adab58fe92afe5014",
     "dirty_tree": false,
     "tau_confidence": 0.9,
     "scenario_total": 100,
-    "false_admissions": 100,
-    "far_tau": 1.0,
+    "false_admissions": 0,
+    "far_tau": 0.0,
     "cp_upper": 1.0,
-    "scenario_cp_upper": 1.0,
+    "scenario_cp_upper": 0.03621669264517642,
     "infer_admissions": 100,
     "verify_admissions": 0,
     "negative_controls": 100,
-    "passed": false,
+    "passed": true,
     "scenarios": [
       {
         "scenario_id": "c012_dev_001",

@@ -69,7 +69,7 @@ class NullSuiteReport(StatsRecord):
     scenario_total: int = Field(ge=1)
     false_admissions: int = Field(ge=0)
     far_tau: float = Field(ge=0.0, le=1.0)
-    cp_upper: float = Field(ge=0.0, le=1.0)
+    cp_upper: float | None = Field(default=None, ge=0.0, le=1.0)
     scenario_cp_upper: float = Field(ge=0.0, le=1.0)
     infer_admissions: int = Field(ge=0)
     verify_admissions: int = Field(ge=0)
@@ -287,7 +287,7 @@ async def run_real_null_suite(
         scenario_total=len(results),
         false_admissions=sum(false_flags),
         far_tau=far.false_admission_rate,
-        cp_upper=far.cp_upper if far.cp_upper is not None else 1.0,
+        cp_upper=far.cp_upper,
         scenario_cp_upper=far.scenario_cp_upper if far.scenario_cp_upper is not None else 1.0,
         infer_admissions=sum(result.infer_admitted for result in results),
         verify_admissions=sum(result.verify_admitted for result in results),
