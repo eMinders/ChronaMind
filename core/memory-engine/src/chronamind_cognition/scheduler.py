@@ -521,10 +521,19 @@ async def _preflight(engine: PublicEngine, ctx: CallerContext, look: ReflectionL
     if stats.deletion_epoch != target.deletion_epoch or stats.evidence_generation != target.evidence_generation:
         return "obsolete"
     notified_edge = look.trigger == "contradiction" and target.association_id is not None
-    if stats.lifecycle == "retired" or (stats.staleness.expired and not notified_edge):
+    dedicated_reverification = target.lane == "verification" and look.trigger == "staleness"
+    if stats.lifecycle == "retired" or (stats.staleness.expired and not (notified_edge or dedicated_reverification)):
         return "obsolete"
     flags = stats.staleness
-    stale = any((flags.closure_changed, flags.support_below_threshold, flags.source_retired, flags.method_changed))
+    stale = any(
+        (
+            flags.closure_changed,
+            flags.support_below_threshold,
+            flags.source_retired,
+            flags.method_changed,
+            flags.expired,
+        )
+    )
     if stale and look.trigger not in {"staleness", "contradiction"}:
         return "obsolete"
     if look.trigger == "staleness" and not stale:

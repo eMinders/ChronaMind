@@ -113,6 +113,8 @@ def test_every_block_count_uses_the_declared_lifetime_limit(n: int) -> None:
         ("explicit", "clean", "completed"),
         ("new_data", "clean", "completed"),
         ("staleness", "changed", "completed"),
+        ("staleness", "expired", "completed"),
+        ("staleness", "expired_non_verification", "obsolete"),
         ("staleness", "clean", "obsolete"),
         ("contradiction", "conflict", "completed"),
         ("contradiction", "clean", "obsolete"),
@@ -140,6 +142,8 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
 ) -> None:
     queue = ReflectionQueue(tmp_path / "queue", LIMITS)
     target = replace(TARGET, artifact_id="bobs") if scenario == "foreign" else TARGET
+    if scenario == "expired_non_verification":
+        target = replace(target, lane="inference")
     if scenario in {"underpowered", "enough_blocks"}:
         target = replace(TARGET, artifact_id="inferred-1")
     queue.enqueue(ALICE, target, trigger, BLOCKS if scenario == "enough_blocks" else BLOCKS[:2], now=0)
@@ -178,7 +182,7 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
             evidence_generation=5 if scenario == "generation" else 4,
             lifecycle="retired" if scenario == "retired" else "asserted",
             staleness=dict(
-                expired=scenario == "expired",
+                expired=scenario in {"expired", "expired_non_verification"},
                 closure_changed=scenario == "changed",
                 method_changed=False,
                 source_retired=False,
