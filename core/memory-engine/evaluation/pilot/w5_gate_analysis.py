@@ -7,7 +7,7 @@ estimand has value None and keeps its missing denominator in the report.
 """
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from statistics import mean
 from typing import Annotated, Literal
@@ -217,6 +217,27 @@ def analyze_g5(
             "candidate_far": None if upper is None else upper <= 0.05,
         }
     )
+    stratum_metrics = []
+    for (register, noise), size in sorted(stratum_sizes.items()):
+        for arm in ("P", "X-freeform"):
+            counts = Counter()
+            for (r, cell_noise, _status, candidate_arm), cell in strata.items():
+                if (r, cell_noise, candidate_arm) == (register, noise, arm):
+                    counts.update(cell)
+            denominator = counts["verified_true"] + counts["verified_false"]
+            stratum_metrics.append(
+                dict(
+                    register=register,
+                    noise=noise,
+                    arm=arm,
+                    scheduled=size,
+                    numerator=counts["verified_true"],
+                    denominator=denominator,
+                    missing=0,
+                    value=counts["verified_true"] / denominator if denominator else None,
+                )
+            )
+
     return dict(
         decision=decision,
         paired_precision=paired,
@@ -232,6 +253,7 @@ def analyze_g5(
             )
             for (r, noise), effects in sorted(stratum_pairs.items())
         ],
+        stratum_metrics=stratum_metrics,
         slot_counts=[
             dict(register=r, noise=noise, status=s, arm=a, counts=dict(counts))
             for (r, noise, s, a), counts in sorted(strata.items())
@@ -242,7 +264,13 @@ def analyze_g5(
     )
 
 
-def analyze_g5b(frozen_users: Sequence[str], records: Sequence[UArmRecord], *, sign_exchangeable: bool) -> dict:
+def analyze_g5b(
+    frozen_users: Sequence[str],
+    records: Sequence[UArmRecord],
+    *,
+    sign_exchangeable: bool,
+    trace_metrics: Mapping[tuple[str, str, str], Mapping[str, object]] | None = None,
+) -> dict:
     users = _roster(frozen_users)
     grid = {(r.user_id, r.noise, r.arm): r for r in records}
     required = {(u, n, a) for u in users for n in NOISE for a in ARMS}
@@ -255,6 +283,16 @@ def analyze_g5b(frozen_users: Sequence[str], records: Sequence[UArmRecord], *, s
     def gains(left: str, right: str, metric: str) -> dict[str, Fraction]:
         a, b = user_totals(left, metric), user_totals(right, metric)
         return {u: Fraction(a[u] - b[u], 60) for u in users}
+
+    trace_metrics = trace_metrics or {}
+
+    def ratio(numerator: int, denominator: int, *, missing: int = 0) -> dict:
+        return dict(
+            numerator=numerator,
+            denominator=denominator,
+            missing=missing,
+            value=numerator / denominator if denominator else None,
+        )
 
     components = {
         key: _contrast(gains("P-10", arm, metric), 60, test=True)
@@ -323,6 +361,52 @@ def analyze_g5b(frozen_users: Sequence[str], records: Sequence[UArmRecord], *, s
         key = f"{left}/{right}"
         frontier[key] = dict(mean_exposure_gain=exposure, utility=utility)
         conditions[f"UM10/{key}"] = exposure > 0 and utility["interval"]["low"] > 0
+    unavailable_metric = {"numerator": None, "denominator": None, "missing": 1, "value": None}
+    per_noise = {}
+    for noise in NOISE:
+        per_noise[noise] = {}
+        for u in users:
+            for arm in ARMS:
+                row = grid[u, noise, arm]
+                emitted = 20 - row.recommendation_abstentions
+                key = (u, noise, arm)
+                supplied = trace_metrics.get(key, {})
+                metrics = {
+                    "UM1": supplied.get("UM1", unavailable_metric),
+                    "UM2": supplied.get("UM2", unavailable_metric),
+                    "UM3": supplied.get("UM3", unavailable_metric),
+                    "UM4": ratio(
+                        row.stale_actions,
+                        row.personalizing_actions,
+                        missing=int(row.personalizing_actions == 0),
+                    ),
+                    "UM5": ratio(row.form_correct, row.form_scheduled),
+                    "UM5_conditional": supplied.get("UM5_conditional", unavailable_metric),
+                    "UM6": ratio(row.accepted, row.recommendation_scheduled),
+                    "UM6_conditional": ratio(row.accepted, emitted, missing=int(emitted == 0)),
+                    "UM7": ratio(row.support_correct, row.support_scheduled),
+                    "UM8": ratio(
+                        int(any(row.reflection_rederived)),
+                        int(row.dissent_targeted),
+                        missing=int(not row.dissent_targeted),
+                    ),
+                    "UM9": supplied.get("UM9", unavailable_metric),
+                    "UM10": {
+                        "numerator": None,
+                        "denominator": None,
+                        "missing": int("UM10" not in supplied),
+                        "value": None,
+                        "frontier": supplied.get("UM10", []),
+                    },
+                }
+                per_noise[noise][f"{u}/{arm}"] = metrics
+
+    prefix_curves = []
+    for (user, noise, arm), supplied in sorted(trace_metrics.items()):
+        frontier_points = supplied.get("UM10")
+        if isinstance(frontier_points, list):
+            prefix_curves.append(dict(user=user, noise=noise, arm=arm, points=frontier_points))
+
     return dict(
         decision=_decision(conditions),
         components=components,
@@ -357,4 +441,7 @@ def analyze_g5b(frozen_users: Sequence[str], records: Sequence[UArmRecord], *, s
             for a in ("P-0", "P-5", "P-10")
         ],
         diversity=diversity,
+        per_noise_metrics=per_noise,
+        prefix_curves=prefix_curves,
+        unavailable_metrics=[] if trace_metrics else ["UM1", "UM2", "UM3", "UM5_conditional", "UM9", "UM10_prefix"],
     )
