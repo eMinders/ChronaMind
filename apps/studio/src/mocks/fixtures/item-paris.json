@@ -1,0 +1,21 @@
+{
+  "bound": null,
+  "channel": "facts",
+  "conflict_sides": [],
+  "content": "I moved to Paris last week",
+  "id": "v_demo_paris",
+  "kind": "claim",
+  "label": null,
+  "lifecycle": "asserted",
+  "sources": [
+    {
+      "derivation_type": "evidence",
+      "readable": true,
+      "ref": "app://session/demo-session",
+      "source_type": "turn"
+    }
+  ],
+  "support_summary": "",
+  "verification": "none",
+  "request_id": "00000000-0000-4000-8000-000000000001"
+}

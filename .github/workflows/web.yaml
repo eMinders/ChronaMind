@@ -1,7 +1,8 @@
 name: Web
 
-# apps/studio/ (the demo interface): type check, lint, format check and unit tests. No path filter: a skipped workflow never
-# reports, and a check that never reports cannot be made required later.
+# apps/studio/ (the demo interface): type check, lint, format check and unit tests; the API types against the app's OpenAPI
+# document; and the demo spec (journeys J1-J5) against the recorded-rehearsal mock build, with no backend and no LLM
+# (CI-03). No path filter: a skipped workflow never reports, and a check that never reports cannot be made required later.
 
 on:
   pull_request:
@@ -19,7 +20,8 @@ concurrency:
 jobs:
   web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # measured on PR #344: 1 min 54 s end to end (Chromium install and the mock demo run included); 15 leaves room
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: apps/studio
@@ -36,3 +38,20 @@ jobs:
         run: npm ci
       - name: npm run check (typecheck, lint, format, unit tests)
         run: npm run check
+      - name: API types match apps/api/docs/api/openapi.json
+        run: |
+          npm run gen:api
+          git diff --exit-code src/api/schema.d.ts
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Mock build and the demo spec against it (no backend, no LLM)
+        run: |
+          npm run build:mock
+          npm run e2e:mock
+      - name: Keep the Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-test-results
+          path: apps/studio/test-results/
+          retention-days: 7

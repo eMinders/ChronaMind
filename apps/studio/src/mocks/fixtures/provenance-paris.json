@@ -1,0 +1,17 @@
+{
+  "id": "v_demo_paris",
+  "depth": 1,
+  "depth_limited": false,
+  "request_id": "00000000-0000-4000-8000-000000000001",
+  "edges": [
+    {
+      "depth": 1,
+      "source": {
+        "derivation_type": "evidence",
+        "readable": true,
+        "ref": "app://session/demo-session",
+        "source_type": "turn"
+      }
+    }
+  ]
+}
