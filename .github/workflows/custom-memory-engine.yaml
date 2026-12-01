@@ -217,6 +217,7 @@ jobs:
           tests/test_boundaries.py
           tests/test_admission_and_dependence.py
           tests/test_cognition_candidates.py
+          tests/test_relation_predicate.py
           tests/test_chronamind_cognition.py
           tests/test_cost_accounting.py
           tests/test_verification_handler.py
