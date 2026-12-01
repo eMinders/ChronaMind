@@ -1,0 +1,265 @@
+"""Invented-only boundary tests for the signed publisher command."""
+
+import subprocess
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from pydantic import ValidationError
+
+from evaluation.harness.config import canonical_json
+from evaluation.pilot import w5_publisher as publisher
+from evaluation.pilot.tests.test_w5_release_package import _package, _sign
+from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
+from evaluation.pilot.w5_release_package import (
+    EnrollmentMetadata,
+    ReleaseMetadata,
+    _custody_bytes,
+    _owner_bytes,
+    _review_bytes,
+    verify_release_package,
+)
+
+
+def config(root: Path) -> publisher.PublisherConfig:
+    db = dict(host="db.invalid", port=5432, database="engine", login="engine_login")
+    method = dict(id="invented", version="1", params_hash="a" * 64)
+    return publisher.PublisherConfig.model_validate(
+        dict(
+            version=1,
+            adapter="u-public-v1",
+            edition="invented",
+            custody_authority="https://custody.invalid/",
+            custody=dict(db, database="custody", login="publisher"),
+            engine=db,
+            engine_schema="engine",
+            engine_role="runtime",
+            provider="invented",
+            endpoints=("https://model.invalid/",),
+            ca_sha256="b" * 64,
+            queue_directory=str(root),
+            roster=("u2", "u1"),
+            methods=dict(form=method, option=method, probe=method),
+            max_public_calls_per_arm=1000,
+            max_seconds_per_arm=60,
+            max_provider_calls=0,
+        )
+    )
+
+
+def public(cfg: publisher.PublisherConfig) -> dict:
+    base = datetime(2020, 1, 1, tzinfo=UTC)
+
+    def event(key: str, i: int) -> dict:
+        return dict(key=key, time=(base + timedelta(days=i)).isoformat(), text="Invented visible utterance.")
+
+    histories = [
+        dict(discovery=[event(f"d{i}", 0)], held_out=[event(f"h{i}", 1)], controls=[event(f"c{i}", 2)])
+        for i in range(2)
+    ]
+    turns = [event(f"t{i}", 10 + i) for i in range(40)]
+    return dict(
+        version=1,
+        suite="U",
+        edition=cfg.edition,
+        conditions=[dict(cluster=u, noise=n, history=histories, turns=turns) for u in cfg.roster for n in NOISE],
+    )
+
+
+def enrollment(cfg: publisher.PublisherConfig) -> EnrollmentMetadata:
+    count, grid = publisher.grid_binding(cfg)
+    now = datetime.now(UTC)
+    return EnrollmentMetadata.model_validate(
+        dict(
+            split_gate_sha256="1" * 64,
+            suite="U",
+            edition=cfg.edition,
+            package_sha256="2" * 64,
+            public_sha256="3" * 64,
+            sealed_sha256="4" * 64,
+            grid_count=count,
+            grid_sha256=grid,
+            publisher_login=cfg.custody.login,
+            scorer_login="separate",
+            opens_at=now - timedelta(hours=1),
+            closes_at=now + timedelta(hours=1),
+            provider=cfg.provider,
+            endpoints=cfg.endpoints,
+            custody_authority=cfg.custody_authority,
+            immutable_revision="5" * 40,
+        )
+    )
+
+
+def test_public_grid_matches_signed_order_and_scorer_ids(tmp_path, monkeypatch) -> None:
+    from evaluation.pilot.w5_sealed_scorer import decision_id
+
+    cfg = config(tmp_path)
+    e = enrollment(cfg)
+    binding = publisher.PartitionBinding(e.suite, e.edition, e.package_sha256, e.public_sha256, e.sealed_sha256)
+    adapter = AsyncMock(return_value=[None] * 68)
+    monkeypatch.setattr(publisher, "execute", adapter)
+    rows = list(publisher.predictions(canonical_json(public(cfg)), cfg, {}, e.package_sha256, e.closes_at))
+    ids = [decision_id(binding, u, n, a, i) for u in cfg.roster for n in NOISE for a in ARMS for i in range(20, 88)]
+    assert adapter.await_count == len(cfg.roster) * len(NOISE) * len(ARMS)
+    assert [r["id"] for r in rows] == ids
+    assert len(rows) == e.grid_count
+    assert (
+        sha256(b"".join(str(len(i.encode())).encode() + b":" + i.encode() for i in ids)).hexdigest() == e.grid_sha256
+    )
+
+
+@pytest.mark.parametrize(
+    "alteration",
+    ("reordered", "missing", "extra", "gold", "precomputed", "different_edition", "duplicate_key", "future_history"),
+)
+def test_public_schema_and_roster_are_checked_before_execution(tmp_path, monkeypatch, alteration) -> None:
+    cfg = config(tmp_path)
+    payload = public(cfg)
+    conditions = payload["conditions"]
+    if alteration == "reordered":
+        conditions.reverse()
+    elif alteration == "missing":
+        conditions.pop()
+    elif alteration == "extra":
+        conditions.append(conditions[0])
+    elif alteration == "gold":
+        conditions[0]["turns"][0]["preferred_action"] = "invented"
+    elif alteration == "precomputed":
+        conditions[0]["decisions"] = []
+    elif alteration == "different_edition":
+        payload["edition"] = "other"
+    elif alteration == "duplicate_key":
+        conditions[0]["turns"][0]["key"] = "h0"
+    else:
+        conditions[0]["history"][0]["controls"][0]["time"] = "2030-01-01T00:00:00Z"
+    adapter = AsyncMock()
+    monkeypatch.setattr(publisher, "execute", adapter)
+    with pytest.raises((ValueError, ValidationError)):
+        list(publisher.predictions(canonical_json(payload), cfg, {}, "2" * 64, enrollment(cfg).closes_at))
+    adapter.assert_not_awaited()
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_engine_call_budget_counts_failures_and_refuses_another_principal() -> None:
+    engine = Mock(call=AsyncMock(side_effect=ValueError("engine failure")))
+    limited = publisher.LimitedEngine(engine, "one", 1, Mock())
+    with pytest.raises(ValueError, match="arm_budget_or_principal_violation"):
+        await limited.call(Mock(principal="other"), "query", {})
+    engine.call.assert_not_awaited()
+    with pytest.raises(ValueError, match="engine failure"):
+        await limited.call(Mock(principal="one"), "query", {})
+    with pytest.raises(ValueError, match="arm_budget_or_principal_violation"):
+        await limited.call(Mock(principal="one"), "query", {})
+    engine.call.assert_awaited_once()
+
+
+def test_publisher_accepts_config_from_the_signed_revision(tmp_path) -> None:
+    metadata, trust, payload = _package(tmp_path)
+    repo = tmp_path / "repo"
+    signed = ReleaseMetadata.model_validate_json(metadata.read_bytes())
+    suite = next(s for s in payload.suites if s.suite == "U")
+    ca = b"invented CA bytes"
+    (trust / "postgres-ca.pem").write_bytes(ca)
+    fixture = config(tmp_path)
+    cfg = fixture.model_copy(
+        update=dict(
+            edition=suite.edition,
+            custody_authority=payload.custody_authority,
+            provider=payload.provider,
+            endpoints=payload.endpoints,
+            ca_sha256=sha256(ca).hexdigest(),
+            custody=fixture.custody.model_copy(update={"login": suite.publisher_login}),
+        )
+    )
+    count, grid = publisher.grid_binding(cfg)
+    raw = cfg.model_dump_json().encode()
+    (repo / "config.txt").write_bytes(raw)
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+    git("add", "config.txt")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Bind publisher config")
+    for artifact in (payload.protocol, payload.config, payload.freeze, payload.scorer):
+        git("tag", "-f", artifact.tag)
+    payload = payload.model_copy(
+        update=dict(
+            immutable_revision=git("rev-parse", "HEAD"),
+            config=payload.config.model_copy(update={"sha256": sha256(raw).hexdigest()}),
+            suites=tuple(
+                s.model_copy(update={"grid_count": count, "grid_sha256": grid}) if s.suite == "U" else s
+                for s in payload.suites
+            ),
+        )
+    )
+    for s in payload.suites:
+        _sign(_custody_bytes(payload, s), str(trust / "custodian"), tmp_path / f"{s.suite}.custodian.sig")
+    for review in signed.reviewers:
+        _sign(_review_bytes(payload, review), str(trust / review.identity), tmp_path / review.signature_path)
+    for owner in signed.owner_authorizations:
+        _sign(_owner_bytes(payload, owner), str(trust / "project_owner"), tmp_path / owner.signature_path)
+    digest = sha256(canonical_json(payload.model_dump(mode="json"))).hexdigest()
+    metadata.write_text(signed.model_copy(update=dict(payload=payload, package_sha256=digest)).model_dump_json())
+    (verified,) = verify_release_package(metadata, trust, repo, selected_suite="U")
+    assert publisher.load_config(metadata, trust, repo, verified) == cfg
+    (trust / "postgres-ca.pem").write_bytes(ca + b"changed")
+    with pytest.raises(ValueError, match="publisher_envelope_mismatch"):
+        publisher.load_config(metadata, trust, repo, verified)
+
+
+def test_config_bytes_must_still_match_the_verified_artifact(tmp_path) -> None:
+    metadata, trust, _ = _package(tmp_path)
+    repo = tmp_path / "repo"
+    (e,) = verify_release_package(metadata, trust, repo, selected_suite="U")
+    (repo / "config.txt").write_bytes(config(tmp_path).model_dump_json().encode())
+    with pytest.raises(ValueError, match="verified_config_changed"):
+        publisher.load_config(metadata, trust, repo, e)
+
+
+@pytest.mark.parametrize("case", ("ok", "wrong_confirmation", "expired", "P"))
+def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeypatch, case) -> None:
+    cfg = config(tmp_path)
+    e = enrollment(cfg)
+    if case == "expired":
+        e = e.model_copy(update={"closes_at": datetime.now(UTC) - timedelta(seconds=1)})
+    verifier = Mock(return_value=(e,))
+    connect = Mock(return_value=nullcontext("publisher connection"))
+    claim = Mock(return_value="9" * 64)
+    for k in tuple(publisher.os.environ):
+        if k.startswith("PG"):
+            monkeypatch.delenv(k)
+    for k, v in [
+        ("W5_PUBLISHER_TRUST_ROOT", str(tmp_path)),
+        ("W5_ENGINE_PASSWORD", "invented"),
+        ("W5_PUBLISHER_PASSWORD", "invented"),
+    ]:
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(publisher, "verify_release_package", verifier)
+    monkeypatch.setattr(publisher, "load_config", Mock(return_value=cfg))
+    monkeypatch.setattr(publisher.psycopg, "connect", connect)
+    monkeypatch.setattr(publisher, "run_publisher", claim)
+    suite = "P" if case == "P" else "U"
+    args = [
+        "metadata",
+        "--suite",
+        suite,
+        "--edition",
+        e.edition,
+        "--confirm-package",
+        "bad" if case == "wrong_confirmation" else e.package_sha256,
+    ]
+    if case == "ok":
+        assert publisher.main(args) == 0
+        claim.assert_called_once()
+        assert connect.call_args.kwargs["user"] == e.publisher_login
+        assert verifier.call_args.kwargs == {"selected_suite": "U"}
+    else:
+        with pytest.raises(SystemExit):
+            publisher.main(args)
+        connect.assert_not_called()
+        claim.assert_not_called()
