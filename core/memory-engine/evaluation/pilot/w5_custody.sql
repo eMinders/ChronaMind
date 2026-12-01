@@ -17,6 +17,8 @@ CREATE TABLE w5_pilot.edition (
     closes_at timestamptz NOT NULL CHECK (closes_at > opens_at),
     public_partition bytea NOT NULL,
     sealed_partition bytea NOT NULL,
+    grid_count integer NOT NULL CHECK (grid_count > 0),
+    grid_sha256 bytea NOT NULL CHECK (octet_length(grid_sha256) = 32),
     PRIMARY KEY (suite, edition)
 );
 -- Distinct opaque decision IDs in signed prediction order, including arm and budget.
@@ -57,9 +59,15 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE issued uuid;
 BEGIN
     INSERT INTO w5_pilot.attempt(suite, edition)
-    SELECT suite, edition FROM w5_pilot.edition
-    WHERE suite = s AND edition = e AND package_sha256 = package AND publisher = session_user
+    SELECT ed.suite, ed.edition FROM w5_pilot.edition ed
+    WHERE ed.suite = s AND ed.edition = e AND package_sha256 = package AND publisher = session_user
       AND clock_timestamp() BETWEEN opens_at AND closes_at
+      AND EXISTS (
+          SELECT 1 FROM w5_pilot.slot slot WHERE slot.suite = s AND slot.edition = e
+          HAVING count(*) = ed.grid_count AND max(slot.ordinal) = ed.grid_count AND
+              sha256(convert_to(string_agg(octet_length(convert_to(slot.decision_id,'UTF8'))::text || ':' ||
+                  slot.decision_id, '' ORDER BY slot.ordinal), 'UTF8')) = ed.grid_sha256
+      )
     ON CONFLICT DO NOTHING RETURNING token INTO issued;
     IF issued IS NULL THEN RAISE EXCEPTION 'claim_unavailable'; END IF;
     RETURN issued;

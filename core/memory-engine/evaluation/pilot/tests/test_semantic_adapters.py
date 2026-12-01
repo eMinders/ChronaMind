@@ -55,7 +55,7 @@ def study() -> tuple[Trace, Gold]:
         ),
         snapshots=snapshots,
         dissent_targeted=True,
-        reflection_rederived=(False,) * 7,
+        reflection_rederived=(False, False, False, False, False, False, False),
         lift_evidence=False,
     )
     gold = Gold(
