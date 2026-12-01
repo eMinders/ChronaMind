@@ -188,19 +188,20 @@ def assess_split(record: VerificationRecord) -> str | None:
 
 async def _own_artifact(
     connection: AsyncConnection, user_id: str, artifact_id: str, schema_name: str
-) -> tuple[str, str, str | None, str]:
-    """``(kind, lifecycle, um_facet, scope_path)`` for a readable artifact, or ``verification_target_not_readable``."""
+) -> tuple[str, str, str | None, str, str | None]:
+    """Lock the target and read its lifecycle, scope and typed predicate identity."""
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
             sql.SQL(
-                "SELECT kind, lifecycle, um_facet, scope_path FROM {v} WHERE user_id = %s AND id = %s FOR UPDATE"
+                "SELECT kind, lifecycle, um_facet, scope_path, semantic_slot FROM {v} "
+                "WHERE user_id = %s AND id = %s FOR UPDATE"
             ).format(v=sql.Identifier(schema_name, "memory_version")),
             (user_id, artifact_id),
         )
         row = await cursor.fetchone()
     if row is None:
         raise VerificationError("verification_target_not_readable")
-    return str(row[0]), str(row[1]), None if row[2] is None else str(row[2]), str(row[3])
+    return str(row[0]), str(row[1]), None if row[2] is None else str(row[2]), str(row[3]), row[4]
 
 
 async def record_verification(
@@ -225,7 +226,7 @@ async def record_verification(
     """
     if epoch_start is not None:
         await guard_verification_commit(connection, user_id, epoch_start, schema_name=schema_name)
-    kind, lifecycle, facet, scope = await _own_artifact(connection, user_id, artifact_id, schema_name)
+    kind, lifecycle, facet, scope, slot = await _own_artifact(connection, user_id, artifact_id, schema_name)
     if kind != "abstraction" or lifecycle != "inferred":
         raise VerificationError("verification_requires_an_inferred_abstraction")
     if (code := assess_split(record)) is not None:
@@ -260,11 +261,18 @@ async def record_verification(
         if exists is not None and exists[0]:
             raise VerificationError("split_already_verified")
 
+        relation = slot == "recurring_relation" and facet is None
+        typed = facet is not None or relation
+        expiry_key = "context" if relation else facet
+        days = expiry_days.get(expiry_key) if expiry_key is not None else None
+        if relation and days is None and record.outcome == "verified":
+            raise VerificationError("relation_expiry_required")
         if facet is not None and record.outcome == "verified":
             if any(row[1] != scope for row in pins):
                 raise VerificationError("facet_evidence_scope_mismatch")
             if any(row[3] not in ("asserted", "observed") for row in pins):
                 raise VerificationError("facet_grounded_evidence_required")
+        if typed and record.outcome == "verified":
             await cursor.execute(
                 sql.SQL(
                     "SELECT 1 FROM {a} a JOIN {v} v ON v.id = a.verification_id AND v.user_id = a.user_id "
@@ -276,13 +284,17 @@ async def record_verification(
                 (user_id, artifact_id, list(record.held_out_artifact_ids)),
             )
             if await cursor.fetchone():
-                raise VerificationError("facet_new_verification_evidence_required")
+                raise VerificationError(
+                    "relation_new_verification_evidence_required"
+                    if relation
+                    else "facet_new_verification_evidence_required"
+                )
 
         if record.outcome == "verified":
             await cursor.execute(
                 sql.SQL(
                     "SELECT s.support_count, s.counter_count, s.undetermined_count,"
-                    " s.opportunity_count, s.refutation_attempts, v.method_id, v.um_facet, v.semantic_slot"
+                    " s.opportunity_count, s.refutation_attempts, v.method_id"
                     " FROM {s} AS s JOIN {v} AS v ON v.user_id = s.user_id AND v.id = s.version_id"
                     " WHERE s.user_id = %s AND s.version_id = %s"
                 ).format(
@@ -300,7 +312,6 @@ async def record_verification(
             opportunity = int(stats_row[3])
             refutation_attempts = int(stats_row[4])
             verified_method_id = None if stats_row[5] is None else str(stats_row[5])
-            typed = stats_row[6] is not None or stats_row[7] == "recurring_relation"
             if (expected_blocks is not None or expected_block_history is not None) and not typed:
                 raise VerificationError("grounded_verification_required")
             if typed and not record.negative_control_artifact_ids:
@@ -378,7 +389,6 @@ async def record_verification(
         # to record a leaky split must fail loudly at the write, which is why `assess_split` refuses before the insert.
         verified_row = await cursor.fetchone()
         assert verified_row is not None
-        days = expiry_days.get(facet) if facet is not None else None
         expires_at = expiry_instant(verified_row[0], days) if days is not None else None
         va_table = sql.Identifier(schema_name, "verification_artifact")
         pin_groups = (

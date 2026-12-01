@@ -365,6 +365,8 @@ unreadable pinned artifact).
 
 Typed W5 promotions additionally require separate `negative_control_artifact_ids`. The engine validates the three sets against actual source turns, groups held-out outcomes by UTC calendar week, and checks majority accuracy and whole-week permutations. The scheduler supplies its persisted job cap as a conservative family size and binds the completed and failed counts for the scheduled look. These context preconditions are internal to the trusted runner. The caller cannot lower them in the verification mapping. Migration 37 preserves control pins, which `stats` exposes under `verified_negative_control_ids`.
 
+A verified recurring relation uses the profile’s `context` expiry window (14 days by default), measured from `verified_on`. Its `um_facet` remains unset. `get` and `query` render the bounded fact until expiry, then return it to hypotheses. Renewal requires fresh held-out witnesses. A pre-existing relation with no recorded expiry needs a new verification to acquire a renderable bound.
+
 **`refute(ctx, artifact_id, counter_evidence: SourceRef[], reason) → Receipt`**
 Moves an inferred artifact to `contested` (grounded counter-evidence) or `retired` (refuted). Evidence is
 required. Persisted refutation reason codes are `counter_observed`, `counter_evidence`, `contradicted_by_observation`, `contradiction_watcher`, and `other_refutation`. Other valid input codes map to `other_refutation` before auditing. It is the only Tier B way to change an inferred artifact's lifecycle. *Errors:* `precondition_failed`,

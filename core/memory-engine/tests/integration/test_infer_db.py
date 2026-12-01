@@ -203,6 +203,8 @@ async def test_public_engine_admits_a_recurring_relation_with_more_than_thirty_t
     async with world(database) as (conn, engine, _schema):
         wire(engine)
         ref = await method(engine)
+        # Use the transaction clock for current reads of newly recorded evidence.
+        await conn.execute("SELECT set_config('app.clock', '', false)")
         predicate = RelationPredicate(context="planning", outcome="I use bullets")
         sources: list[str] = []
         for index in range(33):
@@ -300,6 +302,15 @@ async def test_public_engine_admits_a_recurring_relation_with_more_than_thirty_t
             },
         )
         assert rejected == Rejected("relation_source_mismatch")
+        # The public budget counts raw identifiers before repeated sources collapse into one edge.
+        args = infer_args(
+            ref, [sources[0]] * 257, scope="/u/alice/", predicate=predicate.model_dump(), statement=predicate.statement
+        )
+        error = await forbidden(engine, agent("alice"), "infer", args)
+        assert (error.code, error.detail) == ("validation_error", "too_many_sources")
+        assert await engine.call(agent("alice"), "infer", {**args, "sources": [sources[0]] * 256}) == Rejected(
+            "insufficient_evidence"
+        )
         assert await rows(conn, "SELECT count(*) FROM memory_version WHERE kind='abstraction'") == [(1,)]
 
 
