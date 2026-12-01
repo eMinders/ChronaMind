@@ -159,6 +159,7 @@ jobs:
           tests/integration/test_type_completeness.py::test_refute_recovers_a_revision_and_retires_the_refuted_artifact
           tests/integration/test_type_completeness.py::test_dissent_sticks_and_blocks_public_infer_until_lifted
           tests/integration/test_w5_public_personalization_db.py
+          tests/integration/test_w5_user_publisher_db.py
           tests/integration/test_cognition_candidates_db.py
           tests/integration/test_cognition_pipeline_db.py
           tests/integration/test_facet_ledger_db.py
