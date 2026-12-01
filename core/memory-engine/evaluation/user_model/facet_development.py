@@ -23,7 +23,6 @@ from evaluation.user_model.metrics import (
     personalization_utility,
     post_change_accuracy,
     score_user_model,
-    stale_harm_rate,
 )
 
 type Level = Literal["consistent", "inconsistent", "evolving"]
@@ -111,9 +110,6 @@ def synthetic_development(level: Level) -> DevelopmentReport:
     for score in score_user_model(truth, trace).scores:
         if score.metric_id not in ("UM1", "UM2", "UM3", "UM4", "UM9", "UM10"):
             continue
-        if score.metric_id == "UM4":
-            # The denominator in USER_MODEL §5.2 is personalized actions only.
-            score = score.model_copy(update={"value": stale_harm_rate([d for d in decisions if d.personalized])})
         if switch is None and score.metric_id in ("UM3", "UM9"):
             score = score.model_copy(update={"value": None})
         scores.append(score)
