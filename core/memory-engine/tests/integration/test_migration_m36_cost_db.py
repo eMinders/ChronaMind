@@ -89,6 +89,7 @@ async def test_rollback_guards_nonempty_ledger_and_restores_previous_catalog(dat
     config, schema = database
     rollback = cast(LiteralString, rollback_sql(from_version=36, to_version=35))
     async with connect(database) as conn:
+        await conn.execute(cast(LiteralString, rollback_sql(from_version=37, to_version=36)), prepare=False)
         ledger = CostLedger(conn, schema_name=schema)
         await ledger.record("u1", CostEvent("op", "key", "verify", "local", "model", "config", 1, "failure"))
         with pytest.raises(RaiseException, match="rollback_would_discard"):

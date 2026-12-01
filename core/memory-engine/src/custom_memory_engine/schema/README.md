@@ -40,6 +40,7 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` Â
 | `034_restore_identity_witness.sql` | Migration 34 (`T-49`, `V2-D128`): the reconciliation identity gains the witnesses a restore that keeps the relation cannot fake -- the row's own `xmin`, the row count it saw, the cluster timeline -- plus `reconciled_by`/`restored_mode`; the primary key goes so a restored copy can land its own row |
 | `035_fail_closed_provenance.sql` | Migration 35 (`INV-1`): replaces migration 22's NULL-sensitive archived provenance exemption so only explicit `retired`/`source_deleted` tombstones bypass the evidence-or-derivation requirement |
 | `036_cost_accounting.sql` | Migration 36 (`C-027`, #328): durable, tenant-scoped, content-free provider-attempt accounting with bounded dimensions, idempotency and RLS |
+| `037_negative_control_pins.sql` | Migration 37 extends verification provenance to negative-control artifacts. The existing primary key prevents sharing artifacts between roles. Rollback refuses while any negative-control pins remain. |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 

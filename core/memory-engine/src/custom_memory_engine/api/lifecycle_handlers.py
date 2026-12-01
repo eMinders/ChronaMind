@@ -435,6 +435,9 @@ def _verification_record(raw: object) -> VerificationRecord:
             outcome=raw.get("outcome"),  # type: ignore[arg-type]
             support_artifact_ids=support_ids,
             held_out_artifact_ids=held_out_ids,
+            negative_control_artifact_ids=_artifact_pin_ids(
+                raw.get("negative_control_artifact_ids"), "negative_control_artifact_ids"
+            ),
             negative_control_clean=negative_control_clean,  # type: ignore[arg-type]
             effective_opportunity=effective_opportunity,  # type: ignore[arg-type]
         )

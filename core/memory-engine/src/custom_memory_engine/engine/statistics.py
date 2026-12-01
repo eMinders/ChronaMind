@@ -79,6 +79,7 @@ class ArtifactStats:
     pinning_label: str | None = None
     verified_support_ids: tuple[str, ...] = ()
     verified_held_out_ids: tuple[str, ...] = ()
+    verified_negative_control_ids: tuple[str, ...] = ()
     #: Principal's deletion watermark in the snapshot containing the ledger row.
     deletion_epoch: int = 0
 
@@ -257,6 +258,7 @@ async def _verification(
     str | None,
     tuple[str, ...],
     tuple[str, ...],
+    tuple[str, ...],
 ]:
     """The newest verification record and its pinned support/held-out artifact ids."""
     del user_id
@@ -271,7 +273,7 @@ async def _verification(
         )
         row = await cursor.fetchone()
         if row is None:
-            return None, None, None, None, None, None, (), ()
+            return None, None, None, None, None, None, (), (), ()
         verification_id = str(row[0])
         pinning_status = None if row[5] is None else str(row[5])
         await cursor.execute(
@@ -292,6 +294,7 @@ async def _verification(
         _pinning_label(pinning_status),
         support_pinned,
         held_out_pinned,
+        tuple(sorted(str(r[1]) for r in va_rows if r[0] == "negative_control")),
     )
 
 
@@ -328,6 +331,7 @@ async def read_stats(
         pinning_lbl,
         verified_sup,
         verified_held,
+        verified_controls,
     ) = await _verification(connection, user_id, artifact_id, schema_name)
     support_ids = await _support_ids(connection, user_id, artifact_id, schema_name)
     counter_ids = await _counter_ids(connection, user_id, artifact_id, schema_name)
@@ -368,6 +372,7 @@ async def read_stats(
         pinning_label=pinning_lbl,
         verified_support_ids=verified_sup,
         verified_held_out_ids=verified_held,
+        verified_negative_control_ids=verified_controls,
         deletion_epoch=int(row[16]),  # type: ignore[arg-type]
     )
 

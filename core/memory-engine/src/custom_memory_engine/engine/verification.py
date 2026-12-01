@@ -120,6 +120,7 @@ class VerificationRecord:
     effective_opportunity: int | None = None
     tau_confidence: float = DEFAULT_TAU_CONFIDENCE
     tau_coverage: float = DEFAULT_TAU_COVERAGE
+    negative_control_artifact_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("held_out_split_id", "negative_control_slice_id", "support_context_key", "held_out_context_key"):
@@ -135,6 +136,11 @@ class VerificationRecord:
         )
         object.__setattr__(
             self, "held_out_artifact_ids", _validate_artifact_tuple(self.held_out_artifact_ids, "held_out")
+        )
+        object.__setattr__(
+            self,
+            "negative_control_artifact_ids",
+            _validate_artifact_tuple(self.negative_control_artifact_ids, "negative_control"),
         )
         if not isinstance(self.negative_control_clean, bool):
             raise VerificationError("negative_control_clean_invalid")
@@ -170,6 +176,10 @@ def assess_split(record: VerificationRecord) -> str | None:
         return "held_out_artifacts_required"
     if set(record.support_artifact_ids) & set(record.held_out_artifact_ids):
         return "split_artifacts_overlap"
+    if set(record.negative_control_artifact_ids).intersection(
+        (*record.support_artifact_ids, *record.held_out_artifact_ids)
+    ):
+        return "control_artifacts_overlap"
     return None
 
 
@@ -214,7 +224,7 @@ async def record_verification(
     if (code := assess_split(record)) is not None:
         raise VerificationError(code)
 
-    pinned_ids = tuple(dict.fromkeys((*record.support_artifact_ids, *record.held_out_artifact_ids)))
+    pinned_ids = (*record.support_artifact_ids, *record.held_out_artifact_ids, *record.negative_control_artifact_ids)
     verification_id = f"ver-{uuid4().hex}"
     admitted_confidence: float | None = None
     verified_method_id: str | None = None
@@ -248,7 +258,7 @@ async def record_verification(
             await cursor.execute(
                 sql.SQL(
                     "SELECT s.support_count, s.counter_count, s.undetermined_count,"
-                    " s.opportunity_count, s.refutation_attempts, v.method_id"
+                    " s.opportunity_count, s.refutation_attempts, v.method_id, v.um_facet, v.semantic_slot"
                     " FROM {s} AS s JOIN {v} AS v ON v.user_id = s.user_id AND v.id = s.version_id"
                     " WHERE s.user_id = %s AND s.version_id = %s"
                 ).format(
@@ -266,6 +276,9 @@ async def record_verification(
             opportunity = int(stats_row[3])
             refutation_attempts = int(stats_row[4])
             verified_method_id = None if stats_row[5] is None else str(stats_row[5])
+            typed = stats_row[6] is not None or stats_row[7] == "recurring_relation"
+            if typed and not record.negative_control_artifact_ids:
+                raise VerificationError("negative_control_artifacts_required")
             try:
                 assessment = assess_soundness_admission(
                     Ledger(support=support, counter=counter, undetermined=undetermined),
@@ -322,6 +335,7 @@ async def record_verification(
         for role, artifact_group in (
             ("support", record.support_artifact_ids),
             ("held_out", record.held_out_artifact_ids),
+            ("negative_control", record.negative_control_artifact_ids),
         ):
             for pinned_artifact_id in artifact_group:
                 await cursor.execute(

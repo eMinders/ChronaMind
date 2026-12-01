@@ -165,6 +165,8 @@ jobs:
           tests/integration/test_facet_ledger_db.py
           tests/integration/test_dissent_development_db.py
           tests/integration/test_refutation_workflow_db.py
+          tests/integration/test_migration_m36_cost_db.py
+          tests/integration/test_migration_m37_negative_control_pins_db.py
           tests/integration/test_reflection_scheduler_db.py
           tests/integration/test_scheduled_deletion_fence_db.py
           tests/integration/test_slow_lane_concurrency_db.py
