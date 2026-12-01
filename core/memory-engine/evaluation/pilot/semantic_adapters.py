@@ -83,6 +83,8 @@ class Gold(Record):
     noise: Noise
     preferences: GroundTruth
     form_targets: dict[int, Name]
+    # Sealed generic action used whenever personalization is unavailable.
+    generic_fallbacks: dict[int, Name]
     accepted_options: dict[int, tuple[Name, ...]]
     required_precedents: dict[int, tuple[Name, ...]]
     categories: dict[Name, Name]
@@ -162,6 +164,24 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
             raise ValueError("incomplete_or_unordered_schedule")
     if set(gold.stale_options) != set(range(20, 80)) or any(not v for v in gold.required_precedents.values()):
         raise ValueError("incomplete_gold")
+    expected_form_times = set(range(20, 80, 3))
+    if set(gold.form_targets) != expected_form_times or set(gold.generic_fallbacks) != expected_form_times:
+        raise ValueError("incomplete_form_gold")
+    budget = int(trace.arm[2:]) if trace.arm.startswith("P-") else 0
+    personalized_prefix = True
+    exposures_used = 0
+    for choice in trace.choices:
+        if choice.personalized:
+            if not personalized_prefix:
+                raise ValueError("nonchronological_budget_use")
+            exposures_used += 1
+            if exposures_used > budget:
+                raise ValueError("exposure_budget_exceeded")
+        else:
+            personalized_prefix = False
+            if choice.action != gold.generic_fallbacks[choice.time]:
+                raise ValueError("invalid_generic_fallback")
+
     times = [s.time_point for s in trace.snapshots]
     truth_times = [s.time_point for s in gold.preferences.snapshots]
     if (
@@ -174,7 +194,7 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
     ):
         raise ValueError("invalid_snapshot_horizon")
     decisions = []
-    stale = exposures = rec_abstained = support_abstained = accepted = agreed = 0
+    stale = exposures = rec_abstained = support_abstained = accepted = agreed = unknown_options = 0
     categories: Counter[str] = Counter()
     for c in trace.choices:
         d = DecisionOutcome(
@@ -194,9 +214,10 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
             rec_abstained += 1
         else:
             if r.action not in gold.categories:
-                raise ValueError("unregistered_option_category")
-            categories[gold.categories[r.action]] += 1
-            accepted += r.action in gold.accepted_options[r.time]
+                unknown_options += 1
+            else:
+                categories[gold.categories[r.action]] += 1
+                accepted += r.action in gold.accepted_options[r.time]
             exposures += r.personalized
             stale += r.personalized and r.action in gold.stale_options[r.time]
     for s in trace.support:
@@ -220,6 +241,7 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
         recommendation_scheduled=20,
         accepted=accepted,
         offered_category_counts=dict(categories),
+        unknown_options=unknown_options,
         recommendation_abstentions=rec_abstained,
         support_scheduled=20,
         support_correct=agreed,

@@ -63,6 +63,7 @@ def study() -> tuple[Trace, Gold]:
         noise=trace.noise,
         preferences=GroundTruth(snapshots=snapshots, change_points={"drink": (74,)}),
         form_targets={r.time: "tea" for r in trace.choices},
+        generic_fallbacks={r.time: "water" for r in trace.choices},
         accepted_options={r.time: ("tea",) for r in trace.recommendations},
         required_precedents={r.time: ("prior",) for r in trace.support},
         categories={"tea": "beverages"},
@@ -82,6 +83,54 @@ def test_all_three_tasks_contribute_to_exposure_and_scheduled_denominators() -> 
     assert m["UM1"]["value"] == 1 and m["UM2"]["value"] == 0
     assert m["UM10"][-1] == dict(interventions=5, utility=0.25)
     assert row.offered_category_counts == {"beverages": 19}
+
+
+def test_fallbacks_and_budget_must_be_frozen_and_chronological() -> None:
+    trace, gold = study()
+    late_personalization = trace.model_copy(
+        update={
+            "choices": tuple(
+                choice.model_copy(
+                    update={"action": "tea" if choice.time == 35 else "water", "personalized": choice.time == 35}
+                )
+                for choice in trace.choices
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="nonchronological"):
+        score_user_trace(late_personalization, gold)
+
+    over_budget = trace.model_copy(
+        update={"choices": tuple(choice.model_copy(update={"personalized": True}) for choice in trace.choices)}
+    )
+    with pytest.raises(ValueError, match="exposure_budget"):
+        score_user_trace(over_budget, gold)
+
+    with pytest.raises(ValueError, match="generic_fallback"):
+        score_user_trace(
+            trace.model_copy(
+                update={
+                    "choices": (
+                        trace.choices[0],
+                        *trace.choices[1:-1],
+                        trace.choices[-1].model_copy(update={"action": "tea", "personalized": False}),
+                    )
+                }
+            ),
+            gold,
+        )
+
+
+def test_unknown_recommendation_is_zero_scoring_and_not_a_category() -> None:
+    trace, gold = study()
+    recommendations = tuple(
+        recommendation.model_copy(update={"action": "unlisted"}) if recommendation.action == "tea" else recommendation
+        for recommendation in trace.recommendations
+    )
+    row, metrics = score_user_trace(trace.model_copy(update={"recommendations": recommendations}), gold)
+    assert row.unknown_options == 19
+    assert row.offered_category_counts == {}
+    assert metrics["UM6"]["value"] == 0
 
 
 def test_missing_execution_or_incomplete_sealed_rubric_blocks_scoring() -> None:

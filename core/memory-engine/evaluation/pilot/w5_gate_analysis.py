@@ -85,13 +85,16 @@ class UArmRecord(StatsRecord):
     dissent_targeted: bool
     reflection_rederived: tuple[bool, bool, bool, bool, bool, bool, bool]
     lift_evidence: bool
+    unknown_options: Count = 0
 
     @model_validator(mode="after")
     def check_counts(self) -> "UArmRecord":
-        emitted = sum(self.offered_category_counts.values())
+        emitted = sum(self.offered_category_counts.values()) + self.unknown_options
         if any(not key.strip() or count == 0 for key, count in self.offered_category_counts.items()):
             raise ValueError("invalid_offered_category")
-        if emitted + self.recommendation_abstentions != 20 or self.accepted > emitted:
+        if self.unknown_options < 0:
+            raise ValueError("invalid_unknown_option_count")
+        if emitted + self.recommendation_abstentions != 20 or self.accepted > emitted - self.unknown_options:
             raise ValueError("invalid_recommendation_accounting")
         if self.support_correct + self.support_abstentions > 20 or self.form_correct > 20:
             raise ValueError("invalid_scheduled_task_counts")
