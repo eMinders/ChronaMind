@@ -386,7 +386,7 @@ async def test_refutation_probes_and_stats_counter_ids_and_end_to_end_verificati
             {
                 "artifact_id": second_inferred.id,
                 "reason": "counter_observed",
-                "counter_evidence": [{"type": "turn", "ref": counter_ep.id}],
+                "counter_evidence": [{"type": "tool", "ref": counter_ep.id}],
             },
         )
         assert isinstance(refuted, Receipt) and refuted.effect == "retired"

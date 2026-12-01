@@ -466,12 +466,14 @@ async def test_refute_retires_an_inferred_belief_and_removes_it_from_the_read_pa
         )
         assert unevidenced.status_code == 400
 
+        counter = await assert_claim(host.client, host.alice_b, "I now prefer coffee", "coffee-counter")
+        assert counter.status_code == 200
         refuted = await call(
             host.client,
             host.alice_b,
             "refute",
             artifact_id="v_inferred",
-            counter_evidence=[{"type": "external", "ref": "ci://coffee-log", "content_hash": "a" * 64, "span": "1"}],
+            counter_evidence=[{"type": "external", "ref": counter.json()["result"]["id"]}],
             reason="contradicted_by_observation",
         )
         assert refuted.status_code == 200, refuted.text

@@ -31,7 +31,7 @@ until it agrees is not verification.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import isfinite
@@ -43,7 +43,10 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 from custom_memory_engine.deletion.closure import guard_verification_commit
+from custom_memory_engine.engine.expiry import expiry_instant
+from custom_memory_engine.engine.heldout_admission import evaluate_heldout
 from custom_memory_engine.engine.staleness import compute_closure
+from custom_memory_engine.profile import V2_D14_EXPIRY_DAYS
 from custom_memory_engine.scope.access import ReadSet, row_visible
 from custom_memory_engine.security.audit_guard import content_free_details
 from custom_memory_engine.soundness.admission import (
@@ -51,6 +54,7 @@ from custom_memory_engine.soundness.admission import (
     DEFAULT_TAU_COVERAGE,
     AdmissionError,
     Ledger,
+    cp_upper,
 )
 from custom_memory_engine.soundness.admission import (
     assess as assess_soundness_admission,
@@ -116,8 +120,10 @@ class VerificationRecord:
     support_artifact_ids: tuple[str, ...] = ()
     held_out_artifact_ids: tuple[str, ...] = ()
     negative_control_clean: bool = True
+    effective_opportunity: int | None = None
     tau_confidence: float = DEFAULT_TAU_CONFIDENCE
     tau_coverage: float = DEFAULT_TAU_COVERAGE
+    negative_control_artifact_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("held_out_split_id", "negative_control_slice_id", "support_context_key", "held_out_context_key"):
@@ -134,8 +140,19 @@ class VerificationRecord:
         object.__setattr__(
             self, "held_out_artifact_ids", _validate_artifact_tuple(self.held_out_artifact_ids, "held_out")
         )
+        object.__setattr__(
+            self,
+            "negative_control_artifact_ids",
+            _validate_artifact_tuple(self.negative_control_artifact_ids, "negative_control"),
+        )
         if not isinstance(self.negative_control_clean, bool):
             raise VerificationError("negative_control_clean_invalid")
+        if self.effective_opportunity is not None and (
+            isinstance(self.effective_opportunity, bool)
+            or not isinstance(self.effective_opportunity, int)
+            or self.effective_opportunity < 1
+        ):
+            raise VerificationError("effective_opportunity_invalid")
         for threshold in (self.tau_confidence, self.tau_coverage):
             if isinstance(threshold, bool) or not isinstance(threshold, int | float) or not isfinite(threshold):
                 raise VerificationError("threshold_invalid")
@@ -162,24 +179,28 @@ def assess_split(record: VerificationRecord) -> str | None:
         return "held_out_artifacts_required"
     if set(record.support_artifact_ids) & set(record.held_out_artifact_ids):
         return "split_artifacts_overlap"
+    if set(record.negative_control_artifact_ids).intersection(
+        (*record.support_artifact_ids, *record.held_out_artifact_ids)
+    ):
+        return "control_artifacts_overlap"
     return None
 
 
 async def _own_artifact(
     connection: AsyncConnection, user_id: str, artifact_id: str, schema_name: str
-) -> tuple[str, str, str | None]:
-    """``(kind, lifecycle, method_id)`` for a readable artifact, or ``verification_target_not_readable``."""
+) -> tuple[str, str, str | None, str]:
+    """``(kind, lifecycle, um_facet, scope_path)`` for a readable artifact, or ``verification_target_not_readable``."""
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
-            sql.SQL("SELECT kind, lifecycle, method_id FROM {v} WHERE user_id = %s AND id = %s").format(
-                v=sql.Identifier(schema_name, "memory_version")
-            ),
+            sql.SQL(
+                "SELECT kind, lifecycle, um_facet, scope_path FROM {v} WHERE user_id = %s AND id = %s FOR UPDATE"
+            ).format(v=sql.Identifier(schema_name, "memory_version")),
             (user_id, artifact_id),
         )
         row = await cursor.fetchone()
     if row is None:
         raise VerificationError("verification_target_not_readable")
-    return str(row[0]), str(row[1]), None if row[2] is None else str(row[2])
+    return str(row[0]), str(row[1]), None if row[2] is None else str(row[2]), str(row[3])
 
 
 async def record_verification(
@@ -191,6 +212,10 @@ async def record_verification(
     read_set: ReadSet | None = None,
     schema_name: str = "cme_engine",
     epoch_start: int | None = None,
+    expected_blocks: tuple[int, int] | None = None,
+    expected_block_history: str | None = None,
+    family_size_bound: int | None = None,
+    expiry_days: Mapping[str, int] = V2_D14_EXPIRY_DAYS,
 ) -> str:
     """Record a held-out verification, pin support/held-out artifacts, and enforce admission bounds (``I11``).
 
@@ -200,13 +225,13 @@ async def record_verification(
     """
     if epoch_start is not None:
         await guard_verification_commit(connection, user_id, epoch_start, schema_name=schema_name)
-    kind, lifecycle, _method = await _own_artifact(connection, user_id, artifact_id, schema_name)
+    kind, lifecycle, facet, scope = await _own_artifact(connection, user_id, artifact_id, schema_name)
     if kind != "abstraction" or lifecycle != "inferred":
         raise VerificationError("verification_requires_an_inferred_abstraction")
     if (code := assess_split(record)) is not None:
         raise VerificationError(code)
 
-    pinned_ids = tuple(dict.fromkeys((*record.support_artifact_ids, *record.held_out_artifact_ids)))
+    pinned_ids = (*record.support_artifact_ids, *record.held_out_artifact_ids, *record.negative_control_artifact_ids)
     verification_id = f"ver-{uuid4().hex}"
     admitted_confidence: float | None = None
     verified_method_id: str | None = None
@@ -215,14 +240,13 @@ async def record_verification(
 
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
-            sql.SQL("SELECT id, scope_path, visibility FROM {mv} WHERE user_id = %s AND id = ANY(%s)").format(
-                mv=sql.Identifier(schema_name, "memory_version")
-            ),
+            sql.SQL(
+                "SELECT id, scope_path, visibility, lifecycle FROM {mv} WHERE user_id = %s AND id = ANY(%s)"
+            ).format(mv=sql.Identifier(schema_name, "memory_version")),
             (user_id, list(pinned_ids)),
         )
-        readable_ids = {
-            str(row[0]) for row in await cursor.fetchall() if read_set is None or row_visible(read_set, row[1], row[2])
-        }
+        pins = await cursor.fetchall()
+        readable_ids = {str(row[0]) for row in pins if read_set is None or row_visible(read_set, row[1], row[2])}
         if len(readable_ids) != len(pinned_ids):
             raise VerificationError("verification_artifact_unreadable")
 
@@ -236,11 +260,29 @@ async def record_verification(
         if exists is not None and exists[0]:
             raise VerificationError("split_already_verified")
 
+        if facet is not None and record.outcome == "verified":
+            if any(row[1] != scope for row in pins):
+                raise VerificationError("facet_evidence_scope_mismatch")
+            if any(row[3] not in ("asserted", "observed") for row in pins):
+                raise VerificationError("facet_grounded_evidence_required")
+            await cursor.execute(
+                sql.SQL(
+                    "SELECT 1 FROM {a} a JOIN {v} v ON v.id = a.verification_id AND v.user_id = a.user_id "
+                    "WHERE v.user_id = %s AND v.version_id = %s AND a.artifact_id = ANY(%s)"
+                ).format(
+                    a=sql.Identifier(schema_name, "verification_artifact"),
+                    v=sql.Identifier(schema_name, "verification"),
+                ),
+                (user_id, artifact_id, list(record.held_out_artifact_ids)),
+            )
+            if await cursor.fetchone():
+                raise VerificationError("facet_new_verification_evidence_required")
+
         if record.outcome == "verified":
             await cursor.execute(
                 sql.SQL(
                     "SELECT s.support_count, s.counter_count, s.undetermined_count,"
-                    " s.opportunity_count, s.refutation_attempts, v.method_id"
+                    " s.opportunity_count, s.refutation_attempts, v.method_id, v.um_facet, v.semantic_slot"
                     " FROM {s} AS s JOIN {v} AS v ON v.user_id = s.user_id AND v.id = s.version_id"
                     " WHERE s.user_id = %s AND s.version_id = %s"
                 ).format(
@@ -258,20 +300,52 @@ async def record_verification(
             opportunity = int(stats_row[3])
             refutation_attempts = int(stats_row[4])
             verified_method_id = None if stats_row[5] is None else str(stats_row[5])
+            typed = stats_row[6] is not None or stats_row[7] == "recurring_relation"
+            if (expected_blocks is not None or expected_block_history is not None) and not typed:
+                raise VerificationError("grounded_verification_required")
+            if typed and not record.negative_control_artifact_ids:
+                raise VerificationError("negative_control_artifacts_required")
             try:
-                ledger = Ledger(support=support, counter=counter, undetermined=undetermined)
                 assessment = assess_soundness_admission(
-                    ledger,
+                    Ledger(support=support, counter=counter, undetermined=undetermined),
                     refutation_attempts=refutation_attempts,
                     negative_control_clean=record.negative_control_clean,
                     tau_confidence=record.tau_confidence,
                     tau_coverage=record.tau_coverage,
                 )
+                if record.effective_opportunity is not None:
+                    if record.effective_opportunity > opportunity:
+                        raise AdmissionError("effective_opportunity_must_not_exceed_opportunity")
+                    effective_upper = cp_upper(
+                        min(record.effective_opportunity, counter + undetermined), record.effective_opportunity
+                    )
+                    admitted_confidence = 1.0 - effective_upper
+                    if admitted_confidence < record.tau_confidence:
+                        raise AdmissionError("dependence_conservative_confidence_below_threshold")
             except AdmissionError:
                 raise VerificationError("admission_bound_unmet") from None
             if not assessment.admissible:
                 raise VerificationError("admission_bound_unmet")
-            admitted_confidence = assessment.confidence_lower
+            admitted_confidence = min(assessment.confidence_lower, admitted_confidence or 1.0)
+            if typed:
+                if family_size_bound is None:
+                    raise VerificationError("verification_family_required")
+                heldout_confidence = await evaluate_heldout(
+                    connection,
+                    user_id=user_id,
+                    artifact_id=artifact_id,
+                    support_ids=record.support_artifact_ids,
+                    held_out_ids=record.held_out_artifact_ids,
+                    control_ids=record.negative_control_artifact_ids,
+                    support_window=record.support_window,
+                    held_out_window=record.held_out_window,
+                    read_set=read_set,
+                    schema_name=schema_name,
+                    expected_blocks=expected_blocks,
+                    expected_block_history=expected_block_history,
+                    family_size_bound=family_size_bound,
+                )
+                admitted_confidence = min(admitted_confidence, heldout_confidence)
             if counter == 0:
                 counter_absence_basis = "high_opportunity" if opportunity >= 36 else "low_opportunity"
             closure = await compute_closure(connection, user_id, artifact_id, schema_name=schema_name)
@@ -283,7 +357,7 @@ async def record_verification(
                 "negative_control_slice_id, support_window, held_out_window, support_context_key, "
                 "held_out_context_key, outcome, artifact_pinning_status) "
                 "VALUES (%s, %s, %s, %s, pg_catalog.transaction_timestamp(), %s,"
-                " tstzrange(%s, %s, '[)'), tstzrange(%s, %s, '[)'), %s, %s, %s, 'pinned')"
+                " tstzrange(%s, %s, '[)'), tstzrange(%s, %s, '[)'), %s, %s, %s, 'pinned') RETURNING verified_on"
             ).format(t=sql.Identifier(schema_name, "verification")),
             (
                 verification_id,
@@ -302,11 +376,15 @@ async def record_verification(
         )
         # The schema checks this too, but a generated `false` would be a stored lie rather than a refusal; the attempt
         # to record a leaky split must fail loudly at the write, which is why `assess_split` refuses before the insert.
-        cursor.rowcount  # noqa: B018 - the row is inserted; the guard above is what makes it a usable split
+        verified_row = await cursor.fetchone()
+        assert verified_row is not None
+        days = expiry_days.get(facet) if facet is not None else None
+        expires_at = expiry_instant(verified_row[0], days) if days is not None else None
         va_table = sql.Identifier(schema_name, "verification_artifact")
         for role, artifact_group in (
             ("support", record.support_artifact_ids),
             ("held_out", record.held_out_artifact_ids),
+            ("negative_control", record.negative_control_artifact_ids),
         ):
             for pinned_artifact_id in artifact_group:
                 await cursor.execute(
@@ -320,7 +398,7 @@ async def record_verification(
             await cursor.execute(
                 sql.SQL(
                     "UPDATE {t} SET verification_status = %s, confidence = %s, confidence_method_id = %s,"
-                    " counter_absence_basis = %s, closed_over_hash = %s"
+                    " counter_absence_basis = %s, closed_over_hash = %s, expires_at = COALESCE(%s, expires_at)"
                     " WHERE user_id = %s AND version_id = %s"
                 ).format(t=sql.Identifier(schema_name, "abstraction_stats")),
                 (
@@ -329,6 +407,7 @@ async def record_verification(
                     verified_method_id,
                     counter_absence_basis,
                     closed_over_hash,
+                    expires_at,
                     user_id,
                     artifact_id,
                 ),

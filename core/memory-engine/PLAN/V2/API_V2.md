@@ -351,6 +351,10 @@ one that differs from the derived counts is `rejected: ledger_mismatch`; it neve
 gate, a ledger that cannot be derived — `insufficient_evidence`, `contradictory_derivation`, `no_supporting_evidence` —
 or `ledger_mismatch`), `validation_error`, `forbidden` (unreadable source or scope).
 
+For a user-model inference, `predicate` carries `{facet, slot, value}` from the bounded `FacetPredicate` vocabulary. The statement must equal the predicate’s canonical rendering. The engine checks the deployment profile, the source scope and both time ranges, and matches each observed choice to a distinct user-authored turn. It records a hypothesis with its three-state counts, conservative confidence bound, derivation edges, and expiry. The expiry duration comes from the profile’s facet override or the facet default. A dissent blocks the same facet, slot, and value in the same scope and method family. `stats` exposes the ledger and expiry. `constraints` exposes the active dissent key.
+
+For a recurring relation, `predicate` carries `{context, outcome}`. The engine binds the canonical statement to `semantic_slot=recurring_relation` and independently interprets distinct grounded observations. The proposal provider’s evidence scores cannot qualify a record for verification.
+
 **`verify(ctx, artifact_id, verification: VerificationRecord) → Receipt`**
 Posts a held-out verification result. Accepted only for an artifact whose method lineage the caller owns, with
 a split disjoint from the support set and pinned `support_artifact_ids` / `held_out_artifact_ids` (`verification_artifact`,
@@ -359,9 +363,11 @@ migration 31) readable by the caller. Verified outcomes also require `soundness.
 unpinned or overlapping artifacts, split not disjoint, or admission bound unmet), `forbidden` (unreadable lineage or
 unreadable pinned artifact).
 
+Typed W5 promotions additionally require separate `negative_control_artifact_ids`. The engine validates the three sets against actual source turns, groups held-out outcomes by UTC calendar week, and checks majority accuracy and whole-week permutations. The scheduler supplies its persisted job cap as a conservative family size and binds the completed and failed counts for the scheduled look. These context preconditions are internal to the trusted runner. The caller cannot lower them in the verification mapping. Migration 37 preserves control pins, which `stats` exposes under `verified_negative_control_ids`.
+
 **`refute(ctx, artifact_id, counter_evidence: SourceRef[], reason) → Receipt`**
 Moves an inferred artifact to `contested` (grounded counter-evidence) or `retired` (refuted). Evidence is
-required. It is the only Tier B way to change an inferred artifact's lifecycle. *Errors:* `precondition_failed`,
+required. Persisted refutation reason codes are `counter_observed`, `counter_evidence`, `contradicted_by_observation`, `contradiction_watcher`, and `other_refutation`. Other valid input codes map to `other_refutation` before auditing. It is the only Tier B way to change an inferred artifact's lifecycle. *Errors:* `precondition_failed`,
 `validation_error` (no evidence), `forbidden`.
 
 ### 4.5 Structure
@@ -528,7 +534,13 @@ collision). The association degree cap returns `resource_limit`. A concurrent tr
 
 **`stats(ctx, artifact_id) → Stats`** returns the complete abstraction ledger, including the three-state counts,
 coverage, evidence generation, counter-search basis, refutation attempts, CP-bound confidence and method, expiry,
-verification split metadata, derived staleness, and readable lineage ids. For procedures it also returns outcome
+verification split metadata, derived staleness, and readable lineage ids. `deletion_epoch` is the caller's committed
+deletion watermark read in the same SQL statement as the ledger counts. It starts at zero. Reflection workers compare
+it with their queued observation before acting. For scheduled `infer`, `verify` and `refute`, the in-process worker
+also sets `CallerContext.expected_deletion_epoch` on the write. The handler acquires the same transaction lock as
+principal deletion and checks the queued epoch in a fresh READ COMMITTED snapshot before writing. A mismatch returns
+`stale_deletion_epoch` as the static detail (`rejected` for `infer`, `precondition_failed` for `verify` and `refute`).
+For procedures the operation also returns outcome
 statistics. Item **content** is never returned. Each identifier is limited to rows visible to the caller through the
 same RLS boundary used by the public read path. **`cost(ctx, window) → CostReport`** returns per-stage latency
 (`latency_ms`), candidate counts

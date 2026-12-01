@@ -126,8 +126,9 @@ Three distinct uses, with distinct failure modes — they must not be conflated 
 **Escalation rule:** `provisional` abstractions may influence form; only `verified`
 abstractions may influence recommendations; decision support additionally requires the
 artifact to be `verified`, unexpired, and to render with a visible provenance summary.
-This is a three-level trust ladder matched to three-level consequence — the engine
-enforces it, not the prompt.
+The engine projects `allowed_uses` on assembled current artifacts. A bounded verified fact may supply a recommendation. Decision support also requires a caller-visible provenance reference. A stale hypothesis carries its re-verification label and loses its personalization uses. Tier B reads eligible evidence through `chronamind_cognition.personalization.personalization_context`.
+
+On successful facet verification the ledger records expiry at the verification timestamp plus the configured facet window. V2-D14 supplies defaults for all six facets. The public salience weight halves over that window. Re-verification requires grounded pins and a fresh held-out evidence set. Replaying the same split leaves the recorded expiry untouched. `tests/integration/test_personalization_db.py` exercises the boundary using the database clock.
 
 ---
 

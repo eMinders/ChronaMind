@@ -23,7 +23,38 @@ imports the others — they coordinate exclusively through PostgreSQL.
 
 `ResultStore` and `CostStore` are process-local memory in each host process. Their per-principal buckets and global
 ceilings reset when that process restarts, and a second host replica has its own handles and cost window. A `cost`
-report therefore covers only the recent query and refine activity that survived in the responding process.
+report includes recent query and refine activity from the responding process. Its `cognition` field aggregates the
+principal's retained W5 attempts in PostgreSQL across processes.
+
+### Development reflection worker
+
+Run one reflection from the engine directory with an authorized development principal and a persistent queue file.
+
+```bash
+uv run --env-file .env python scripts/run_development_reflection.py --principal alice --queue dev.db < work.json
+```
+
+`CME_WORKER_USERS` must include the principal. `CME_DATABASE_URL`, `CME_RUNTIME_ROLE` and `CME_SCHEMA` select the
+development engine. The optional `CME_COGNITION_PROFILE` names a deployment profile file. Semantic discovery also
+uses the worker's configured extraction model and local embedding assets. Use the same queue file for every worker
+serving this development run so duplicate requests, leases and lifetime looks share one history.
+
+The JSON request includes `operation`, `anchor` (a readable artifact ID), `method_family`, and `blocks` in their
+original order. Each completed development block has a 64-character SHA-256 `fingerprint` and a `failed` boolean.
+The request carries public artifact references from an eligible development run. The calling process retains
+custody of the original request for retries. SQLite stores the request digest and scheduling metadata.
+
+| Operation | Additional inputs | Result |
+| --- | --- | --- |
+| `inference` | Registered `method` with `id`, `version`, `params_hash`, aware `window_start` and `window_end`. Optional `entity_names` and `{context,outcome}` `predicate`. | Proposes and blindly scores the bounded page. One lease submits one relation using the complete page as sources. Tier A can ground explicit conditional observations in distinct user turns. A paraphrase the engine cannot independently interpret stays a proposal. |
+| `facet` | Registered `method`, facet `slot` and chronological `source_ids` including the anchor. | Submits the grounded facet through `infer`. |
+| `watcher` | `association_id` from a public `link` receipt. The anchor is the affected artifact. | A validated notification can retire the owned inference, request confirmation, or identify an artifact for re-verification. |
+| `verification` | Stored `method_family` and `predicate_key` from public `stats`. `split` carries support and held-out windows, context keys, split and control IDs, and separate support, held-out and control artifact ID lists. | Submits one reserved look through `verify`. Missing independent development evidence suppresses promotion. |
+
+The JSON result carries `state` and, when applicable, `effect` and `artifact_id`. Re-submit the identical request after
+`ready` or after an outstanding `leased` reservation expires. A `reverify` notification supplies the anchor for a
+verification request when its independent evidence is available. The engine's `cost` report includes provider
+attempts and retries, reported input and output tokens, and local work. Missing provider counters remain unknown.
 
 ## What each environment variable means
 

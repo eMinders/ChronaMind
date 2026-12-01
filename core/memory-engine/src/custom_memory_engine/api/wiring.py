@@ -86,7 +86,7 @@ def wire_engine(
     register_delete_handlers(engine, runtime)
     register_maintain_handlers(engine, runtime, profile)
     register_outcome_handlers(engine, runtime)
-    register_lifecycle_handlers(engine, structure)
+    register_lifecycle_handlers(engine, structure, profile)
     register_export_handlers(engine, runtime)
     return engine
 

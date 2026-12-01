@@ -378,6 +378,15 @@ def test_procedures_hold_only_grounded_procedures() -> None:
     assert [h.artifact_id for h in result.hypotheses] == ["p2"]
 
 
+def test_protected_attribute_text_is_refused_before_any_channel_renders_it() -> None:
+    assert len(run([view(text="My medical appointment is tomorrow.")]).facts) == 1
+    result = run(
+        [view("abstraction", "inferred", "unverified", text="the user's medical history predicts a preference")]
+    )
+    assert result.facts == ()
+    assert [(item.artifact_id, item.reason) for item in result.refused] == [("a1", "protected_attribute_refused")]
+
+
 def test_a_verified_inferred_claim_is_still_a_hypothesis() -> None:
     result = run([view("claim", "inferred", "verified")])
     assert not result.facts

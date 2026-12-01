@@ -63,6 +63,8 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     (33, "033_erasure_markers.sql"),
     (34, "034_restore_identity_witness.sql"),
     (35, "035_fail_closed_provenance.sql"),
+    (36, "036_cost_accounting.sql"),
+    (37, "037_negative_control_pins.sql"),
 )
 VERSION = MIGRATIONS[-1][0]
 OWNER_MARKER = "chronamind:RL-041:v1"
@@ -99,6 +101,7 @@ TABLES = (
     "erasure_marker",  # migration 33 (T-46, V2-D125): what a deletion erased besides its target, as keyed digests
     "erased_turn",  # migration 33 (T-46, V2-D125): stored turns a deletion marked, never extracted again
     "restore_reconciliation",  # migration 33 (T-46, V2-D125): the database the erasure journal was last replayed into
+    "cost_event",  # migration 36 (C-027): content-free cognition accounting events
 )
 FUNCTIONS = (
     "clock_now",

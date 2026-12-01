@@ -79,6 +79,11 @@ class ArtifactStats:
     pinning_label: str | None = None
     verified_support_ids: tuple[str, ...] = ()
     verified_held_out_ids: tuple[str, ...] = ()
+    verified_negative_control_ids: tuple[str, ...] = ()
+    #: Principal's deletion watermark in the snapshot containing the ledger row.
+    deletion_epoch: int = 0
+    method_family: str | None = None
+    predicate_key: str | None = None
 
 
 async def _row(connection: AsyncConnection, user_id: str, artifact_id: str, schema_name: str) -> tuple[object, ...]:
@@ -88,7 +93,6 @@ async def _row(connection: AsyncConnection, user_id: str, artifact_id: str, sche
     (``THREAT_MODEL.md`` T-11). The left join is what makes a grounded artifact — which has no ledger, no expiry and no
     verification — reportable rather than an error.
     """
-    del user_id
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
             sql.SQL(
@@ -98,13 +102,19 @@ async def _row(connection: AsyncConnection, user_id: str, artifact_id: str, sche
                 " COALESCE(s.undetermined_count, 0), COALESCE(s.opportunity_count, 0),"
                 " COALESCE(s.coverage, 0)::double precision, COALESCE(s.evidence_generation, 0),"
                 " s.counter_absence_basis, COALESCE(s.refutation_attempts, 0),"
-                " s.confidence, s.confidence_method_id, s.expires_at, s.closed_over_hash"
+                " s.confidence, s.confidence_method_id, s.expires_at, s.closed_over_hash,"
+                " (SELECT COALESCE(MAX(deletion_epoch), 0) FROM {requests} WHERE user_id = %s), m.name,"
+                " COALESCE(CASE WHEN v.um_facet IS NOT NULL THEN v.semantic_slot END, v.predicate_key)"
                 " FROM {v} AS v LEFT JOIN {s} AS s ON s.version_id = v.id AND s.user_id = v.user_id"
+                " LEFT JOIN {m} AS m ON m.id = v.method_id"
                 " WHERE v.id = %s"
             ).format(
-                v=sql.Identifier(schema_name, "memory_version"), s=sql.Identifier(schema_name, "abstraction_stats")
+                v=sql.Identifier(schema_name, "memory_version"),
+                s=sql.Identifier(schema_name, "abstraction_stats"),
+                requests=sql.Identifier(schema_name, "deletion_request"),
+                m=sql.Identifier(schema_name, "method"),
             ),
-            (artifact_id,),
+            (user_id, artifact_id),
         )
         row = await cursor.fetchone()
     if row is None:
@@ -253,6 +263,7 @@ async def _verification(
     str | None,
     tuple[str, ...],
     tuple[str, ...],
+    tuple[str, ...],
 ]:
     """The newest verification record and its pinned support/held-out artifact ids."""
     del user_id
@@ -267,7 +278,7 @@ async def _verification(
         )
         row = await cursor.fetchone()
         if row is None:
-            return None, None, None, None, None, None, (), ()
+            return None, None, None, None, None, None, (), (), ()
         verification_id = str(row[0])
         pinning_status = None if row[5] is None else str(row[5])
         await cursor.execute(
@@ -288,6 +299,7 @@ async def _verification(
         _pinning_label(pinning_status),
         support_pinned,
         held_out_pinned,
+        tuple(sorted(str(r[1]) for r in va_rows if r[0] == "negative_control")),
     )
 
 
@@ -324,6 +336,7 @@ async def read_stats(
         pinning_lbl,
         verified_sup,
         verified_held,
+        verified_controls,
     ) = await _verification(connection, user_id, artifact_id, schema_name)
     support_ids = await _support_ids(connection, user_id, artifact_id, schema_name)
     counter_ids = await _counter_ids(connection, user_id, artifact_id, schema_name)
@@ -364,6 +377,10 @@ async def read_stats(
         pinning_label=pinning_lbl,
         verified_support_ids=verified_sup,
         verified_held_out_ids=verified_held,
+        verified_negative_control_ids=verified_controls,
+        deletion_epoch=int(row[16]),  # type: ignore[arg-type]
+        method_family=str(row[17]) if row[17] is not None else None,
+        predicate_key=str(row[18]) if row[18] is not None else None,
     )
 
 

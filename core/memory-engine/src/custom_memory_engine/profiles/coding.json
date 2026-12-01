@@ -1,7 +1,11 @@
 {
   "abstraction_expiry": {
-    "days_by_facet": {},
-    "status": "placeholder:V2-D14"
+    "days_by_facet": {
+      "constraint": 365,
+      "context": 14,
+      "decision_pattern": 365
+    },
+    "status": "decided"
   },
   "association": {
     "degree_cap": 32,

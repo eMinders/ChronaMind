@@ -30,32 +30,14 @@ concurrency:
 
 jobs:
   changes:
+    # Keep every data-reading job disabled until a reviewed protocol and enforced approval are in place.
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 1
     outputs:
-      engine: ${{ steps.diff.outputs.engine }}
+      engine: ${{ steps.quarantine.outputs.engine }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - id: diff
-        name: Engine paths changed?
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          # Fail open: anything other than a pull request with a computable diff runs the full gates.
-          if [ "$EVENT" != "pull_request" ]; then echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if ! changed="$(git diff --name-only "$BASE...$HEAD")"; then echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # Any .github/ change counts: the engine suite also tests the CI configuration (tests/test_ci_workflow.py).
-          if grep -qE '^(core/memory-engine/|\.github/)' <<< "$changed"; then
-            echo "engine=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "engine=false" >> "$GITHUB_OUTPUT"
-          fi
-          echo "changed files:"; printf '%s\n' "$changed"
+      - id: quarantine
+        run: echo 'engine=false' >> "$GITHUB_OUTPUT"
 
   static:
     needs: changes

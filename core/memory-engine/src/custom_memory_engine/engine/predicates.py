@@ -330,10 +330,12 @@ class ScopedRow:
     memory_key: str = ""
     subject_key: str = ""
     predicate_key: str = ""
+    semantic_slot: str | None = None
     single_valued: bool = False
     #: The version's validity interval as canonical ISO-8601 text, so a diff is deterministic and serialisable.
     valid_from: str = ""
     valid_until: str | None = None
+    um_facet: str | None = None
 
 
 def _interval_text(bound: object) -> str:
@@ -403,11 +405,12 @@ async def fetch_scoped_rows(
             ", m.memory_key, m.subject_key, m.predicate_key, m.single_valued, "
             "lower(m.event_range), upper(m.event_range)"
             if with_identity
-            else ""
+            else ", m.predicate_key"
         )
         await cursor.execute(
             sql.SQL(
-                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility{identity} FROM {table} AS m "
+                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, "
+                "m.semantic_slot, m.um_facet{identity} FROM {table} AS m "
                 "WHERE {artifact_filter} "
                 "ORDER BY lower(m.recorded_range) DESC NULLS LAST, m.id LIMIT %(row_limit)s"
             ).format(
@@ -420,8 +423,18 @@ async def fetch_scoped_rows(
         fetched = await cursor.fetchall()
         if not with_identity:
             return tuple(
-                ScopedRow(str(id_), str(kind), str(lifecycle), str(content), str(scope), str(visibility))
-                for id_, kind, lifecycle, content, scope, visibility in fetched
+                ScopedRow(
+                    str(id_),
+                    str(kind),
+                    str(lifecycle),
+                    str(content),
+                    str(scope),
+                    str(visibility),
+                    semantic_slot=slot,
+                    um_facet=facet,
+                    predicate_key=str(predicate_key),
+                )
+                for id_, kind, lifecycle, content, scope, visibility, slot, facet, predicate_key in fetched
             )
         return tuple(
             ScopedRow(
@@ -431,6 +444,8 @@ async def fetch_scoped_rows(
                 str(content),
                 str(scope),
                 str(visibility),
+                semantic_slot=slot,
+                um_facet=facet,
                 memory_key=str(memory_key),
                 subject_key=str(subject_key),
                 predicate_key=str(predicate_key),
@@ -445,6 +460,8 @@ async def fetch_scoped_rows(
                 content,
                 scope,
                 visibility,
+                slot,
+                facet,
                 memory_key,
                 subject_key,
                 predicate_key,

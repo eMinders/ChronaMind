@@ -161,11 +161,26 @@ jobs:
         run: >-
           uv run --no-sync pytest -q
           tests/integration/test_full_schema.py
+          tests/integration/test_cognition_candidates_db.py
+          tests/integration/test_cognition_pipeline_db.py
+          tests/integration/test_facet_ledger_db.py
+          tests/integration/test_dissent_development_db.py
+          tests/integration/test_refutation_workflow_db.py
+          tests/integration/test_migration_m36_cost_db.py
+          tests/integration/test_migration_m37_negative_control_pins_db.py
+          tests/integration/test_heldout_admission_db.py
+          tests/integration/test_personalization_db.py
+          tests/integration/test_own_u_public_facet_replay_db.py
+          tests/integration/test_refine_db.py
+          tests/integration/test_reflection_scheduler_db.py
+          tests/integration/test_scheduled_deletion_fence_db.py
           tests/integration/test_slow_lane_concurrency_db.py
           tests/integration/test_concurrency_and_hnsw.py
           tests/integration/test_lifecycle_transitions.py
           tests/integration/test_deletion_suite_db.py
           tests/integration/test_deletion_through_cognition_db.py
+          tests/test_contradiction_watcher.py
+          tests/integration/test_contradiction_watcher_db.py
           tests/integration/test_tenant_integrity_db.py
           tests/integration/test_rls_isolation.py
           tests/integration/test_api_wiring_lifecycle_db.py
@@ -201,6 +216,15 @@ jobs:
           tests/test_unsigned_pilot_review.py
           tests/test_boundaries.py
           tests/test_admission_and_dependence.py
+          tests/test_cognition_candidates.py
+          tests/test_relation_predicate.py
+          tests/test_chronamind_cognition.py
+          tests/test_cost_accounting.py
+          tests/test_verification_handler.py
+          tests/test_facet_development.py
+          tests/test_facet_inference.py
+          tests/test_reflection_scheduler.py
+          tests/test_user_model_policies.py
           tests/test_benchmarks_public.py
           tests/test_ci_workflow.py
 

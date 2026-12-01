@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from custom_memory_engine.api.protected_attributes import contains_protected_attribute
 from custom_memory_engine.engine.render import default_token_counter
 from custom_memory_engine.model.axes import KINDS, LEGAL_LIFECYCLE, LIFECYCLES, Kind, Lifecycle
 from custom_memory_engine.scope.access import ReadSet
@@ -254,7 +255,11 @@ class Refusal:
 
     artifact_id: str
     reason: Literal[
-        "illegal_artifact_tuple", "provenance_unmaterialisable", "bound_missing", "conflict_counterpart_missing"
+        "illegal_artifact_tuple",
+        "provenance_unmaterialisable",
+        "bound_missing",
+        "conflict_counterpart_missing",
+        "protected_attribute_refused",
     ]
 
 
@@ -464,6 +469,11 @@ def assemble(
             excluded += 1
             continue
         candidate_counts[channel] += 1
+        if view.kind == "abstraction" and contains_protected_attribute(view.text):
+            refusal = Refusal(view.artifact_id, "protected_attribute_refused")
+            refused.append(refusal)
+            refused_by_channel[channel].append(refusal)
+            continue
         if not view.sources:
             refusal = Refusal(view.artifact_id, "provenance_unmaterialisable")
             refused.append(refusal)

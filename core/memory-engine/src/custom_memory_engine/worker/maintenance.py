@@ -26,6 +26,7 @@ from custom_memory_engine.engine.index_maintenance import LOGICAL_INDEXES, Logic
 from custom_memory_engine.engine.purge import PurgeReceipt
 from custom_memory_engine.model.axes import FACETS
 from custom_memory_engine.profile import (
+    V2_D14_EXPIRY_DAYS,
     ExpiryPolicy,
     Profile,
     RenderConventions,
@@ -37,16 +38,6 @@ from custom_memory_engine.scope.paths import user_scope
 from custom_memory_engine.security.scoping import tenant_scope
 
 logger = structlog.get_logger(__name__)
-
-#: Default per-facet abstraction expiry windows from ``DECISIONS_V2.md`` ``V2-D14``.
-V2_D14_EXPIRY_DAYS: dict[str, int] = {
-    "preference": 180,
-    "goal": 90,
-    "constraint": 365,
-    "context": 14,
-    "decision_pattern": 365,
-    "meta_preference": 180,
-}
 
 DEFAULT_INDEXES: tuple[LogicalIndex, ...] = ("fts", "vector", "closure_hash")
 

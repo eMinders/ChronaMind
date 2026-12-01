@@ -1,7 +1,7 @@
 {
   "abstraction_expiry": {
     "days_by_facet": {},
-    "status": "placeholder:V2-D14"
+    "status": "decided"
   },
   "association": {
     "degree_cap": 32,
