@@ -2,8 +2,8 @@
 
 from chronamind_cognition.statement_renderer import (
     RenderedStatement,
-    StatementLanguageModel,
     StatementRenderError,
+    TemplateSelector,
     VerifiedRelation,
     relation_from_artifact,
     render_statement,
@@ -11,7 +11,7 @@ from chronamind_cognition.statement_renderer import (
 
 __all__ = [
     "RenderedStatement",
-    "StatementLanguageModel",
+    "TemplateSelector",
     "StatementRenderError",
     "VerifiedRelation",
     "relation_from_artifact",

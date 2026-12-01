@@ -330,6 +330,7 @@ class ScopedRow:
     memory_key: str = ""
     subject_key: str = ""
     predicate_key: str = ""
+    semantic_slot: str | None = None
     single_valued: bool = False
     #: The version's validity interval as canonical ISO-8601 text, so a diff is deterministic and serialisable.
     valid_from: str = ""
@@ -408,7 +409,7 @@ async def fetch_scoped_rows(
         )
         await cursor.execute(
             sql.SQL(
-                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, m.um_facet{identity} "
+                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, m.semantic_slot, m.um_facet{identity} "
                 "FROM {table} AS m "
                 "WHERE {artifact_filter} "
                 "ORDER BY lower(m.recorded_range) DESC NULLS LAST, m.id LIMIT %(row_limit)s"
@@ -429,10 +430,11 @@ async def fetch_scoped_rows(
                     str(content),
                     str(scope),
                     str(visibility),
+                    semantic_slot=slot,
                     um_facet=facet,
                     predicate_key=str(predicate_key),
                 )
-                for id_, kind, lifecycle, content, scope, visibility, facet, predicate_key in fetched
+                for id_, kind, lifecycle, content, scope, visibility, slot, facet, predicate_key in fetched
             )
         return tuple(
             ScopedRow(
@@ -442,6 +444,7 @@ async def fetch_scoped_rows(
                 str(content),
                 str(scope),
                 str(visibility),
+                semantic_slot=slot,
                 um_facet=facet,
                 memory_key=str(memory_key),
                 subject_key=str(subject_key),
@@ -457,6 +460,7 @@ async def fetch_scoped_rows(
                 content,
                 scope,
                 visibility,
+                slot,
                 facet,
                 memory_key,
                 subject_key,

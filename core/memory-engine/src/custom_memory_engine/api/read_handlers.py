@@ -188,7 +188,7 @@ class Artifact:
 
     __slots__ = (
         "artifact_id", "bound", "channel", "conflict_sides", "content", "hop_distance", "kind", "label",
-        "lifecycle", "predicate", "preconditions", "provenance", "scope_path", "steps", "support_summary",
+        "lifecycle", "predicate", "semantic_slot", "preconditions", "provenance", "scope_path", "steps", "support_summary",
         "verification", "um_facet", "allowed_uses", "salience",
     )  # fmt: skip
 
@@ -203,6 +203,7 @@ class Artifact:
         channel: Channel,
         verification: str,
         predicate: str = "",
+        semantic_slot: str | None = None,
         um_facet: str | None = None,
         as_of: datetime | None = None,
         window: tuple[datetime, datetime] | None = None,
@@ -221,6 +222,7 @@ class Artifact:
         self.content = content
         self.scope_path = scope_path
         self.predicate = predicate
+        self.semantic_slot = semantic_slot
         self.channel = channel
         self.verification = verification
         self.hop_distance = hop_distance
@@ -248,6 +250,7 @@ class Artifact:
             self.content,
             self.scope_path,
             self.predicate,
+            self.semantic_slot,
             self.channel,
             self.verification,
             self.preconditions,
@@ -789,7 +792,7 @@ class ReadHandlers:
         async with self.runtime.session(user) as connection, connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
-                    "SELECT id, kind, lifecycle, content, predicate_key, scope_path, visibility, um_facet, "
+                    "SELECT id, kind, lifecycle, content, predicate_key, semantic_slot, scope_path, visibility, um_facet, "
                     "status = 'active' AND event_range @> transaction_timestamp() "
                     "AND recorded_range @> transaction_timestamp() FROM {t} "
                     "WHERE id = %s AND kind IS NOT NULL AND lifecycle IS NOT NULL"
@@ -805,6 +808,7 @@ class ReadHandlers:
                 raw_lifecycle,
                 raw_content,
                 raw_predicate,
+                semantic_slot,
                 raw_scope,
                 raw_visibility,
                 facet,
@@ -901,6 +905,7 @@ class ReadHandlers:
                 content=item.text,
                 scope_path=scope_path,
                 predicate=predicate,
+                semantic_slot=semantic_slot,
                 channel="facts",
                 window=windows.get(identifier),
                 current=bool(current),
@@ -919,6 +924,7 @@ class ReadHandlers:
                 content=hyp.text,
                 scope_path=scope_path,
                 predicate=predicate,
+                semantic_slot=semantic_slot,
                 channel="hypotheses",
                 window=windows.get(identifier),
                 current=bool(current),
@@ -940,6 +946,7 @@ class ReadHandlers:
                 content=proc.text,
                 scope_path=scope_path,
                 predicate=predicate,
+                semantic_slot=semantic_slot,
                 channel="procedures",
                 um_facet=facet,
                 verification=verification,
@@ -955,6 +962,7 @@ class ReadHandlers:
                 content=content,
                 scope_path=scope_path,
                 predicate=predicate,
+                semantic_slot=semantic_slot,
                 channel="conflicts",
                 um_facet=facet,
                 verification=verification,
@@ -1573,6 +1581,7 @@ class ReadHandlers:
                             content=row.content,
                             scope_path=row.scope_path,
                             predicate=row.predicate_key,
+                            semantic_slot=row.semantic_slot,
                             channel=channel,
                             verification=verification,
                             shape=shapes.get(row.id, NO_SHAPE) if row.kind == "procedure" else None,
@@ -1636,6 +1645,7 @@ class ReadHandlers:
                     content=content,
                     scope_path=row.scope_path,
                     predicate=row.predicate_key,
+                    semantic_slot=row.semantic_slot,
                     channel=channel,
                     as_of=as_of,
                     window=windows.get(artifact_id),

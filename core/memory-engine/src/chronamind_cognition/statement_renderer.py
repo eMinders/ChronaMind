@@ -1,12 +1,14 @@
-"""Public-only rendering of verified relations returned by an engine client."""
+"""Public-only, controlled rendering of verified relations."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 
 from custom_memory_engine.api.protected_attributes import contains_protected_attribute
+
+TemplateId = Literal["en.fact", "ar.fact", "code_switch.fact"]
 
 
 class StatementRenderError(ValueError):
@@ -30,10 +32,16 @@ class BoundMetadata(Protocol):
 
 class ProvenanceMetadata(Protocol):
     source_id: str
+    scope_path: str
+    readable: bool
 
 
 class EngineClient(Protocol):
     async def call(self, context: object, operation: str, arguments: dict[str, object]) -> object: ...
+
+
+class TemplateSelector(Protocol):
+    async def select_template(self, relation: VerifiedRelation) -> str: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +58,8 @@ class VerifiedRelation:
     expires_at: datetime | None
     bound: BoundMetadata | None
     provenance: tuple[ProvenanceMetadata, ...]
+    semantic_slot: str | None = None
+    um_facet: str | None = None
 
     def __post_init__(self) -> None:
         if not all(
@@ -71,8 +81,13 @@ class VerifiedRelation:
             raise StatementRenderError("relation_lifecycle_invalid")
         if not self.provenance:
             raise StatementRenderError("relation_provenance_missing")
-        if not all(hasattr(item, "source_id") for item in self.provenance):
-            raise StatementRenderError("relation_provenance_invalid")
+        if any(
+            not hasattr(item, "source_id")
+            or not hasattr(item, "scope_path")
+            or getattr(item, "readable", False) is not True
+            for item in self.provenance
+        ):
+            raise StatementRenderError("relation_provenance_not_visible")
         if self.expires_at is not None and (
             not isinstance(self.expires_at, datetime) or self.expires_at.tzinfo is None
         ):
@@ -82,18 +97,27 @@ class VerifiedRelation:
         if self.bound is None:
             raise StatementRenderError("relation_bound_missing")
         _validate_bound(self.bound)
+        for value in (self.semantic_slot, self.um_facet):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise StatementRenderError("relation_metadata_invalid")
+
+    @property
+    def semantic_identity(self) -> str:
+        return self.semantic_slot or self.predicate
+
+
+@dataclass(frozen=True, slots=True)
+class RenderSelection:
+    template_id: TemplateId
 
 
 @dataclass(frozen=True, slots=True)
 class RenderedStatement:
-    """Provider wording paired with unchanged engine relation metadata."""
+    """Controlled template wording paired with unchanged engine relation metadata."""
 
     text: str
     relation: VerifiedRelation
-
-
-class StatementLanguageModel(Protocol):
-    async def render(self, relation: VerifiedRelation) -> str: ...
+    template_id: TemplateId
 
 
 def _validate_bound(bound: object) -> None:
@@ -147,19 +171,28 @@ def relation_from_artifact(artifact: object) -> VerifiedRelation:
             "scope_path",
             "bound",
             "provenance",
+            "semantic_slot",
+            "um_facet",
         )
     }
-    text_values = values.copy()
-    del text_values["bound"], text_values["provenance"]
+    text_values = {
+        name: values[name]
+        for name in (
+            "artifact_id",
+            "predicate",
+            "content",
+            "lifecycle",
+            "verification",
+            "channel",
+            "scope_path",
+        )
+    }
     if not all(isinstance(value, str) for value in text_values.values()):
         raise StatementRenderError("relation_metadata_invalid")
     provenance = values["provenance"]
     if not isinstance(provenance, tuple):
         provenance = tuple(provenance) if isinstance(provenance, list) else ()
-    if not all(hasattr(item, "source_id") for item in provenance):
-        raise StatementRenderError("relation_provenance_invalid")
     bound = values["bound"]
-    expires_at = getattr(bound, "expires_at", None)
     return VerifiedRelation(
         artifact_id=cast(str, values["artifact_id"]),
         predicate=cast(str, values["predicate"]),
@@ -168,39 +201,62 @@ def relation_from_artifact(artifact: object) -> VerifiedRelation:
         verification=cast(str, values["verification"]),
         channel=cast(str, values["channel"]),
         scope_path=cast(str, values["scope_path"]),
-        expires_at=expires_at,
+        expires_at=getattr(bound, "expires_at", None),
         bound=cast(BoundMetadata | None, bound),
         provenance=provenance,
+        semantic_slot=values["semantic_slot"],
+        um_facet=values["um_facet"],
     )
+
+
+def _template(template_id: TemplateId, relation: VerifiedRelation) -> str:
+    bound = cast(BoundMetadata, relation.bound)
+    values = {
+        "statement": relation.statement,
+        "predicate": relation.semantic_identity,
+        "confidence": f"{bound.confidence_lower:.2f}",
+        "coverage": f"{bound.coverage:.2f}",
+        "expires": bound.expires_at.isoformat(),
+    }
+    templates = {
+        "en.fact": (
+            "{statement} (verified {predicate}, confidence ≥ {confidence}, coverage {coverage}, expires {expires})"
+        ),
+        "ar.fact": ("{statement} (موثّق: {predicate}، حد الثقة {confidence}، التغطية {coverage}، ينتهي {expires})"),
+        "code_switch.fact": (
+            "{statement} (verified {predicate}, حد الثقة {confidence}, coverage {coverage}, expires {expires})"
+        ),
+    }
+    return templates[template_id].format(**values)
 
 
 async def render_statement(
     engine: EngineClient,
     context: object,
     artifact_id: str,
-    language_model: StatementLanguageModel,
+    selector: TemplateSelector,
 ) -> RenderedStatement:
-    """Fetch through the public ``get`` operation and render only Tier-B verified facts."""
+    """Fetch through public ``get`` and render a verified fact with a fixed template."""
     if getattr(context, "tier", None) != "B":
         raise StatementRenderError("tier_b_required")
     if not isinstance(artifact_id, str) or not artifact_id.strip():
         raise StatementRenderError("artifact_id_invalid")
-    artifact = await engine.call(context, "get", {"artifact_id": artifact_id})
-    relation = relation_from_artifact(artifact)
-    if contains_protected_attribute(relation.predicate, relation.statement):
+    relation = relation_from_artifact(await engine.call(context, "get", {"artifact_id": artifact_id}))
+    if contains_protected_attribute(relation.semantic_identity, relation.statement):
         raise StatementRenderError("protected_attribute_refused")
-    text = await language_model.render(relation)
-    if not isinstance(text, str) or not text.strip():
-        raise StatementRenderError("rendered_statement_invalid")
-    if contains_protected_attribute(text):
-        raise StatementRenderError("protected_attribute_refused")
-    return RenderedStatement(text=text, relation=relation)
+    selected = await selector.select_template(relation)
+    if selected not in ("en.fact", "ar.fact", "code_switch.fact"):
+        raise StatementRenderError("template_id_invalid")
+    template_id = cast(TemplateId, selected)
+    return RenderedStatement(_template(template_id, relation), relation, template_id)
 
 
 __all__ = [
     "RenderedStatement",
-    "StatementLanguageModel",
+    "RenderSelection",
     "StatementRenderError",
+    "TemplateId",
+    "TemplateSelector",
     "VerifiedRelation",
     "relation_from_artifact",
     "render_statement",
