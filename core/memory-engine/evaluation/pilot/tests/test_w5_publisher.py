@@ -1,6 +1,8 @@
 """Invented-only boundary tests for the signed publisher command."""
 
+import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -103,7 +105,9 @@ def test_public_grid_matches_signed_order_and_scorer_ids(tmp_path, monkeypatch) 
     binding = publisher.PartitionBinding(e.suite, e.edition, e.package_sha256, e.public_sha256, e.sealed_sha256)
     adapter = AsyncMock(return_value=[None] * 68)
     monkeypatch.setattr(publisher, "execute", adapter)
-    rows = list(publisher.predictions(canonical_json(public(cfg)), cfg, {}, e.package_sha256, e.closes_at))
+    rows = list(
+        publisher.predictions(canonical_json(public(cfg)), cfg, {}, e.package_sha256, e.closes_at, directory=tmp_path)
+    )
     ids = [decision_id(binding, u, n, a, i) for u in cfg.roster for n in NOISE for a in ARMS for i in range(20, 88)]
     assert adapter.await_count == len(cfg.roster) * len(NOISE) * len(ARMS)
     assert [r["id"] for r in rows] == ids
@@ -140,7 +144,11 @@ def test_public_schema_and_roster_are_checked_before_execution(tmp_path, monkeyp
     adapter = AsyncMock()
     monkeypatch.setattr(publisher, "execute", adapter)
     with pytest.raises((ValueError, ValidationError)):
-        list(publisher.predictions(canonical_json(payload), cfg, {}, "2" * 64, enrollment(cfg).closes_at))
+        list(
+            publisher.predictions(
+                canonical_json(payload), cfg, {}, "2" * 64, enrollment(cfg).closes_at, directory=tmp_path
+            )
+        )
     adapter.assert_not_awaited()
     assert not list(tmp_path.iterdir())
 
@@ -159,8 +167,28 @@ async def test_engine_call_budget_counts_failures_and_refuses_another_principal(
     engine.call.assert_awaited_once()
 
 
-@pytest.mark.parametrize("selected", ("P", "U"))
-def test_publisher_accepts_config_from_the_signed_revision(tmp_path, selected) -> None:
+@pytest.mark.parametrize(
+    ("selected", "defect"),
+    [
+        ("U", None),
+        ("U", "legacy_p"),
+        ("P", None),
+        *(
+            ("P", field)
+            for field in (
+                "calls",
+                "input_tokens",
+                "output_tokens",
+                "cost_usd",
+                "engine_calls",
+                "missing_schedule",
+                "group_limit",
+                "attempt_ceiling",
+            )
+        ),
+    ],
+)
+def test_publisher_validates_schedule_from_the_signed_revision(tmp_path, selected, defect, monkeypatch) -> None:
     metadata, trust, payload = _package(tmp_path)
     repo = tmp_path / "repo"
     signed = ReleaseMetadata.model_validate_json(metadata.read_bytes())
@@ -180,12 +208,23 @@ def test_publisher_accepts_config_from_the_signed_revision(tmp_path, selected) -
     )
     if selected == "P":
         model = plan(trust)
+        model = model.model_copy(
+            update={"budget": model.budget.model_copy(update={"calls": 4, "input_tokens": 80, "output_tokens": 30})}
+        )
         endpoints = (model.completion_url, model.embedding_url)
         payload = payload.model_copy(update={"endpoints": endpoints})
         shared = cfg.model_dump(exclude={"adapter", "methods", "max_provider_calls", "endpoints"})
         cfg = publisher.PatternConfig(
             **shared,
             adapter="p-public-v1",
+            schedule=publisher.PatternSchedule(
+                discovery_passages=2,
+                proposal_groups=1,
+                tokens_per_discovery_passage=5,
+                support_passages=48,
+                held_passages=160,
+                control_passages=12,
+            ),
             model=model,
             endpoints=endpoints,
             method=cfg.methods.form,
@@ -194,6 +233,25 @@ def test_publisher_accepts_config_from_the_signed_revision(tmp_path, selected) -
         raw = publisher.JointConfig(version=2, P=cfg, U=fixture).model_dump_json().encode()
     else:
         raw = cfg.model_dump_json().encode()
+    if defect == "legacy_p":
+        raw = canonical_json(
+            {"version": 2, "P": {"adapter": "p-public-v1", "model": {"budget": {"calls": 2}}}, "U": json.loads(raw)}
+        )
+    if selected == "P" and defect:
+        document = json.loads(raw)
+        p = document["P"]
+        budget = p["model"]["budget"]
+        if defect == "engine_calls":
+            p["max_public_calls_per_arm"] = 1
+        elif defect == "missing_schedule":
+            del p["schedule"]
+        elif defect == "group_limit":
+            p["schedule"]["discovery_passages"] = 4
+        elif defect == "attempt_ceiling":
+            budget["calls"] = 33
+        else:
+            budget[defect] = {"calls": 2, "input_tokens": 79, "output_tokens": 29, "cost_usd": "0.000001"}[defect]
+        raw = canonical_json(document)
     count, grid = publisher.grid_binding(cfg)
     (repo / "config.txt").write_bytes(raw)
 
@@ -223,10 +281,42 @@ def test_publisher_accepts_config_from_the_signed_revision(tmp_path, selected) -
     digest = sha256(canonical_json(payload.model_dump(mode="json"))).hexdigest()
     metadata.write_text(signed.model_copy(update=dict(payload=payload, package_sha256=digest)).model_dump_json())
     (verified,) = verify_release_package(metadata, trust, repo, selected_suite=selected)
+    if selected == "P" and defect:
+        # Real signature and config verification, with only the fixture checkout location redirected.
+        monkeypatch.setattr(publisher, "__file__", str(repo / "core/memory-engine/evaluation/pilot/w5_publisher.py"))
+        monkeypatch.setenv("W5_PUBLISHER_TRUST_ROOT", str(trust))
+        with pytest.raises(ValueError):
+            publisher.load_config(metadata, trust, repo, verified)
+        connect = Mock()
+        claim = Mock()
+        monkeypatch.setattr(publisher.psycopg, "connect", connect)
+        monkeypatch.setattr(publisher, "run_publisher", claim)
+        with pytest.raises(SystemExit):
+            publisher.main([str(metadata), "--suite", "P", "--edition", cfg.edition, "--confirm-package", digest])
+        connect.assert_not_called()
+        claim.assert_not_called()
+        assert not (tmp_path / f"{digest}-P").exists()
+        return
     assert publisher.load_config(metadata, trust, repo, verified) == cfg
     (trust / "postgres-ca.pem").write_bytes(ca + b"changed")
     with pytest.raises(ValueError, match="publisher_envelope_mismatch"):
         publisher.load_config(metadata, trust, repo, verified)
+
+
+def test_suite_directories_can_be_reserved_concurrently_once_each(tmp_path) -> None:
+    cfg = config(tmp_path)
+
+    def reserve(suite):
+        binding = publisher.PartitionBinding(suite, "invented", "a" * 64, "b" * 64, "c" * 64)
+        try:
+            return publisher.reserve_directory(cfg, binding).name
+        except FileExistsError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        outcomes = list(pool.map(reserve, ["P", "U"] * 4))
+    assert sorted(p for p in outcomes if p) == ["a" * 64 + "-P", "a" * 64 + "-U"]
+    assert outcomes.count(None) == 6
 
 
 def test_config_bytes_must_still_match_the_verified_artifact(tmp_path) -> None:
@@ -246,7 +336,12 @@ def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeyp
         e = e.model_copy(update={"closes_at": datetime.now(UTC) - timedelta(seconds=1)})
     verifier = Mock(return_value=(e,))
     connect = Mock(return_value=nullcontext("publisher connection"))
-    claim = Mock(return_value="9" * 64)
+
+    def custody_claim(conn, binding, predict) -> str:
+        assert (tmp_path / f"{binding.package_sha256}-{binding.suite}").is_dir()
+        return "9" * 64
+
+    claim = Mock(side_effect=custody_claim)
     for k in tuple(publisher.os.environ):
         if k.startswith("PG"):
             monkeypatch.delenv(k)
@@ -272,6 +367,10 @@ def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeyp
     ]
     if case == "ok":
         assert publisher.main(args) == 0
+        claim.assert_called_once()
+        assert (tmp_path / f"{e.package_sha256}-U").is_dir()
+        with pytest.raises(SystemExit):
+            publisher.main(args)
         claim.assert_called_once()
         assert connect.call_args.kwargs["user"] == e.publisher_login
         assert verifier.call_args.kwargs == {"selected_suite": "U"}

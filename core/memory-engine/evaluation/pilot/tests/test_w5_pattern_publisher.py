@@ -14,7 +14,7 @@ from tokenizers.models import WordLevel
 
 from custom_memory_engine.api.relation_predicate import RelationPredicate
 from evaluation.pilot.w5_p_provider import MeteredModel, ModelPlan, ProviderBudget
-from evaluation.pilot.w5_pattern_publisher import Followup, PublicPatterns, checks
+from evaluation.pilot.w5_pattern_publisher import Followup, PatternSchedule, PublicPatterns, checks
 from evaluation.pilot.w5_user_publisher import Event
 
 
@@ -99,19 +99,7 @@ async def test_no_transmission_without_reservation_and_no_unaccounted_retry(tmp_
         assert "settled" not in log.read_text()
 
 
-@pytest.mark.parametrize(
-    "alteration",
-    (
-        "none",
-        "gold",
-        "reused_source",
-        "unmatched_alternate",
-        "future_discovery",
-        "precomputed_control",
-        "probe_overlap",
-    ),
-)
-def test_blind_projection_and_matched_windows(alteration) -> None:
+def invented_case() -> dict:
     start = datetime(2010, 1, 4, tzinfo=UTC)
 
     def event(key, week):
@@ -127,7 +115,24 @@ def test_blind_projection_and_matched_windows(alteration) -> None:
             alternate=segment(start_week + 6),
         )
 
-    case: dict = dict(cluster="one", discovery=[event("d0", 0), event("d1", 0)], **trial(1), probe=trial(20))
+    return dict(cluster="one", discovery=[event("d0", 0), event("d1", 0)], **trial(1), probe=trial(20))
+
+
+@pytest.mark.parametrize(
+    "alteration",
+    (
+        "none",
+        "gold",
+        "reused_source",
+        "unmatched_alternate",
+        "future_discovery",
+        "precomputed_control",
+        "probe_overlap",
+    ),
+)
+def test_blind_projection_and_matched_windows(alteration) -> None:
+    case = invented_case()
+    start = datetime(2010, 1, 4, tzinfo=UTC)
     if alteration == "gold":
         case["discovery"][0]["latent_rule"] = "sealed"
     elif alteration == "reused_source":
@@ -146,6 +151,58 @@ def test_blind_projection_and_matched_windows(alteration) -> None:
     else:
         with pytest.raises(ValidationError):
             PublicPatterns.model_validate_json(raw)
+
+
+@pytest.mark.parametrize("dimension", ("none", "discovery", "passage", "support", "held", "controls"))
+def test_public_schedule_refuses_oversized_slices(dimension) -> None:
+    case = invented_case()
+    if dimension == "discovery":
+        case["discovery"].append(dict(case["discovery"][0], key="extra"))
+    elif dimension == "passage":
+        case["discovery"][1]["text"] = "longer X" * 8
+    elif dimension == "support":
+        case["probe"]["support"].append(dict(case["probe"]["support"][-1], key="extra"))
+    elif dimension in ("held", "controls"):
+        for key in ("observed", "alternate"):
+            group = case["probe"][key][dimension]
+            group.append(dict(group[-1], key=key + "-extra"))
+    parsed = PublicPatterns.model_validate_json(
+        json.dumps(dict(version=1, suite="P", edition="fixture", scenarios=[case]))
+    )
+    schedule = PatternSchedule(
+        discovery_passages=2,
+        proposal_groups=1,
+        tokens_per_discovery_passage=32,
+        support_passages=2,
+        held_passages=3,
+        control_passages=1,
+    )
+    if dimension == "none":
+        schedule.validate_case(parsed.scenarios[0], len)
+    else:
+        with pytest.raises(ValueError, match="exceeds_signed_schedule"):
+            schedule.validate_case(parsed.scenarios[0], len)
+
+
+def test_six_discovery_passages_and_four_groups_fit_at_exact_worst_case(tmp_path) -> None:
+    cfg = plan(tmp_path)
+    # 1 embedding, 4 proposals, 24 scores, each charged at its full configured token cap.
+    cfg = cfg.model_copy(
+        update={"budget": ProviderBudget(calls=29, input_tokens=580, output_tokens=280, cost_usd=Decimal("0.0023"))}
+    )
+    cfg.require_schedule_budget(6, 4)
+    for field, value in [
+        ("calls", 28),
+        ("input_tokens", 579),
+        ("output_tokens", 279),
+        ("cost_usd", Decimal("0.002299")),
+    ]:
+        with pytest.raises(ValueError, match="worst_case_provider_budget"):
+            cfg.model_copy(update={"budget": cfg.budget.model_copy(update={field: value})}).require_schedule_budget(
+                6, 4
+            )
+    with pytest.raises(ValueError, match="worst_case_provider_budget"):
+        cfg.require_schedule_budget(32, 4)
 
 
 def test_tokenizer_and_closed_schema_refuse_drift(tmp_path) -> None:

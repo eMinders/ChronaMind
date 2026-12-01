@@ -36,7 +36,15 @@ from evaluation.harness.paths import reject_links
 from evaluation.pilot.custody import PartitionBinding, run_publisher
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
 from evaluation.pilot.w5_p_provider import MeteredModel, ModelPlan
-from evaluation.pilot.w5_pattern_publisher import P_ARMS, ArmRuntime, PublicPatterns, Scenario, arm_rows, discover
+from evaluation.pilot.w5_pattern_publisher import (
+    P_ARMS,
+    ArmRuntime,
+    PatternSchedule,
+    PublicPatterns,
+    Scenario,
+    arm_rows,
+    discover,
+)
 from evaluation.pilot.w5_release_package import (
     ArtifactPaths,
     EnrollmentMetadata,
@@ -122,18 +130,35 @@ class PatternConfig(CommonConfig):
     adapter: Literal["p-public-v1"]
     method: Method
     probe_predicate: Predicate
+    schedule: PatternSchedule
     model: ModelPlan
 
     @model_validator(mode="after")
     def authorized_destinations(self) -> Self:
         if self.endpoints != (self.model.completion_url, self.model.embedding_url):
             raise ValueError("provider_endpoints_mismatch")
+        self.model.require_schedule_budget(self.schedule.discovery_passages, self.schedule.proposal_groups)
+        if self.max_public_calls_per_arm < self.schedule.public_call_bound:
+            raise ValueError("insufficient_p_worst_case_engine_budget")
+        if (
+            self.schedule.discovery_passages * self.schedule.tokens_per_discovery_passage
+            > self.model.max_input_tokens_per_attempt
+        ):
+            raise ValueError("discovery_embedding_exceeds_input_cap")
         return self
 
 
 class JointConfig(Record):
     version: Literal[2]
     P: PatternConfig
+    U: PublisherConfig
+
+
+class _UserJointConfig(Record):
+    """A separately authorized U run may share an older, signed P design."""
+
+    version: Literal[2]
+    P: dict[str, object]
     U: PublisherConfig
 
 
@@ -289,7 +314,7 @@ async def execute_pattern(
             model = MeteredModel(config.model, tokenizer, client, directory / (run.user.principal + ".jsonl"))
             stack.callback(model.log.close)
             models.append(model)
-        slots = await discover(case, runs[0], runs[1], models[0], models[1], method)
+        slots = await discover(case, runs[0], runs[1], models[0], models[1], method, config.schedule.proposal_groups)
         return [
             await arm_rows(run, case, proposals, method, config.probe_predicate, model.record)
             for run, proposals, model in zip(runs, slots, models, strict=True)
@@ -305,13 +330,14 @@ def pattern_predictions(
     tokenizer: Tokenizer,
     token: str,
     tls: ssl.SSLContext | bool = True,
+    *,
+    directory: Path,
 ) -> Iterator[dict]:
     public = PublicPatterns.model_validate_json(raw)
     if public.edition != config.edition or tuple(s.cluster for s in public.scenarios) != config.roster:
         raise ValueError("public_roster_mismatch")
-    directory = Path(config.queue_directory) / package
-    reject_links(directory)
-    directory.mkdir(mode=0o700, exist_ok=False)
+    for case in public.scenarios:
+        config.schedule.validate_case(case, lambda text: len(tokenizer.encode(text).ids))
     for case in public.scenarios:
         paired = asyncio.run(
             execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls)
@@ -325,15 +351,18 @@ def pattern_predictions(
 
 
 def predictions(
-    raw: bytes, config: PublisherConfig, database: dict, package: str, closes_at: datetime
+    raw: bytes,
+    config: PublisherConfig,
+    database: dict,
+    package: str,
+    closes_at: datetime,
+    *,
+    directory: Path,
 ) -> Iterator[dict]:
     public = PublicUsers.model_validate_json(raw)
     expected = [(u, n) for u in config.roster for n in NOISE]
     if public.edition != config.edition or [(c.cluster, c.noise) for c in public.conditions] != expected:
         raise ValueError("public_roster_mismatch")
-    directory = Path(config.queue_directory) / package
-    reject_links(directory)
-    directory.mkdir(mode=0o700, exist_ok=False)
     for case in public.conditions:
         for arm in ARMS:
             rows = asyncio.run(execute(config, database, package, case, arm, directory, closes_at=closes_at))
@@ -354,15 +383,18 @@ def load_config(
     if sha256(raw).hexdigest() != signed.payload.config.sha256:
         raise ValueError("verified_config_changed")
     if json.loads(raw).get("version") == 2:
-        joint = JointConfig.model_validate_json(raw)
-        config = joint.P if enrollment.suite == "P" else joint.U
+        config = (
+            JointConfig.model_validate_json(raw).P
+            if enrollment.suite == "P"
+            else _UserJointConfig.model_validate_json(raw).U
+        )
     else:
         config = PublisherConfig.model_validate_json(raw)
         if enrollment.suite != "U":
             raise ValueError("joint_p_config_required")
     custody_logins = {login for s in signed.payload.suites for login in (s.publisher_login, s.scorer_login)}
     queue = Path(config.queue_directory)
-    reject_links(queue / enrollment.package_sha256)
+    reject_links(queue)
     if (
         (config.edition, config.provider, config.endpoints, config.custody_authority, config.custody.login)
         != (
@@ -375,12 +407,18 @@ def load_config(
         or {config.engine.login, config.engine_role} & custody_logins
         or queue.is_relative_to(repo)
         or not queue.is_dir()
-        or (queue / enrollment.package_sha256).exists()
         or grid_binding(config) != (enrollment.grid_count, enrollment.grid_sha256)
         or sha256((root / "postgres-ca.pem").read_bytes()).hexdigest() != config.ca_sha256
     ):
         raise ValueError("publisher_envelope_mismatch")
     return config
+
+
+def reserve_directory(config: CommonConfig, binding: PartitionBinding) -> Path:
+    directory = Path(config.queue_directory) / f"{binding.package_sha256}-{binding.suite}"
+    reject_links(directory)
+    directory.mkdir(mode=0o700, exist_ok=False)
+    return directory
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -440,11 +478,13 @@ def main(argv: list[str] | None = None) -> int:
 
         phase = "custody_connection"
         with psycopg.connect(**config.custody.connection(os.environ["W5_PUBLISHER_PASSWORD"], root)) as conn:
+            phase = "workspace_reservation"
+            directory = reserve_directory(config, binding)
             phase = "claim_or_publication"
             digest = run_publisher(
                 conn,
                 binding,
-                predict,
+                partial(predict, directory=directory),
             )
         print(json.dumps({"suite": binding.suite, "edition": binding.edition, "prediction_sha256": digest}))
     except Exception as exc:

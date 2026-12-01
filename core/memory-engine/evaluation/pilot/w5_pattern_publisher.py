@@ -98,6 +98,48 @@ class Scenario(Trial):
         return self
 
 
+class PatternSchedule(Record):
+    """Bounds signed before generation; the publisher never truncates a public slice."""
+
+    discovery_passages: int = Field(ge=2, le=32)
+    proposal_groups: int = Field(ge=1, le=4)
+    tokens_per_discovery_passage: int = Field(gt=0, le=4096)
+    support_passages: int = Field(ge=2, le=256)
+    held_passages: int = Field(ge=3, le=256)
+    control_passages: int = Field(ge=1, le=256)
+
+    @model_validator(mode="after")
+    def covers_recall_groups(self) -> Self:
+        # No entities or procedures enter this adapter. Semantic components are disjoint
+        # and contain at least two rows. Scope and week both add the same full-page group.
+        n = self.discovery_passages
+        possible = 1 if n == 2 else n // 2 + 1
+        if self.proposal_groups < possible:
+            raise ValueError("schedule_understates_possible_groups")
+        return self
+
+    @property
+    def public_call_bound(self) -> int:
+        # One discovery query and all ingests. Per target: infer, two verify+stats,
+        # observed stats+get, three challenge reads and refute+stats.
+        ingests = self.discovery_passages + 2 * (
+            self.support_passages + 2 * (self.held_passages + self.control_passages)
+        )
+        return 1 + ingests + 12 * (self.proposal_groups + 1)
+
+    def validate_case(self, case: Scenario, tokens: Callable[[str], int]) -> None:
+        if len(case.discovery) > self.discovery_passages or any(
+            tokens(e.text) > self.tokens_per_discovery_passage for e in case.discovery
+        ):
+            raise ValueError("public_discovery_exceeds_signed_schedule")
+        for trial in (case, case.probe):
+            if len(trial.support) > self.support_passages or any(
+                len(f.held) > self.held_passages or len(f.controls) > self.control_passages
+                for f in (trial.observed, trial.alternate)
+            ):
+                raise ValueError("public_trial_exceeds_signed_schedule")
+
+
 class PublicPatterns(Record):
     version: Literal[1]
     suite: Literal["P"]
@@ -186,12 +228,13 @@ async def page(run: ArmRuntime, case: Scenario) -> QueryResult:
 
 
 class Proposals:
-    def __init__(self, model: Provider) -> None:
+    def __init__(self, model: Provider, group_limit: int) -> None:
         self.model = model
+        self.group_limit = group_limit
         self.calls: list[tuple[tuple[str, ...], Predicate | None]] = []
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
-        if len(self.calls) >= 4:
+        if len(self.calls) >= self.group_limit:
             raise ValueError("proposal_slot_overflow")
         p = await self.model.propose(passages)
         self.calls.append((passages, p))
@@ -208,11 +251,12 @@ async def discover(
     model: DiscoveryProvider,
     blind: Freeform,
     method: Method,
+    group_limit: int,
 ) -> tuple[list[ProposalSlot], list[ProposalSlot]]:
     first = await page(primary, case)
     second = await page(freeform, case)
     x = {r.artifact_id: r.content for r in second.facts}
-    proposals = Proposals(model)
+    proposals = Proposals(model, group_limit)
     generated = await generate_candidates(
         DiscoveryPage(first),
         primary.agent,

@@ -17,7 +17,7 @@ from evaluation.harness.models import Record
 
 
 class ProviderBudget(Record):
-    calls: int = Field(gt=0)
+    calls: int = Field(gt=0, le=32)
     input_tokens: int = Field(gt=0)
     output_tokens: int = Field(gt=0)
     cost_usd: Decimal = Field(gt=0)
@@ -31,9 +31,9 @@ class ModelPlan(Record):
     tokenizer_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     temperature: Literal[0]
     seed: int = Field(ge=0)
-    max_output_tokens: int = Field(gt=0)
+    max_output_tokens: int = Field(gt=0, le=512)
     # Upper bound from the pinned deployment context limit (includes message framing).
-    max_input_tokens_per_attempt: int = Field(gt=0)
+    max_input_tokens_per_attempt: int = Field(gt=0, le=4096)
     proposal_prompt: str = Field(min_length=1)
     freeform_prompt: str = Field(min_length=1)
     score_prompt: str = Field(min_length=1)
@@ -47,6 +47,26 @@ class ModelPlan(Record):
         if self.completion_url == self.embedding_url or self.proposal_prompt == self.freeform_prompt:
             raise ValueError("distinct_operations_required")
         return self
+
+    def require_schedule_budget(self, discovery: int, groups: int) -> None:
+        # P embeds once, proposes per group and scores every passage for each distinct
+        # non-null proposal. This also covers X's one completion per group at the same tariff.
+        completions = groups * (1 + discovery)
+        attempts = 1 + completions
+        inputs = attempts * self.max_input_tokens_per_attempt
+        outputs = completions * self.max_output_tokens
+        cost = (
+            self.max_input_tokens_per_attempt * self.embedding_usd_per_million
+            + completions * self.max_input_tokens_per_attempt * self.input_usd_per_million
+            + outputs * self.output_usd_per_million
+        ) / 1_000_000
+        if (
+            self.budget.calls < attempts
+            or self.budget.input_tokens < inputs
+            or self.budget.output_tokens < outputs
+            or self.budget.cost_usd < cost
+        ):
+            raise ValueError("insufficient_p_worst_case_provider_budget")
 
     def tokenizer(self, trust: Path) -> Tokenizer:
         raw = (trust / "p-tokenizer.json").read_bytes()
