@@ -138,7 +138,7 @@ PASS or FAIL with a screenshot, and open a linked fix issue for every FAIL.
 
 | #   | Cause                                                   | Expected                                                                                                                                                                         | Result                                                                                                                          |
 | --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Stop the engine host process                            | Chat replies; the panel and the Explorer show "The memory engine is unavailable" with Retry; the indicator reads "Engine down"; after a restart, Retry recovers without a reload | PASS, isolated disposable stack, 2026-12-01                                                                                     |
+| D1  | Stop the engine host process                            | Chat replies; the panel and the Explorer show "The memory engine is unavailable" with Retry; the indicator reads "Engine down"; after a restart, Retry recovers without a reload | PASS, isolated disposable stack, 2026-12-01; route-specific screenshot capture pending                                          |
 | D2  | Stop the app process                                    | Every page shows the network message, no blank page; recovers after a restart without a reload                                                                                   | PASS, isolated disposable stack, Login and all five static routes, screenshots in `apps/api/docs/demo/evidence/d2/`, 2026-12-01 |
 | D3  | Edit `chronamind.auth` in sessionStorage to a bad token | The next request opens /login with "Session expired"                                                                                                                             | PASS, isolated disposable stack, 2026-12-01                                                                                     |
 | D4  | Restart the app with an invalid LLM key                 | Chat shows its error inline after the app's timeout; memory pages work for the seeded user                                                                                       | PASS with deterministic loopback model refusal, isolated stack, 2026-12-01                                                      |
@@ -151,8 +151,10 @@ isolated stack also recorded 15 scrubbed responses using a deterministic loopbac
 journeys. The isolated evidence used temporary Docker Compose project `chronamind-drill-5d3-scabnx`, loopback ports
 38441–38445, and state under `/tmp/studio-drill-5d3-scabNX`. D2 used a separate temporary project and ports 38541–38545.
 Neither drill read or modified the existing demo state. D4 proves application handling with a controlled stub and does not
-satisfy designated live-LLM credential acceptance. The D2 screenshots are sanitized local evidence. Neither result
-substitutes for designated live-laptop evidence.
+satisfy designated live-LLM credential acceptance. The D2 screenshots are sanitized local evidence and include signed-in
+route-state assertions before outage, during outage, and after recovery. The earlier duplicate screenshots were removed.
+D1, D3, D4, D5, D6, and D7 remain behaviorally verified from isolated drills, but their screenshots were not retained in
+this corrective run. Neither result substitutes for designated live-laptop evidence.
 
 ## Quality Gates
 
