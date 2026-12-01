@@ -1,0 +1,338 @@
+"""Verify W5 release metadata and detached offline attestations.
+
+This module validates metadata only. It does not read partitions, contact a provider,
+or enroll rows in PostgreSQL. The signed package is the canonical JSON encoding of
+``payload`` in the metadata document. Reviewer and owner signatures use OpenSSH's
+``ssh-keygen -Y`` verifier against explicitly supplied pinned trust files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+from datetime import timedelta
+from pathlib import Path, PurePosixPath
+from typing import Literal
+from urllib.parse import urlsplit, urlunsplit
+
+from pydantic import AwareDatetime, Field, field_validator, model_validator
+
+from evaluation.harness.config import canonical_json
+from evaluation.harness.models import Record
+
+_NAMESPACE = "chronamind-w5-release"
+_SHA256 = r"^[a-f0-9]{64}$"
+_REVISION = r"^[0-9a-f]{40,64}$"
+_LOGIN = r"^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+
+
+def _hash(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+class TaggedArtifact(Record):
+    tag: str = Field(min_length=1)
+    sha256: str = Field(pattern=_SHA256)
+
+
+class Window(Record):
+    opens_at: AwareDatetime
+    closes_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def bounded_utc(self) -> Window:
+        if self.opens_at.utcoffset() != timedelta(0) or self.closes_at.utcoffset() != timedelta(0):
+            raise ValueError("release_window_must_be_utc")
+        if self.closes_at <= self.opens_at:
+            raise ValueError("release_window_must_be_ordered")
+        if self.closes_at - self.opens_at > timedelta(days=7):
+            raise ValueError("release_window_exceeds_bound")
+        return self
+
+
+class SuiteMetadata(Record):
+    suite: Literal["P", "U"]
+    edition: str = Field(min_length=1)
+    public_sha256: str = Field(pattern=_SHA256)
+    sealed_sha256: str = Field(pattern=_SHA256)
+    grid_count: int = Field(gt=0)
+    grid_sha256: str = Field(pattern=_SHA256)
+    publisher_login: str = Field(pattern=_LOGIN)
+    scorer_login: str = Field(pattern=_LOGIN)
+    window: Window
+
+    @field_validator("edition")
+    @classmethod
+    def nonblank_edition(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("nonblank_edition_required")
+        return value
+
+    @model_validator(mode="after")
+    def separate_logins(self) -> SuiteMetadata:
+        if self.publisher_login == self.scorer_login:
+            raise ValueError("publisher_and_scorer_must_differ")
+        return self
+
+
+class ReviewerAttestation(Record):
+    role: Literal["methodology_owner", "project_lead", "supervisor"]
+    identity: str = Field(min_length=1)
+    trust_path: str = Field(min_length=1)
+    signature_path: str = Field(min_length=1)
+    signed_at: AwareDatetime
+
+
+class OwnerAuthorization(Record):
+    suite: Literal["P", "U"]
+    identity: str = Field(min_length=1)
+    trust_path: str = Field(min_length=1)
+    signature_path: str = Field(min_length=1)
+    authorized_at: AwareDatetime
+    operator_login: str = Field(pattern=_LOGIN)
+
+
+class ReleasePayload(Record):
+    protocol: TaggedArtifact
+    freeze: TaggedArtifact
+    config: TaggedArtifact
+    scorer: TaggedArtifact
+    immutable_revision: str = Field(pattern=_REVISION)
+    provider: str = Field(min_length=1)
+    endpoints: tuple[str, ...] = Field(min_length=1)
+    custody_authority: str = Field(min_length=1)
+    suites: tuple[SuiteMetadata, ...] = Field(min_length=2, max_length=2)
+
+    @field_validator("provider")
+    @classmethod
+    def nonblank_provider(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("provider_required")
+        return value
+
+    @field_validator("endpoints")
+    @classmethod
+    def canonical_endpoints(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("duplicate_provider_endpoint")
+        for endpoint in value:
+            parsed = urlsplit(endpoint)
+            if (
+                parsed.scheme != "https"
+                or not parsed.netloc
+                or parsed.username
+                or parsed.password
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("canonical_https_endpoint_required")
+            if endpoint != urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "/", "", "")):
+                raise ValueError("noncanonical_provider_endpoint")
+        return value
+
+    @field_validator("custody_authority")
+    @classmethod
+    def canonical_authority(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "https"
+            or not parsed.netloc
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("canonical_custody_authority_required")
+        canonical = urlunsplit(("https", parsed.netloc.lower(), parsed.path or "/", "", ""))
+        if value != canonical:
+            raise ValueError("noncanonical_custody_authority")
+        return value
+
+    @model_validator(mode="after")
+    def distinct_suites(self) -> ReleasePayload:
+        if {suite.suite for suite in self.suites} != {"P", "U"}:
+            raise ValueError("both_w5_suites_required")
+        if len({suite.edition for suite in self.suites}) != 2:
+            raise ValueError("distinct_suite_editions_required")
+        return self
+
+
+class ReleaseMetadata(Record):
+    schema_version: Literal[1]
+    package_sha256: str = Field(pattern=_SHA256)
+    payload: ReleasePayload
+    reviewers: tuple[ReviewerAttestation, ...] = Field(min_length=3, max_length=3)
+    owner_authorizations: tuple[OwnerAuthorization, ...] = Field(min_length=2, max_length=2)
+
+
+class EnrollmentMetadata(Record):
+    """The exact per-suite values a custodian may use for an enrollment row."""
+
+    suite: Literal["P", "U"]
+    edition: str
+    package_sha256: str
+    public_sha256: str
+    sealed_sha256: str
+    grid_count: int
+    grid_sha256: str
+    publisher_login: str
+    scorer_login: str
+    opens_at: AwareDatetime
+    closes_at: AwareDatetime
+    provider: str
+    endpoints: tuple[str, ...]
+    custody_authority: str
+    immutable_revision: str
+
+
+def _canonical_payload(payload: ReleasePayload) -> bytes:
+    return canonical_json(payload.model_dump(mode="json"))
+
+
+def _safe_path(root: Path, relative: str) -> Path:
+    candidate = PurePosixPath(relative)
+    if candidate.is_absolute() or ".." in candidate.parts or not relative:
+        raise ValueError("attestation_path_must_be_relative")
+    resolved_root = root.resolve()
+    resolved = (resolved_root / Path(*candidate.parts)).resolve()
+    if resolved != resolved_root and resolved_root not in resolved.parents:
+        raise ValueError("attestation_path_outside_trust_root")
+    if resolved.is_symlink():
+        raise ValueError("attestation_symlink_rejected")
+    return resolved
+
+
+def _verify_signature(data: bytes, identity: str, trust_path: Path, signature_path: Path) -> None:
+    result = subprocess.run(
+        [
+            "ssh-keygen",
+            "-Y",
+            "verify",
+            "-f",
+            str(trust_path),
+            "-I",
+            identity,
+            "-n",
+            _NAMESPACE,
+            "-s",
+            str(signature_path),
+        ],
+        input=data,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    if result.returncode != 0:
+        raise ValueError("release_signature_invalid")
+
+
+def _trust_identity(path: Path, expected: str) -> None:
+    lines = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    if len(lines) != 1 or not lines[0].startswith(expected + " "):
+        raise ValueError("pinned_trust_identity_mismatch")
+
+
+def _owner_bytes(payload: ReleasePayload, authorization: OwnerAuthorization) -> bytes:
+    suite = next(item for item in payload.suites if item.suite == authorization.suite)
+    return canonical_json(
+        {
+            "package_sha256": _hash(_canonical_payload(payload)),
+            "suite": suite.suite,
+            "edition": suite.edition,
+            "window": suite.window.model_dump(mode="json"),
+            "operator_login": authorization.operator_login,
+            "publisher_login": suite.publisher_login,
+            "scorer_login": suite.scorer_login,
+            "provider": payload.provider,
+            "endpoints": payload.endpoints,
+            "custody_authority": payload.custody_authority,
+            "grid_sha256": suite.grid_sha256,
+        }
+    )
+
+
+def verify_release_package(metadata_path: Path, trust_root: Path) -> tuple[EnrollmentMetadata, ...]:
+    """Validate a package and return immutable enrollment metadata for both suites."""
+    metadata = ReleaseMetadata.model_validate_json(metadata_path.read_bytes())
+    payload_bytes = _canonical_payload(metadata.payload)
+    if _hash(payload_bytes) != metadata.package_sha256:
+        raise ValueError("release_package_digest_mismatch")
+    if {review.role for review in metadata.reviewers} != {"methodology_owner", "project_lead", "supervisor"}:
+        raise ValueError("three_distinct_reviewer_roles_required")
+    if len({review.identity for review in metadata.reviewers}) != 3:
+        raise ValueError("duplicate_reviewer_identity")
+    reviewer_trust_paths = {review.trust_path for review in metadata.reviewers}
+    if len(reviewer_trust_paths) != 3:
+        raise ValueError("independent_reviewer_trust_required")
+    if len({review.signature_path for review in metadata.reviewers}) != 3:
+        raise ValueError("duplicate_reviewer_signature_path")
+    reviewer_key_bytes: set[bytes] = set()
+    for review in metadata.reviewers:
+        trust = _safe_path(trust_root, review.trust_path)
+        key_bytes = trust.read_bytes()
+        if key_bytes in reviewer_key_bytes:
+            raise ValueError("independent_reviewer_keys_required")
+        reviewer_key_bytes.add(key_bytes)
+        signature = _safe_path(trust_root, review.signature_path)
+        _trust_identity(trust, review.identity)
+        _verify_signature(payload_bytes, review.identity, trust, signature)
+    if {auth.suite for auth in metadata.owner_authorizations} != {"P", "U"}:
+        raise ValueError("separate_suite_authorizations_required")
+    reviewer_time = max(review.signed_at for review in metadata.reviewers)
+    owner_ids: set[str] = set()
+    result: list[EnrollmentMetadata] = []
+    for authorization in metadata.owner_authorizations:
+        if authorization.identity in owner_ids or authorization.identity in {
+            review.identity for review in metadata.reviewers
+        }:
+            raise ValueError("owner_identity_must_be_distinct")
+        owner_ids.add(authorization.identity)
+        if authorization.authorized_at <= reviewer_time:
+            raise ValueError("owner_authorization_must_be_later")
+        suite = next(item for item in metadata.payload.suites if item.suite == authorization.suite)
+        if authorization.operator_login in {suite.publisher_login, suite.scorer_login}:
+            raise ValueError("operator_must_be_separate_login")
+        trust = _safe_path(trust_root, authorization.trust_path)
+        signature = _safe_path(trust_root, authorization.signature_path)
+        _trust_identity(trust, authorization.identity)
+        _verify_signature(_owner_bytes(metadata.payload, authorization), authorization.identity, trust, signature)
+        result.append(
+            EnrollmentMetadata(
+                suite=suite.suite,
+                edition=suite.edition,
+                package_sha256=metadata.package_sha256,
+                public_sha256=suite.public_sha256,
+                sealed_sha256=suite.sealed_sha256,
+                grid_count=suite.grid_count,
+                grid_sha256=suite.grid_sha256,
+                publisher_login=suite.publisher_login,
+                scorer_login=suite.scorer_login,
+                opens_at=suite.window.opens_at,
+                closes_at=suite.window.closes_at,
+                provider=metadata.payload.provider,
+                endpoints=metadata.payload.endpoints,
+                custody_authority=metadata.payload.custody_authority,
+                immutable_revision=metadata.payload.immutable_revision,
+            )
+        )
+    return tuple(sorted(result, key=lambda item: item.suite))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify an offline W5 release package")
+    parser.add_argument("metadata", type=Path)
+    parser.add_argument("--trust-root", required=True, type=Path)
+    args = parser.parse_args(argv)
+    enrollments = verify_release_package(args.metadata, args.trust_root)
+    print(json.dumps([item.model_dump(mode="json") for item in enrollments], sort_keys=True, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
