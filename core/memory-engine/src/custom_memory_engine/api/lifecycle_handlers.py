@@ -227,6 +227,7 @@ class LifecycleHandlers:
                     schema_name=self.runtime.schema_name,
                     epoch_start=epoch,
                     expected_blocks=call.ctx.expected_verification_blocks,
+                    expected_block_history=call.ctx.expected_block_history,
                     family_size_bound=call.ctx.verification_family_limit,
                 )
             except VerificationError as exc:

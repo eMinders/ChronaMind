@@ -9,7 +9,6 @@ for idempotent work. A lease can expire after a remote effect but before acknowl
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import re
 import sqlite3
@@ -24,6 +23,8 @@ from scipy.special import betainccinv
 
 from custom_memory_engine.api.entry import CallerContext, EntryError
 from custom_memory_engine.soundness.admission import DEFAULT_TAU_CONFIDENCE, TAIL_PROBABILITY
+from custom_memory_engine.soundness.blocks import block_history
+from custom_memory_engine.soundness.blocks import digest as _digest
 
 type Trigger = Literal["new_data", "staleness", "contradiction", "explicit"]
 _TRIGGERS = frozenset({"new_data", "staleness", "contradiction", "explicit"})
@@ -51,7 +52,11 @@ class ReflectionLimits:
 
 @dataclass(frozen=True)
 class CompletedBlock:
-    """One sealed development block. Any counter or undetermined opportunity marks it failed."""
+    """One sealed development block. A counter or undetermined opportunity marks it failed.
+
+    For verification, use soundness.blocks.week_fingerprint with the UTC ISO year/week
+    and every held-out artifact version ID in that week, in chronological block order.
+    """
 
     fingerprint: str
     failed: bool
@@ -143,10 +148,16 @@ class _AttemptEngine:
             ctx = self.effect_ctx
             if operation == "verify":
                 counts = (self.look.completed_blocks, self.look.failed_blocks)
-                if ctx.expected_verification_blocks not in (None, counts):
+                if ctx.expected_verification_blocks not in (None, counts) or ctx.expected_block_history not in (
+                    None,
+                    self.look.block_history,
+                ):
                     raise EntryError("precondition_failed")
                 ctx = replace(
-                    ctx, expected_verification_blocks=counts, verification_family_limit=self.look.family_limit
+                    ctx,
+                    expected_verification_blocks=counts,
+                    expected_block_history=self.look.block_history,
+                    verification_family_limit=self.look.family_limit,
                 )
         if self.closed or self.clock() >= self.deadline:
             raise EntryError("precondition_failed")
@@ -189,6 +200,7 @@ class ReflectionLook:
     attempt: int
     failed_blocks: int
     family_limit: int | None = None
+    block_history: str = ""
 
     @property
     def tail_probability(self) -> float:
@@ -208,10 +220,6 @@ class ReflectionLook:
         if not 0 <= upper <= 1:
             raise ValueError("invalid_lifetime_bound")
         return 1.0 - upper
-
-
-def _digest(parts: Sequence[str]) -> str:
-    return hashlib.sha256(json.dumps(list(parts), separators=(",", ":")).encode()).hexdigest()
 
 
 def _owner(ctx: CallerContext) -> str:
@@ -268,7 +276,7 @@ class ReflectionQueue:
         blocks = tuple(blocks)
         if any(not isinstance(b, CompletedBlock) for b in blocks) or len({b.fingerprint for b in blocks}) != n:
             raise ValueError("invalid_block_history")
-        fingerprints = tuple(b.fingerprint + str(int(b.failed)) for b in blocks)
+        fingerprints = tuple((b.fingerprint, b.failed) for b in blocks)
         family_parts = [target.method_family, target.predicate_key]
         if target.lane != "verification":
             family_parts.append(target.lane)
@@ -282,7 +290,7 @@ class ReflectionQueue:
                 (owner, family),
             ).fetchone()
             previous = last[0] if last else 0
-            if last and (n < previous or _digest(fingerprints[:previous]) != last[1]):
+            if last and (n < previous or block_history(fingerprints[:previous]) != last[1]):
                 return "history_changed"
             if n == previous:
                 return "duplicate"
@@ -297,7 +305,7 @@ class ReflectionQueue:
                     owner,
                     family,
                     n,
-                    _digest(fingerprints),
+                    block_history(fingerprints),
                     sum(b.failed for b in blocks),
                     json.dumps(asdict(target)),
                     trigger,
@@ -315,7 +323,7 @@ class ReflectionQueue:
                 (owner, now, self.limits.attempts),
             )
             row = db.execute(
-                "SELECT key, trigger, target, blocks, attempts, failed FROM jobs WHERE owner=? "
+                "SELECT key, trigger, target, blocks, attempts, failed, prefix FROM jobs WHERE owner=? "
                 "AND state IN ('ready','leased') AND due<=? "
                 "AND COALESCE(json_extract(target, '$.work_digest'), '')=? ORDER BY due, rowid LIMIT 1",
                 (owner, now, work_digest or ""),
@@ -327,7 +335,14 @@ class ReflectionQueue:
                 (now + self.limits.lease_seconds, row[0]),
             )
             return ReflectionLook(
-                row[0], row[1], ReflectionTarget(**json.loads(row[2])), row[3], row[4] + 1, row[5], self.limits.jobs
+                row[0],
+                row[1],
+                ReflectionTarget(**json.loads(row[2])),
+                row[3],
+                row[4] + 1,
+                row[5],
+                self.limits.jobs,
+                row[6],
             )
 
     def pending(self, ctx: CallerContext, work_digest: str) -> str | None:

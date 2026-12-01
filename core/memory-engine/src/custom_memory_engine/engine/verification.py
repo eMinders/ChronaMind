@@ -213,6 +213,7 @@ async def record_verification(
     schema_name: str = "cme_engine",
     epoch_start: int | None = None,
     expected_blocks: tuple[int, int] | None = None,
+    expected_block_history: str | None = None,
     family_size_bound: int | None = None,
     expiry_days: Mapping[str, int] = V2_D14_EXPIRY_DAYS,
 ) -> str:
@@ -300,7 +301,7 @@ async def record_verification(
             refutation_attempts = int(stats_row[4])
             verified_method_id = None if stats_row[5] is None else str(stats_row[5])
             typed = stats_row[6] is not None or stats_row[7] == "recurring_relation"
-            if expected_blocks is not None and not typed:
+            if (expected_blocks is not None or expected_block_history is not None) and not typed:
                 raise VerificationError("grounded_verification_required")
             if typed and not record.negative_control_artifact_ids:
                 raise VerificationError("negative_control_artifacts_required")
@@ -341,6 +342,7 @@ async def record_verification(
                     read_set=read_set,
                     schema_name=schema_name,
                     expected_blocks=expected_blocks,
+                    expected_block_history=expected_block_history,
                     family_size_bound=family_size_bound,
                 )
                 admitted_confidence = min(admitted_confidence, heldout_confidence)

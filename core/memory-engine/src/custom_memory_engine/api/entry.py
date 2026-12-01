@@ -27,6 +27,7 @@ HTTP transport is out of scope.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -131,8 +132,13 @@ class CallerContext:
     # Only a trusted in-process adapter can attach usage. The transport constructs a fresh context.
     cognition_events: tuple[CostEvent, ...] = ()
     verification_family_limit: int | None = None
+    # Trusted scheduler's ordered week and outcome digest, re-derived inside the verification transaction.
+    expected_block_history: str | None = None
 
     def __post_init__(self) -> None:
+        history = self.expected_block_history
+        if history is not None and (not isinstance(history, str) or not re.fullmatch(r"[0-9a-f]{64}", history)):
+            raise EntryError("validation_error", "invalid_block_history")
         limit = self.verification_family_limit
         if limit is not None and (type(limit) is not int or not 1 <= limit <= 1_000_000):
             raise EntryError("validation_error", "invalid_verification_family_limit")

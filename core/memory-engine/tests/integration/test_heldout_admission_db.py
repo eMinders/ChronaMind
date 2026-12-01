@@ -1,20 +1,26 @@
 """Exercise typed verification against actual derivations, turn witnesses and calendar weeks."""
 
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from psycopg import AsyncConnection
 
 from chronamind_cognition.facets import infer_facet
+from chronamind_cognition.pipeline import DevelopmentSplit, Verify, run_development_reflection
+from chronamind_cognition.scheduler import CompletedBlock, ReflectionLimits, ReflectionQueue
 from custom_memory_engine.api.entry import Engine
+from custom_memory_engine.api.read_handlers import Artifact
 from custom_memory_engine.api.relation_predicate import RelationPredicate
 from custom_memory_engine.api.runtime import DbTargets, Receipt
 from custom_memory_engine.api.wiring import wire_engine
 from custom_memory_engine.engine.heldout_admission import evaluate_heldout
+from custom_memory_engine.engine.statistics import ArtifactStats
 from custom_memory_engine.engine.transactions import CandidateVersionInput, DerivationInput, commit_initial_version
 from custom_memory_engine.engine.verification import SplitWindow, VerificationError
 from custom_memory_engine.grounding.sources import canonical_hash
-from custom_memory_engine.soundness.admission import cp_upper
+from custom_memory_engine.soundness.admission import TAIL_PROBABILITY, cp_upper
+from custom_memory_engine.soundness.blocks import block_history, week_fingerprint
 from tests.integration.test_api_wiring_structure import T0, caller, database, world  # noqa: F401
 from tests.integration.test_infer_db import method
 from tests.integration.test_read_path_db import CODING_PROFILE
@@ -132,6 +138,7 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(
             control_ids: tuple[str, ...] = controls,
             family_size_bound: int = 1,
             expected_blocks: tuple[int, int] | None = None,
+            expected_block_history: str | None = None,
         ) -> float:
             async with runtime.session("alice") as connection:
                 return await evaluate_heldout(
@@ -147,6 +154,7 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(
                     schema_name=schema,
                     family_size_bound=family_size_bound,
                     expected_blocks=expected_blocks,
+                    expected_block_history=expected_block_history,
                 )
 
         if scenario != "admit":
@@ -193,6 +201,14 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(
         assert await evaluate(held_out_ids=(*held, unknown), expected_blocks=(80, 1)) == pytest.approx(
             1 - cp_upper(1, 80)
         )
+        # Keep all version IDs and totals, but move the failure from the first week to the second.
+        groups = [(held[0], unknown), *((pin,) for pin in held[1:79]), held[79:]]
+        swapped = block_history(
+            (week_fingerprint((START + timedelta(weeks=i)).isocalendar()[:2], pins), i == 2)
+            for i, pins in enumerate(groups, 1)
+        )
+        with pytest.raises(VerificationError, match="block_history_mismatch"):
+            await evaluate(held_out_ids=(*held, unknown), expected_blocks=(80, 1), expected_block_history=swapped)
         with pytest.raises(VerificationError, match="control_invalid"):
             await evaluate(control_ids=(*controls, unknown))
         await conn.execute(
@@ -201,3 +217,73 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(
         )
         with pytest.raises(VerificationError, match="admission_bound_unmet"):
             await evaluate(held_out_ids=(*held, unknown), expected_blocks=(1, 1))
+
+
+async def test_scheduled_verification_binds_the_entire_held_out_history(database, tmp_path: Path) -> None:  # noqa: F811
+    async with world(database) as (conn, initial, _):
+        assert isinstance(initial.resolver, DbTargets)
+        engine = wire_engine(
+            initial.resolver.runtime, profile=CODING_PROFILE.model_copy(update={"facets": ("preference",)})
+        )
+        ctx = caller("alice", "B")
+        ref = await method(engine)
+        start = START - timedelta(weeks=50)
+        support = tuple([await _episode(conn, engine, i, -50, BLUE) for i in range(40)])
+        await conn.execute("SELECT set_config('app.clock', '', false)")
+        target = await infer_facet(engine, ctx, scope="/u/alice/", slot="context_0", source_ids=support, method=ref)
+        assert isinstance(target, Receipt)
+        stats = await engine.call(ctx, "stats", {"artifact_id": target.id})
+        assert isinstance(stats, ArtifactStats) and stats.method_family and stats.predicate_key
+        n = 128
+        held = tuple([await _episode(conn, engine, 100 + i, -49 + i, BLUE) for i in range(n)])
+        controls = tuple([await _episode(conn, engine, 300 + i, 79 + i, OTHER) for i in range(8)])
+        blocks = tuple(
+            CompletedBlock(week_fingerprint((start + timedelta(weeks=i)).isocalendar()[:2], [pin]), False)
+            for i, pin in enumerate(held, 1)
+        )
+        work = Verify(
+            operation="verification",
+            anchor=target.id,
+            method_family=stats.method_family,
+            predicate_key=stats.predicate_key,
+            blocks=blocks,
+            split=DevelopmentSplit(
+                held_out_split_id="development",
+                negative_control_slice_id="controls",
+                support_window=(start, start + timedelta(weeks=1)),
+                held_out_window=(start + timedelta(weeks=1), start + timedelta(weeks=n + 9)),
+                support_context_key="discovery",
+                held_out_context_key="followup",
+                support_artifact_ids=support,
+                held_out_artifact_ids=held,
+                negative_control_artifact_ids=controls,
+            ),
+        )
+        limits = ReflectionLimits(4, 1, 30, 1, n, 1, 32)
+        wrong_queue = ReflectionQueue(tmp_path / "wrong", limits)
+        wrong = (CompletedBlock(week_fingerprint(start.isocalendar()[:2], held[:1]), False), *blocks[1:])
+        for history in (wrong[:1], wrong):
+            result = await run_development_reflection(
+                engine, ctx, work.model_copy(update={"blocks": history}), queue=wrong_queue, clock=lambda: 0
+            )
+            assert result.state == "suppressed"
+        before = await engine.call(ctx, "get", {"artifact_id": target.id})
+        assert isinstance(before, Artifact) and before.channel == "hypotheses"
+        queue = ReflectionQueue(tmp_path / "correct", limits)
+        result = await run_development_reflection(engine, ctx, work, queue=queue, clock=lambda: 0)
+        assert result.state == "completed"
+        after = await engine.call(ctx, "get", {"artifact_id": target.id})
+        assert isinstance(after, Artifact) and after.channel == "facts"
+        stats = await engine.call(ctx, "stats", {"artifact_id": target.id})
+        assert isinstance(stats, ArtifactStats) and stats.verification == "verified"
+        assert stats.confidence == pytest.approx(1 - cp_upper(0, n, tail_probability=TAIL_PROBABILITY / (n * (n + 1))))
+        pins = await conn.execute(
+            "SELECT a.role, a.artifact_id FROM verification_artifact a "
+            "JOIN verification v ON v.id=a.verification_id AND v.user_id=a.user_id WHERE v.version_id=%s",
+            (target.id,),
+        )
+        assert set(await pins.fetchall()) == {
+            (role, pin)
+            for role, group in (("support", support), ("held_out", held), ("negative_control", controls))
+            for pin in group
+        }

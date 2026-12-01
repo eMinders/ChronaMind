@@ -21,6 +21,7 @@ from chronamind_cognition.scheduler import (
     run_reflection,
 )
 from custom_memory_engine.api.entry import Call, CallerContext, Engine, EntryError
+from custom_memory_engine.soundness.blocks import block_history
 from evaluation.stats.scheduler import lifetime_failure_upper
 from tests.test_api_entry import KNOWN, Methods, Resolver, ctx
 
@@ -152,6 +153,7 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
                 ALICE,
                 expected_deletion_epoch=target.deletion_epoch,
                 expected_verification_blocks=blocks,
+                expected_block_history=block_history((b.fingerprint, b.failed) for b in BLOCKS) if blocks else None,
                 verification_family_limit=LIMITS.jobs if blocks is not None else None,
             )
         else:

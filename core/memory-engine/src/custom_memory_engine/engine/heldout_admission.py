@@ -20,6 +20,7 @@ from custom_memory_engine.soundness.admission import (
     TAIL_PROBABILITY,
     cp_upper,
 )
+from custom_memory_engine.soundness.blocks import block_history, week_fingerprint
 
 if TYPE_CHECKING:
     from custom_memory_engine.engine.verification import SplitWindow, VerificationError
@@ -113,6 +114,7 @@ async def evaluate_heldout(
     schema_name: str,
     family_size_bound: int,
     expected_blocks: tuple[int, int] | None = None,
+    expected_block_history: str | None = None,
 ) -> float:
     """Return a lower bound over UTC weeks. The trusted scheduler supplies its persisted per-owner job cap.
 
@@ -188,6 +190,7 @@ async def evaluate_heldout(
     turns: set[str] = set()
     sessions: dict[str, int] = {}
     session_weeks: dict[str, tuple[int, int]] = {}
+    week_ids: dict[tuple[int, int], list[str]] = defaultdict(list)
     weeks: dict[tuple[int, int], set[str]] = {}
     reference_blocks: dict[tuple[int, int], list[tuple[bool, bool]]] = defaultdict(list)
     unknown_count = 0
@@ -240,6 +243,7 @@ async def evaluate_heldout(
         if state == "outside":
             state = "undetermined"
         unknown_count += state == "undetermined"
+        week_ids[week].append(identifier)
         weeks.setdefault(week, set()).add(state)
     if discovery_weeks.intersection(reference_blocks):
         raise _refuse("verification_discovery_block_overlap")
@@ -253,11 +257,16 @@ async def evaluate_heldout(
         or expected_blocks != (completed, failed)
     ):
         raise _refuse("verification_block_count_mismatch")
+    if expected_block_history is not None and expected_block_history != block_history(
+        (week_fingerprint(week, week_ids[week]), weeks[week] != {"support"}) for week in sorted(weeks)
+    ):
+        raise _refuse("verification_block_history_mismatch")
     determined = sum("undetermined" not in states for states in weeks.values())
     coverage = min(determined / completed, 1 - unknown_count / len(held_out_ids))
     if coverage < DEFAULT_TAU_COVERAGE:
         raise _refuse("admission_bound_unmet")
-    lower = 1 - cp_upper(failed, completed, tail_probability=min(TAIL_PROBABILITY, family_alpha))
+    tail = TAIL_PROBABILITY / (completed * (completed + 1)) if expected_block_history is not None else TAIL_PROBABILITY
+    lower = 1 - cp_upper(failed, completed, tail_probability=min(tail, family_alpha))
     if lower < DEFAULT_TAU_CONFIDENCE:
         raise _refuse("admission_bound_unmet")
     if _reference_p_value(reference_blocks) > family_alpha:
