@@ -56,6 +56,7 @@ def test_unsafe_contradictions_are_refused_before_any_public_call() -> None:
 def test_planning_is_stable_bounded_and_idempotent() -> None:
     first = item(association_id="a")
     second = item(association_id="b", artifact_id="inferred-2")
+    assert plan_contradictions((second, first), budget=0) == ()
     decisions = plan_contradictions((second, first), budget=1)
     assert len(decisions) == 1
     assert decisions[0].artifact_id == "inferred-1"

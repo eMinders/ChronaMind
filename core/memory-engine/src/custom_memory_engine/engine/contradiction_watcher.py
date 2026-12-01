@@ -92,8 +92,10 @@ def plan_contradictions(
     items: Iterable[Contradiction], *, seen_keys: Iterable[str] = (), budget: int = 16
 ) -> tuple[WatchDecision, ...]:
     """Return stable, bounded decisions and suppress repeated notifications."""
-    if isinstance(budget, bool) or budget < 0:
+    if type(budget) is not int or budget < 0:
         raise ValueError("watcher_budget_invalid")
+    if budget == 0:
+        return ()
     seen = set(seen_keys)
     decisions: list[WatchDecision] = []
     for item in sorted(items, key=lambda value: (value.artifact_id, value.association_id, value.evidence_id)):
