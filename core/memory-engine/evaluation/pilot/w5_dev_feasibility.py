@@ -1,7 +1,11 @@
 """Offline development planning. Pipe an independently cleared summary export to
 `python -m evaluation.pilot.w5_dev_feasibility --sha256 HEX`. The digest must come
 from independent review of the exact export. The program never resolves input paths.
-Use `--schema` for the JSON contract. Repeat with alternative fixed sample counts.
+Use `--schema` for the export contract and `--statement-schema` for the independent
+provider statement. A metered export binds the exact statement bytes by SHA-256.
+For example, supply approved summary bytes on stdin and approved statement bytes
+on descriptor 3 with `--sha256 HEX --provider-statement-fd 3`.
+Repeat with alternative fixed sample counts.
 
 Inputs are complete iid scenario/user clusters drawn from the proposed mixtures.
 Each user's four scores are all-opportunity paired gains, equally averaged over the
@@ -17,6 +21,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import sys
 from collections import Counter
 from typing import Annotated, Literal
@@ -26,7 +31,7 @@ from pydantic import Field, PositiveFloat, model_validator
 from scipy.special import ndtr, ndtri
 
 from evaluation.pilot.w5_design_rehearsal import far_limit
-from evaluation.pilot.w5_dev_budget import Name, Record, Tariff, Unit, budget
+from evaluation.pilot.w5_dev_budget import Name, ProviderStatement, Record, Tariff, Unit, budget, reconcile_statement
 
 Count = Annotated[int, Field(ge=0, le=4)]
 Gain = Annotated[float, Field(ge=-1, le=1)]
@@ -58,6 +63,7 @@ class Export(Record):
     evidence: Literal["invented", "metered_development"]
     eligibility_record: Name
     reconciliation_record: Name
+    provider_statement_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     scorer_revision: Name
     tariff: Tariff
     elapsed_seconds: PositiveFloat
@@ -66,7 +72,16 @@ class Export(Record):
     units: list[Unit]
 
 
-def analyze(raw: bytes, sha256: str, n_p: int = 1024, n_u: int = 256, draws: int = 2000, seed: int = 5003) -> dict:
+def analyze(
+    raw: bytes,
+    sha256: str,
+    n_p: int = 1024,
+    n_u: int = 256,
+    draws: int = 2000,
+    seed: int = 5003,
+    *,
+    provider_statement: bytes | None = None,
+) -> dict:
     if hashlib.sha256(raw).hexdigest() != sha256:
         raise ValueError("development_export_digest_mismatch")
     data = Export.model_validate_json(raw)
@@ -77,6 +92,16 @@ def analyze(raw: bytes, sha256: str, n_p: int = 1024, n_u: int = 256, draws: int
     if len(set(scenarios)) != len(scenarios) or len(set(users)) != len(users):
         raise ValueError("duplicate_cluster")
     costs = budget(data.units, scenarios, users, n_p, n_u, data.tariff, data.elapsed_seconds)
+    if (
+        data.evidence == "metered_development"
+        or data.provider_statement_sha256 is not None
+        or provider_statement is not None
+    ):
+        if data.provider_statement_sha256 is None or provider_statement is None:
+            raise ValueError("provider_statement_and_digest_required")
+        costs["reconciliation"] = reconcile_statement(
+            provider_statement, data.provider_statement_sha256, data.units, data.tariff
+        )
     cells = Counter({k: 0 for k in ("both", "P_only", "X_only", "neither")})
     strata = Counter()
     differences = []
@@ -141,14 +166,31 @@ if __name__ == "__main__":
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--sha256")
     source.add_argument("--schema", action="store_true")
+    source.add_argument("--statement-schema", action="store_true")
+    parser.add_argument(
+        "--provider-statement-fd", type=int, help="Open descriptor for the reviewed provider statement"
+    )
     parser.add_argument("--scenarios", type=int, default=1024)
     parser.add_argument("--users", type=int, default=256)
     parser.add_argument("--draws", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=5003)
     args = parser.parse_args()
-    report = (
-        Export.model_json_schema()
-        if args.schema
-        else analyze(sys.stdin.buffer.read(), args.sha256, args.scenarios, args.users, args.draws, args.seed)
-    )
+    if args.schema or args.statement_schema:
+        report = (Export if args.schema else ProviderStatement).model_json_schema()
+    else:
+        statement = None
+        if args.provider_statement_fd is not None:
+            if args.provider_statement_fd < 3:
+                parser.error("provide the statement on a separate descriptor (3 or higher)")
+            with os.fdopen(args.provider_statement_fd, "rb", closefd=False) as stream:
+                statement = stream.read()
+        report = analyze(
+            sys.stdin.buffer.read(),
+            args.sha256,
+            args.scenarios,
+            args.users,
+            args.draws,
+            args.seed,
+            provider_statement=statement,
+        )
     print(json.dumps(report, sort_keys=True, allow_nan=False))

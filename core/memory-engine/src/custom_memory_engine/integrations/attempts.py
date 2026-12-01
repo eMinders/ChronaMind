@@ -15,6 +15,7 @@ class AttemptUsage:
     elapsed_ns: int
     input_tokens: int | None = None
     output_tokens: int | None = None
+    provider_request_id: str | None = None
 
 
 class AttemptObserver(Protocol):
@@ -35,10 +36,11 @@ async def post(client: httpx.AsyncClient, route: str, payload: Mapping[str, obje
     finish = active.reserve()
     started = monotonic_ns()
     success = False
-    inputs = outputs = None
+    inputs = outputs = request_id = None
     try:
         response = await client.post(route, json=payload)
         success = response.is_success
+        request_id = response.headers.get("x-request-id") or response.headers.get("request-id")
         try:
             body = response.json()
             usage = body.get("usage") if isinstance(body, dict) else None
@@ -49,4 +51,4 @@ async def post(client: httpx.AsyncClient, route: str, payload: Mapping[str, obje
             pass
         return response
     finally:
-        finish(AttemptUsage(success, monotonic_ns() - started, inputs, outputs))
+        finish(AttemptUsage(success, monotonic_ns() - started, inputs, outputs, request_id))
