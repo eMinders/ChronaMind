@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
-from chronamind_cognition.accounting import Configuration, ReflectionMeter
+from chronamind_cognition.accounting import Configuration, ReflectionMeter, flush_pending
 from chronamind_cognition.candidates import Embedder, Method, Provider, generate_candidates
 from chronamind_cognition.contradiction_watcher import WatchJournal, watch_contradictions
 from chronamind_cognition.facets import infer_facet
@@ -114,6 +114,17 @@ async def run_development_reflection(
     """
     identity = json.dumps([work.model_dump(mode="json"), asdict(configuration)], sort_keys=True, separators=(",", ":"))
     digest = sha256(identity.encode()).hexdigest()
+
+    async def deliver() -> bool:
+        try:
+            async with asyncio.timeout(5):
+                await flush_pending(queue, engine, ctx, digest, configuration)
+            return True
+        except Exception:
+            return False
+
+    if not await deliver():
+        return RunResult("accounting_pending")
     enqueued = await enqueue_reflection(
         queue,
         engine,
@@ -149,7 +160,6 @@ async def run_development_reflection(
                 provider=meter,
                 entity_names=work.entity_names,
             )
-            await meter.flush(public, caller)
             candidates = [
                 item for item in page.candidates if work.predicate is None or item.predicate == work.predicate
             ]
@@ -204,10 +214,19 @@ async def run_development_reflection(
         effect, artifact_id = result.effect, result.id
         return "completed"
 
+    final_cost: tuple[str, int, str] | None = None
+
     async def dispatch(
         public: PublicEngine, caller: CallerContext, look: ReflectionLook
     ) -> Literal["completed", "suppressed"]:
-        meter = ReflectionMeter(look, configuration, provider, embedder, queue.limits.calls_per_attempt)
+        nonlocal final_cost
+        meter = ReflectionMeter(
+            look,
+            provider,
+            embedder,
+            queue.limits.calls_per_attempt,
+            lambda batch, seq, data: queue.stage_cost(caller, look, batch, seq, data),
+        )
         started = monotonic_ns()
         completed = False
         try:
@@ -217,11 +236,13 @@ async def run_development_reflection(
         finally:
             ref = artifact_id if completed and effect not in ("confirm", "reverify") else None
             meter.finish(work.operation, succeeded=completed, elapsed_ns=monotonic_ns() - started, ref=ref)
-            # Record a failed attempt even if dispatch has exhausted its engine-call budget or lease.
-            async with asyncio.timeout(5):
-                await meter.flush(engine, caller)
+            final_cost = meter.final_cost
 
-    state = await run_reflection(queue, engine, ctx, clock=clock, work_digest=digest, dispatch=dispatch)
+    state = await run_reflection(
+        queue, engine, ctx, clock=clock, work_digest=digest, dispatch=dispatch, final_cost=lambda: final_cost
+    )
+    if not await deliver():
+        return RunResult("accounting_pending", effect, artifact_id)
     if state == "idle" and enqueued == "duplicate":
         try:
             state = await asyncio.to_thread(queue.pending, ctx, digest) or "duplicate"

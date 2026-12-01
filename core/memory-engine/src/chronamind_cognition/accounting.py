@@ -1,12 +1,15 @@
 """Bounded measurements for a scheduled reflection and its provider calls."""
 
+import asyncio
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from time import monotonic_ns
+from uuid import uuid4
 
 from chronamind_cognition.candidates import Embedder, Predicate, Provider, Score
-from chronamind_cognition.scheduler import PublicEngine, ReflectionLook
+from chronamind_cognition.scheduler import PublicEngine, ReflectionLook, ReflectionQueue
 from custom_memory_engine.api.entry import CallerContext
 from custom_memory_engine.engine.cost_accounting import CostEvent
 from custom_memory_engine.integrations.attempts import AttemptUsage, observer
@@ -27,17 +30,18 @@ class ReflectionMeter:
     def __init__(
         self,
         look: ReflectionLook,
-        config: Configuration,
         provider: Provider | None,
         embedder: Embedder | None,
         budget: int,
+        stage: Callable[[str, int, str], None],
     ):
         self.look = look
-        self.config = config
         self.provider = provider
         self.embedder = embedder
         self.budget = min(120, budget)
-        self.events: list[CostEvent] = []
+        self.batch = uuid4().hex
+        self.stage = stage
+        self.final_cost: tuple[str, int, str] | None = None
         self.sequence = 0
         self.phase = ""
         self.wire_attempt = 0
@@ -47,29 +51,29 @@ class ReflectionMeter:
         operation: str,
         usage: AttemptUsage,
         *,
-        provider: str,
-        model: str,
+        source: str,
         ref: str | None = None,
         retries: int = 0,
     ) -> None:
         self.sequence += 1
-        self.events.append(
-            CostEvent(
+        measurement = json.dumps(
+            dict(
                 operation_id=self.look.idempotency_key,
-                idempotency_key=f"{self.look.attempt}.{self.sequence}",
                 operation=operation,
-                profile=self.config.profile,
-                provider=provider,
-                model=model,
-                configuration_id=self.config.configuration_id,
+                source=source,
                 attempt=self.look.attempt + retries,
                 outcome="success" if usage.success else "failure",
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
-                latency_ms=Decimal(usage.elapsed_ns) / 1_000_000,
+                elapsed_ns=usage.elapsed_ns,
                 provenance_ref=ref,
             )
         )
+        entry = (self.batch, self.sequence, measurement)
+        if source == "engine":
+            self.final_cost = entry
+        else:
+            self.stage(*entry)
 
     def _reserve(self) -> None:
         if self.sequence >= self.budget:
@@ -79,9 +83,7 @@ class ReflectionMeter:
         self._reserve()
         retries = self.wire_attempt
         self.wire_attempt += 1
-        return lambda usage: self._add(
-            self.phase, usage, provider=self.config.provider, model=self.config.model, retries=retries
-        )
+        return lambda usage: self._add(self.phase, usage, source="provider", retries=retries)
 
     async def _measure[T](self, phase: str, call: Callable[[], Awaitable[T]]) -> T:
         self._reserve()
@@ -103,8 +105,7 @@ class ReflectionMeter:
                 self._add(
                     phase,
                     AttemptUsage(succeeded, monotonic_ns() - started),
-                    provider="local" if local else self.config.provider,
-                    model=self.config.embedding_model if local else self.config.model,
+                    source="embedding" if local else "provider",
                 )
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
@@ -126,11 +127,30 @@ class ReflectionMeter:
         return await self._measure("embedding", lambda: embedder.embed(texts))
 
     def finish(self, operation: str, *, succeeded: bool, elapsed_ns: int, ref: str | None) -> None:
-        self._add(
-            "reflection_" + operation, AttemptUsage(succeeded, elapsed_ns), provider="local", model="engine", ref=ref
-        )
+        self._add("reflection_" + operation, AttemptUsage(succeeded, elapsed_ns), source="engine", ref=ref)
 
-    async def flush(self, engine: PublicEngine, ctx: CallerContext) -> None:
-        if self.events:
-            await engine.call(replace(ctx, cognition_events=tuple(self.events)), "cost", {})
-            self.events.clear()
+
+async def flush_pending(
+    queue: ReflectionQueue, engine: PublicEngine, ctx: CallerContext, work: str, config: Configuration
+) -> None:
+    """Reconstruct deployment dimensions from the digest-bound work configuration."""
+    while rows := await asyncio.to_thread(queue.cost_batch, ctx, work):
+        events = []
+        for batch, seq, measurement in rows:
+            data = json.loads(measurement)
+            source = data.pop("source")
+            latency_ms = Decimal(data.pop("elapsed_ns")) / 1_000_000
+            events.append(
+                CostEvent(
+                    **data,
+                    latency_ms=latency_ms,
+                    idempotency_key=f"{batch}.{seq}",
+                    profile=config.profile,
+                    configuration_id=config.configuration_id,
+                    provider=config.provider if source == "provider" else "local",
+                    model={"provider": config.model, "embedding": config.embedding_model, "engine": "engine"}[source],
+                )
+            )
+        await engine.call(replace(ctx, cognition_events=tuple(events)), "cost", {})
+        batch, last_seq, _ = rows[-1]
+        await asyncio.to_thread(queue.acknowledge_cost, ctx, work, batch, last_seq)

@@ -1,6 +1,7 @@
 """Development operator-to-engine replay, including grounded user-turn checks on the actual write."""
 
 import json
+from collections.abc import Mapping
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -19,6 +20,7 @@ from chronamind_cognition.pipeline import (
 )
 from chronamind_cognition.provider import SemanticProvider
 from chronamind_cognition.scheduler import ReflectionLimits, ReflectionQueue
+from custom_memory_engine.api.entry import CallerContext
 from custom_memory_engine.api.read_handlers import Artifact
 from custom_memory_engine.engine.cost import CostReport
 from custom_memory_engine.engine.statistics import ArtifactStats
@@ -59,11 +61,15 @@ def _wire(request: httpx.Request) -> httpx.Response:
     )
 
 
-@pytest.mark.parametrize("second", [SENTENCE, "My manager said I take notes."])
+@pytest.mark.parametrize(
+    ("second", "flush_failure"),
+    [(SENTENCE, None), ("My manager said I take notes.", None), (SENTENCE, "before"), (SENTENCE, "after")],
+)
 async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_the_relation(
     database,  # noqa: F811
     tmp_path: Path,
     second,
+    flush_failure,
 ):
     ctx = caller("alice", "B")
     queue = ReflectionQueue(tmp_path / "jobs", ReflectionLimits(8, 2, 10, 1, 8, 1, 32))
@@ -86,12 +92,32 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
             base_url="http://development", api_key="test", model="fixture", transport=httpx.MockTransport(_wire)
         )
 
+        inference_calls = 0
+        delivered_batches = []
+        fail = flush_failure
+
+        class InjectedFailure:
+            async def call(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> object:
+                nonlocal inference_calls, fail
+                if operation == "infer":
+                    inference_calls += 1
+                if operation == "cost" and ctx.cognition_events:
+                    delivered_batches.append(ctx.cognition_events)
+                    failure, fail = fail, None
+                    if failure == "before":
+                        raise ConnectionError
+                    result = await engine.call(ctx, operation, arguments)
+                    if failure == "after":
+                        raise ConnectionError
+                    return result
+                return await engine.call(ctx, operation, arguments)
+
         async def run():
             return await run_development_reflection(
-                engine,
+                InjectedFailure(),
                 ctx,
                 work,
-                queue=queue,
+                queue=ReflectionQueue(queue.path, queue.limits),
                 clock=lambda: 0,
                 embedder=_Embedding(),
                 provider=SemanticProvider(client),
@@ -99,7 +125,7 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
 
         result = await run()
         if second == SENTENCE:
-            assert result.state == "completed"
+            assert result.state == ("accounting_pending" if flush_failure else "completed")
             row = await engine.call(ctx, "get", {"artifact_id": result.artifact_id})
             assert isinstance(row, Artifact)
             assert (row.channel, row.lifecycle, row.content) == ("hypotheses", "inferred", RELATION.statement)
@@ -109,10 +135,18 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
         else:
             assert (result.state, result.artifact_id) == ("suppressed", None)
         assert (await run()).state == "duplicate"
+        if flush_failure:
+            assert inference_calls == 1
+            assert len(delivered_batches) == 2 and delivered_batches[0] == delivered_batches[1]
         await client.aclose()
         report = await engine.call(ctx, "cost", {})
         assert isinstance(report, CostReport) and report.cognition is not None
         dims = {(row.operation, row.outcome): row for row in report.cognition.dimensions}
+        if flush_failure:
+            measured = [
+                row for row in report.cognition.dimensions if row.operation != sha256(b"infer_relation").hexdigest()
+            ]
+            assert sum(row.events for row in measured) == len(delivered_batches[0])
         assert dims["propose", "failure"].unknown_usage == 1
         assert dims["propose", "success"].retries == 1
         scores = dims[sha256(b"score").hexdigest(), "success"]

@@ -248,6 +248,33 @@ class ReflectionQueue:
                 attempts INTEGER NOT NULL,
                 due INTEGER NOT NULL, state TEXT NOT NULL, UNIQUE(owner, family, blocks))""")
             db.execute("CREATE INDEX IF NOT EXISTS ready ON jobs(owner, state, due)")
+            db.execute("""CREATE TABLE IF NOT EXISTS pending_cost (
+                owner TEXT NOT NULL, work TEXT NOT NULL, batch TEXT NOT NULL, seq INTEGER NOT NULL,
+                measurement TEXT NOT NULL CHECK(length(measurement)<=2048), PRIMARY KEY(batch, seq))""")
+            db.execute("CREATE INDEX IF NOT EXISTS cost_by_work ON pending_cost(owner, work, batch, seq)")
+
+    def stage_cost(self, ctx: CallerContext, look: ReflectionLook, batch: str, seq: int, measurement: str) -> None:
+        with self._transaction() as db:
+            db.execute(
+                "INSERT INTO pending_cost VALUES (?, ?, ?, ?, ?)",
+                (_owner(ctx), look.target.work_digest, batch, seq, measurement),
+            )
+
+    def cost_batch(self, ctx: CallerContext, work: str) -> list[tuple[str, int, str]]:
+        with self._transaction() as db:
+            return db.execute(
+                "SELECT batch, seq, measurement FROM pending_cost WHERE owner=? AND work=? "
+                "AND batch=(SELECT min(batch) FROM pending_cost WHERE owner=? AND work=?) "
+                "ORDER BY seq LIMIT 121",
+                (_owner(ctx), work, _owner(ctx), work),
+            ).fetchall()
+
+    def acknowledge_cost(self, ctx: CallerContext, work: str, batch: str, last_seq: int) -> None:
+        with self._transaction() as db:
+            db.execute(
+                "DELETE FROM pending_cost WHERE owner=? AND work=? AND batch=? AND seq<=?",
+                (_owner(ctx), work, batch, last_seq),
+            )
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -355,7 +382,15 @@ class ReflectionQueue:
             ).fetchone()
         return row[0] if row else None
 
-    def finish(self, ctx: CallerContext, look: ReflectionLook, outcome: str, *, now: int) -> str:
+    def finish(
+        self,
+        ctx: CallerContext,
+        look: ReflectionLook,
+        outcome: str,
+        *,
+        now: int,
+        final_cost: tuple[str, int, str] | None = None,
+    ) -> str:
         """Fence late completions by owner and attempt. Unknown outcomes are terminal."""
         owner = _owner(ctx)
         state = outcome if outcome in {"completed", "suppressed", "obsolete", "invalid", "retry"} else "invalid"
@@ -367,6 +402,10 @@ class ReflectionQueue:
                 state = "ready"
                 due += self.limits.backoff_seconds * (2 ** min(look.attempt - 1, 10))
         with self._transaction() as db:
+            if final_cost is not None:
+                db.execute(
+                    "INSERT INTO pending_cost VALUES (?, ?, ?, ?, ?)", (owner, look.target.work_digest, *final_cost)
+                )
             changed = db.execute(
                 "UPDATE jobs SET state=?, due=?, target=CASE WHEN ?='ready' THEN target ELSE '' END "
                 "WHERE key=? AND owner=? AND state='leased' AND attempts=? AND due>?",
@@ -510,6 +549,7 @@ async def run_reflection(
     *,
     clock: Callable[[], int],
     work_digest: str | None = None,
+    final_cost: Callable[[], tuple[str, int, str] | None] | None = None,
     dispatch: Callable[[PublicEngine, CallerContext, ReflectionLook], Awaitable[Literal["completed", "suppressed"]]],
 ) -> str:
     """Run at most one lease. Transient failures consume a reservation even when the process crashes."""
@@ -538,6 +578,8 @@ async def run_reflection(
     finally:
         attempt_engine.closed = True
     try:
-        return await asyncio.to_thread(queue.finish, ctx, look, outcome, now=clock())
+        return await asyncio.to_thread(
+            queue.finish, ctx, look, outcome, now=clock(), final_cost=final_cost() if final_cost else None
+        )
     except sqlite3.Error:
         return "queue_failure"
