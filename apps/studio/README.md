@@ -100,11 +100,11 @@ One serial browser story plays the demo script, journeys J1–J5. No assertion r
 # live: the stack, the seed and Studio must be running (the global setup re-runs reset.py and seed.py)
 uv run --project apps/api python tools/demo/up.py
 uv run --project apps/api python tools/demo/seed.py
-cd apps/studio && npm run dev            # in another terminal
-cd apps/studio && npx playwright install chromium && npm run e2e:live
+(cd apps/studio && npm run dev)           # in another terminal
+(cd apps/studio && npx playwright install chromium && npm run e2e:live)
 
 # mock: no backend and no LLM (what CI runs)
-cd apps/studio && npm run build:mock && npm run e2e:mock
+(cd apps/studio && npm run build:mock && npm run e2e:mock)
 ```
 
 Layla's password is `DEMO_SEED_PASSWORD` if set, otherwise the one `seed.py` saved under `tools/demo/.state/`. On a

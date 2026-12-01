@@ -10,12 +10,16 @@
  * `src/mocks/fixtures.test.ts` fails if anything slips through, and
  * `npm run typecheck` fails if a fixture no longer matches its generated API type.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetAndSeedLayla, STUDIO_DIR } from "../e2e/demoStack.ts";
 
 const APP_URL = process.env.APP_URL ?? "http://127.0.0.1:8000";
 const OUT = join(STUDIO_DIR, "src", "mocks", "fixtures");
+/** Every response is written here first and copied into OUT only once the whole run succeeds, so a failed run
+ * never leaves a mix of recorded and older fixtures. */
+const STAGING = mkdtempSync(join(tmpdir(), "chronamind-fixtures-"));
 const MEMORY_WAIT_MS = 20_000;
 const POLL_MS = 1_500;
 
@@ -83,7 +87,7 @@ async function call(
   const payload = (await response.json()) as Json;
   if (step) {
     writeFileSync(
-      join(OUT, `${step}.json`),
+      join(STAGING, `${step}.json`),
       JSON.stringify(scrub(payload), null, 2) + "\n",
     );
     manifest.push({
@@ -130,7 +134,6 @@ const has = (view: View, pattern: RegExp) =>
   view.known_facts.some((item) => pattern.test(item.content));
 
 async function main(): Promise<void> {
-  mkdirSync(OUT, { recursive: true });
   const email = `demo-${Date.now()}@example.com`;
   const password = "Demo-Pass-2026!";
 
@@ -235,7 +238,7 @@ async function main(): Promise<void> {
   );
 
   writeFileSync(
-    join(OUT, "manifest.json"),
+    join(STAGING, "manifest.json"),
     JSON.stringify(
       {
         source: "recorded",
@@ -246,6 +249,8 @@ async function main(): Promise<void> {
       2,
     ) + "\n",
   );
+  mkdirSync(OUT, { recursive: true });
+  cpSync(STAGING, OUT, { recursive: true });
   console.log(
     `Recorded ${manifest.length} responses into src/mocks/fixtures/.`,
   );
@@ -254,4 +259,8 @@ async function main(): Promise<void> {
   );
 }
 
-await main();
+try {
+  await main();
+} finally {
+  rmSync(STAGING, { recursive: true, force: true });
+}

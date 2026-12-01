@@ -52,6 +52,8 @@ const SAVED_PASSWORD = join(
   ".state",
   "layla-password",
 );
+/** Written by `seed.py` once Layla is registered; its presence means there is an account to reset. */
+const LAYLA_STATE = join(REPO_ROOT, "tools", "demo", ".state", "layla.json");
 
 function laylaPassword(): string {
   const fromEnv = process.env.DEMO_SEED_PASSWORD;
@@ -66,11 +68,12 @@ function laylaPassword(): string {
 /**
  * Erases and re-seeds Layla on the live stack, so every run starts from the same held claim.
  *
- * On a fresh stack Layla does not exist yet and `reset.py` refuses (it needs her password, which only `seed.py`
- * creates), so with no password known the reset is skipped and the stack is simply seeded.
+ * On a fresh stack Layla does not exist yet and `reset.py` cannot sign in to her, so the reset runs only once
+ * `seed.py` has recorded her (`tools/demo/.state/layla.json`); otherwise the stack is simply seeded. A known password
+ * (`DEMO_SEED_PASSWORD`) is not proof that she exists.
  */
 export function resetAndSeedLayla(): LaylaAccount {
-  if (process.env.DEMO_SEED_PASSWORD || existsSync(SAVED_PASSWORD)) {
+  if (existsSync(LAYLA_STATE)) {
     runDemoTool("reset");
   }
   const out = runDemoTool("seed");

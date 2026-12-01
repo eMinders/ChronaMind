@@ -37,9 +37,9 @@ Recording of rehearsal 2 stored at: _(location; the recording itself is not comm
 ```bash
 uv run --project apps/api python tools/demo/up.py && uv run --project apps/api python tools/demo/check.py
 uv run --project apps/api python tools/demo/seed.py
-cd apps/studio && npm run dev            # Studio on http://localhost:5173
-cd apps/studio && npm run e2e:live        # three green runs in a row before the demo
-cd apps/studio && npm run build:mock && npx serve -s dist-mock   # the fallback, in a second tab
+(cd apps/studio && npm run dev)            # Studio on http://localhost:5173, in its own terminal
+(cd apps/studio && npm run e2e:live)       # three green runs in a row before the demo
+(cd apps/studio && npm run build:mock && npx serve -s dist-mock)   # the fallback, in a second tab
 ```
 
 Every problem found during a rehearsal gets a linked fix issue or a written acceptance decision in the table above.
