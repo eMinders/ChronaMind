@@ -733,7 +733,9 @@ async def test_refute_recovers_a_revision_and_retires_the_refuted_artifact(datab
         await inferred(conn, "refute-prior")
         await inferred(conn, "refute-revision", content="alice prefers mornings only on Fridays")
         await inferred(conn, "refute-alone")
-        await engine.call(caller("alice", "B"), "link", {"from": "refute-revision", "to": "refute-prior", "type": "refines"})
+        await engine.call(
+            caller("alice", "B"), "link", {"from": "refute-revision", "to": "refute-prior", "type": "refines"}
+        )
         counter = await engine.call(
             caller("alice", "B"), "ingest_episode", episode("/u/alice/", "refute-counter", "Afternoons work")
         )
