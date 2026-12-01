@@ -89,8 +89,13 @@ async def test_each_counter_must_be_readable_grounded_in_scope_and_current(datab
         assert await rows(conn, "SELECT count(*) FROM association WHERE to_id='belief'") == [(0,)]
         assert await rows(conn, "SELECT count(*) FROM audit_event WHERE event_type='lifecycle_refuted'") == [(0,)]
         assert await rows(conn, "SELECT lifecycle FROM memory_version WHERE id='belief'") == [("inferred",)]
-        first = await engine.call(b, "refute", args)
+        private_reason = "private_fixture_word"
+        first = await engine.call(b, "refute", {**args, "reason": private_reason})
         assert isinstance(first, Receipt) and first.effect == "retired"
+        await engine.call(caller("alice"), "delete", {"scope": "memory", "target_ref": "good"})
+        audit = await rows(conn, "SELECT details FROM audit_event WHERE event_type='lifecycle_refuted'")
+        assert len(audit) == 1 and private_reason not in str(audit)
+        assert isinstance(audit[0][0], dict) and audit[0][0]["reason_code"] == "other_refutation"
         assert await rows(
             conn, "SELECT details->>'refutation_decision' FROM audit_event WHERE event_type='lifecycle_refuted'"
         ) == [("retired",)]

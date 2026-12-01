@@ -81,9 +81,6 @@ async def watch_contradictions[C: Context](
     for edge_id in islice(association_ids, budget):
         if not isinstance(edge_id, str) or not edge_id.strip() or len(edge_id) > 256 or "\x00" in edge_id:
             raise ValueError("association_id_invalid")
-        edge: _Association | None = None
-        action: Action = "refuse"
-        key = ""
         try:
             edge = cast(_Association, await engine.call(ctx, "stats", {"artifact_id": edge_id}))
             if getattr(edge, "association_id", None) != edge_id:
@@ -103,7 +100,7 @@ async def watch_contradictions[C: Context](
             if await asyncio.to_thread(journal.seen, key):
                 continue
             if action == "refute":
-                await engine.call(
+                receipt = await engine.call(
                     ctx,
                     "refute",
                     {
@@ -114,24 +111,16 @@ async def watch_contradictions[C: Context](
                         ],
                     },
                 )
+                if getattr(receipt, "effect", None) != "retired" or getattr(receipt, "id", None) != edge.target_id:
+                    continue
         except Exception as error:
-            if getattr(error, "code", None) == "forbidden":
+            if getattr(error, "code", None) == "forbidden" or (
+                getattr(error, "code", None) == "precondition_failed"
+                and getattr(error, "detail", None)
+                in {"contradiction_changed", "artifact_not_inferable", "already_retired"}
+            ):
                 continue
-            if getattr(error, "code", None) == "precondition_failed":
-                if getattr(error, "detail", None) not in {
-                    "contradiction_changed",
-                    "artifact_not_inferable",
-                    "already_retired",
-                }:
-                    raise
-            else:
-                raise
-            if edge is not None:
-                notice = Notification(action, edge.target_id, edge.evidence_id, key)
-                if await asyncio.to_thread(journal.record, notice):
-                    notices.append(notice)
-            continue
-        assert edge is not None
+            raise
         notice = Notification(action, edge.target_id, edge.evidence_id, key)
         if await asyncio.to_thread(journal.record, notice):
             notices.append(notice)

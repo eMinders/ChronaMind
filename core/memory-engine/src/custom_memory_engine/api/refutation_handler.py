@@ -24,6 +24,10 @@ from custom_memory_engine.security.audit_guard import content_free_details
 
 type Citation = tuple[str, str, str, str]
 
+_AUDIT_REASON_CODES = frozenset(
+    {"counter_observed", "counter_evidence", "contradicted_by_observation", "contradiction_watcher"}
+)
+
 
 def _citations(raw: object) -> list[Citation]:
     if not isinstance(raw, Sequence) or isinstance(raw, str | bytes) or not 1 <= len(raw) <= 32:
@@ -213,7 +217,7 @@ async def refute(runtime: Runtime, call: Call) -> Receipt:
             (artifact, user),
         )
         details: dict[str, object] = {
-            "reason_code": reason,
+            "reason_code": reason if reason in _AUDIT_REASON_CODES else "other_refutation",
             "method_id": target[3],
             "counter_evidence_linked": len(evidence),
             "counter_evidence_supplied": len(citations),

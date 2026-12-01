@@ -5,6 +5,7 @@ from typing import cast
 import pytest
 
 from chronamind_cognition.contradiction_watcher import WatchJournal, watch_contradictions
+from custom_memory_engine.api.entry import EntryError
 from tests.integration.test_api_wiring_lifecycle_db import grounded, inferred, world
 from tests.integration.test_api_wiring_structure import caller, database  # noqa: F401
 from tests.integration.test_migration_m1 import rows
@@ -16,7 +17,7 @@ pytestmark = pytest.mark.integration
     ("scenario", "action"),
     [("inference", "refute"), ("claim", "confirm"), ("tier_b", "refuse"), ("protected", "refuse")],
 )
-async def test_watcher_receipts(database, tmp_path, scenario, action):  # noqa: F811
+async def test_watcher_receipts(database, tmp_path, scenario, action, monkeypatch):  # noqa: F811
     ctx = caller("alice", "B")
     journal = WatchJournal(tmp_path / "watch")
     async with world(database) as (conn, engine, _):
@@ -36,6 +37,18 @@ async def test_watcher_receipts(database, tmp_path, scenario, action):  # noqa: 
             ),
         )
         assert await watch_contradictions(engine, caller("bob", "B"), [edge], journal=journal) == ()
+        if action == "refute":
+            original = engine.call
+
+            async def changed(caller_ctx, operation, arguments):
+                if operation == "refute":
+                    raise EntryError("precondition_failed", "contradiction_changed")
+                return await original(caller_ctx, operation, arguments)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(engine, "call", changed)
+                assert await watch_contradictions(engine, ctx, [edge], journal=journal) == ()
+            assert await rows(conn, "SELECT lifecycle FROM memory_version WHERE id='target'") == [("inferred",)]
         result = await watch_contradictions(engine, ctx, [edge], journal=journal)
         assert [(x.action, x.artifact_id, x.evidence_id) for x in result] == [(action, "target", "evidence")]
         assert await watch_contradictions(engine, ctx, [edge], journal=WatchJournal(tmp_path / "watch")) == ()

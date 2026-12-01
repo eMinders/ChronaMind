@@ -367,7 +367,7 @@ Typed W5 promotions additionally require separate `negative_control_artifact_ids
 
 **`refute(ctx, artifact_id, counter_evidence: SourceRef[], reason) → Receipt`**
 Moves an inferred artifact to `contested` (grounded counter-evidence) or `retired` (refuted). Evidence is
-required. It is the only Tier B way to change an inferred artifact's lifecycle. *Errors:* `precondition_failed`,
+required. Persisted refutation reason codes are `counter_observed`, `counter_evidence`, `contradicted_by_observation`, `contradiction_watcher`, and `other_refutation`. Other valid input codes map to `other_refutation` before auditing. It is the only Tier B way to change an inferred artifact's lifecycle. *Errors:* `precondition_failed`,
 `validation_error` (no evidence), `forbidden`.
 
 ### 4.5 Structure
