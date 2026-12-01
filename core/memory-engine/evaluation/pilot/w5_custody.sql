@@ -54,6 +54,31 @@ CREATE TABLE w5_pilot.commitment (
     committed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
+-- Enrollment is append-only. After a successful claim every allowed ordinal
+-- is occupied, so even a concurrent enrollment transaction cannot extend it.
+CREATE FUNCTION w5_pilot.check_new_slots() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM new_slots s JOIN w5_pilot.edition e USING (suite, edition)
+               WHERE s.ordinal > e.grid_count) THEN RAISE EXCEPTION 'slot_outside_enrolled_grid'; END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER slots_within_enrollment AFTER INSERT ON w5_pilot.slot
+REFERENCING NEW TABLE AS new_slots FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.check_new_slots();
+CREATE FUNCTION w5_pilot.refuse_mutation() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN RAISE EXCEPTION 'immutable_custody_record'; END $$;
+CREATE TRIGGER immutable_enrollment BEFORE UPDATE OR DELETE OR TRUNCATE ON w5_pilot.edition
+FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_mutation();
+CREATE TRIGGER immutable_roster BEFORE UPDATE OR DELETE OR TRUNCATE ON w5_pilot.slot
+FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_mutation();
+CREATE TRIGGER immutable_attempt BEFORE UPDATE OR DELETE OR TRUNCATE ON w5_pilot.attempt
+FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_mutation();
+CREATE TRIGGER immutable_journal BEFORE UPDATE OR DELETE OR TRUNCATE ON w5_pilot.prediction
+FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_mutation();
+CREATE TRIGGER immutable_commit BEFORE UPDATE OR DELETE OR TRUNCATE ON w5_pilot.commitment
+FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_mutation();
+
 CREATE FUNCTION w5_pilot.claim(s text, e text, package text) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE issued uuid;

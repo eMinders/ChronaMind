@@ -14,4 +14,6 @@ The pre-W6 CI agent separately reported that an initial unit run imported benchm
 
 The G5b public-trace agent reported an incidental benchmark-generator import through a package initializer during preliminary testing. It reported using no benchmark samples. The gate-analysis agent separately read two neighboring synthetic test modules and the engine package configuration outside its assigned file list, and reported no study data access. Record both deviations for independent review.
 
+The G5 public runtime verification agent reported searching additional engine source and test files during diagnosis beyond its named inspection scope. It reported running synthetic PostgreSQL scenarios. Its exact search traversal is unverified. Include the session in the access review.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.

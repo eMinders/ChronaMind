@@ -13,6 +13,8 @@ from psycopg import sql
 from psycopg.errors import InsufficientPrivilege, RaiseException, UniqueViolation
 
 from evaluation.pilot.custody import PartitionBinding, run_publisher, scoring_inputs
+from evaluation.pilot.tests.test_w5_sealed_scorer import p_inputs
+from evaluation.pilot.w5_sealed_scorer import score_from_custody
 from tests.integration.schema import engine_database
 
 
@@ -43,11 +45,10 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                         reader.execute("SELECT * FROM w5_pilot.edition")
                     with pytest.raises(ValueError, match="unavailable"):
                         scoring_inputs(reader, binding, "0" * 64)
-                    # A committed roster mutation is refused before consuming the edition.
-                    owner.execute("UPDATE w5_pilot.slot SET decision_id='unexpected'")
-                    with pytest.raises(RaiseException, match="claim_unavailable"):
-                        run_publisher(writer, binding, lambda _: [])
-                    owner.execute("UPDATE w5_pilot.slot SET decision_id='first'")
+                    with pytest.raises(RaiseException, match="immutable_custody_record"):
+                        owner.execute("UPDATE w5_pilot.slot SET decision_id='unexpected'")
+                    with pytest.raises(RaiseException, match="slot_outside_enrolled_grid"):
+                        owner.execute("INSERT INTO w5_pilot.slot VALUES ('U','synthetic',2,'extra')")
                     with writer.transaction(force_rollback=True):
                         claim = writer.execute(
                             "SELECT w5_pilot.claim('U','synthetic',%s)", (binding.package_sha256,)
@@ -107,6 +108,20 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                     assert reader.execute(
                         "SELECT count(*) FROM w5_pilot.scoring_input WHERE edition='interrupted'"
                     ).fetchone() == (0,)
+                    bound, rows, labels = p_inputs()
+                    ids = [row["id"] for row in rows]
+                    roster_digest = sha256("".join(f"{len(key.encode())}:{key}" for key in ids).encode()).digest()
+                    owner.execute(
+                        "INSERT INTO w5_pilot.edition VALUES ('P','scored',%s,%s,%s,"
+                        "now()-interval '1 minute',now()+interval '1 hour',%s,%s,%s,%s)",
+                        (bound.package_sha256, publisher, scorer, b"public", labels, len(ids), roster_digest),
+                    )
+                    with owner.cursor() as cur:
+                        cur.executemany("INSERT INTO w5_pilot.slot VALUES ('P','scored',%s,%s)", enumerate(ids, 1))
+                    committed = run_publisher(writer, bound, lambda _: rows)
+                    scored = score_from_custody(reader, bound, committed)
+                    assert scored["evidence"][0]["proposed"]["slots"][0] == "verified_true"
+                    assert scored["prediction_sha256"] == committed and scored["decision"]["status"] == "adverse"
             finally:
                 owner.execute("DROP SCHEMA w5_pilot CASCADE")
                 for role in (publisher, scorer):
