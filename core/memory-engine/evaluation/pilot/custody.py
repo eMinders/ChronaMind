@@ -1,7 +1,7 @@
 """Run a registered edition on one custodian-provisioned PostgreSQL authority.
 
 The operator receives a public partition. A separately authenticated scorer reads
-committed bytes and gold through a restricted view. Neither client provisions
+committed bytes and gold through an audited SQL function. Neither client provisions
 studies, creates roles, accepts filesystem inputs, or authorizes an edition.
 """
 
@@ -114,8 +114,7 @@ def run_publisher(conn: Connection, binding: PartitionBinding, predict: Callable
 def scoring_inputs(conn: Connection, binding: PartitionBinding, commitment: str) -> tuple[bytes, bytes]:
     """Read the exact committed predictions and sealed bytes under the enrolled scorer login."""
     row = conn.execute(
-        "SELECT payload, sealed_partition FROM w5_pilot.scoring_input "
-        "WHERE suite=%s AND edition=%s AND package_sha256=%s AND digest=decode(%s, 'hex')",
+        "SELECT payload, sealed_partition FROM w5_pilot.read_scoring_input(%s,%s,%s,%s)",
         (binding.suite, binding.edition, binding.package_sha256, commitment),
     ).fetchone()
     if row is None:

@@ -4,9 +4,15 @@
 CREATE ROLE w5_publisher NOLOGIN;
 CREATE ROLE w5_scorer NOLOGIN;
 CREATE ROLE w5_ledger_writer NOLOGIN;
+CREATE ROLE w5_operation_recorder NOLOGIN;
+CREATE SCHEMA w5_audit_transport;
+CREATE EXTENSION dblink WITH SCHEMA w5_audit_transport;
+REVOKE ALL ON SCHEMA w5_audit_transport FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA w5_audit_transport FROM PUBLIC;
+-- The custodian provisions the endpoint and its owner-only user mapping before use.
 CREATE SCHEMA w5_pilot;
 REVOKE ALL ON SCHEMA w5_pilot FROM PUBLIC;
-GRANT USAGE ON SCHEMA w5_pilot TO w5_publisher, w5_scorer, w5_ledger_writer;
+GRANT USAGE ON SCHEMA w5_pilot TO w5_publisher, w5_scorer, w5_ledger_writer, w5_operation_recorder;
 
 -- The ledger is an independent append-only custody record. Its digest binds the
 -- canonical fields and the previous row, so a gap or rewrite is detectable.
@@ -137,7 +143,7 @@ FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_mutation();
 CREATE TRIGGER immutable_commit BEFORE UPDATE OR DELETE OR TRUNCATE ON w5_pilot.commitment
 FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_mutation();
 
-CREATE FUNCTION w5_pilot.claim(s text, e text, package text) RETURNS uuid
+CREATE FUNCTION w5_pilot.apply_claim(s text, e text, package text) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE issued uuid;
 BEGIN
@@ -156,14 +162,14 @@ BEGIN
     RETURN issued;
 END $$;
 
-CREATE FUNCTION w5_pilot.public_input(t uuid) RETURNS bytea
+CREATE FUNCTION w5_pilot.fetch_public(t uuid) RETURNS bytea
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT e.public_partition FROM w5_pilot.edition e JOIN w5_pilot.attempt a USING (suite, edition)
     WHERE a.token = t AND a.claim_xid <> pg_current_xact_id() AND e.publisher = session_user
       AND clock_timestamp() BETWEEN e.opens_at AND e.closes_at
 $$;
 
-CREATE FUNCTION w5_pilot.append_rows(t uuid, first_slot integer, rows_json jsonb) RETURNS void
+CREATE FUNCTION w5_pilot.apply_chunk(t uuid, first_slot integer, rows_json jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE a w5_pilot.attempt; inserted integer;
 BEGIN
@@ -181,7 +187,7 @@ BEGIN
     IF inserted <> jsonb_array_length(rows_json) THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
 END $$;
 
-CREATE FUNCTION w5_pilot.commit_grid(t uuid) RETURNS bytea
+CREATE FUNCTION w5_pilot.apply_commit(t uuid) RETURNS bytea
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE s text; e text; predictions bytea; result bytea; expected_count bigint; observed_count bigint;
 BEGIN
@@ -202,9 +208,86 @@ CREATE VIEW w5_pilot.scoring_input WITH (security_barrier=true) AS
 SELECT e.suite, e.edition, e.package_sha256, c.payload, c.digest, e.sealed_partition
 FROM w5_pilot.edition e JOIN w5_pilot.attempt a USING (suite, edition)
 JOIN w5_pilot.commitment c USING (token) WHERE e.scorer = session_user;
+-- Invocable only by the authority's transport login on its independent connection.
+CREATE FUNCTION w5_pilot.record_operation(caller name, op text, s text, e text, receipt uuid, result text)
+RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    -- Applies through COMMIT of the remote statement, even with a weaker login default.
+    PERFORM set_config('synchronous_commit', 'on', true);
+    RETURN w5_pilot.record_access(
+        CASE WHEN op = 'scoring_input' THEN 'scorer' ELSE 'publisher' END,
+        'custody_sql', CASE op WHEN 'claim' THEN 'claim' WHEN 'append_rows' THEN 'append'
+        WHEN 'commit_grid' THEN 'commit' WHEN 'public_input' THEN 'read' WHEN 'scoring_input' THEN 'read' END,
+        CASE WHEN s IN ('P','U') THEN s END, e, NULL, caller::text, op, result,
+        jsonb_build_object('study_login', caller, 'requested_suite', s, 'operation', op, 'receipt', receipt));
+END $$;
+
+CREATE FUNCTION w5_pilot.log_operation(op text, s text, e text, receipt uuid, result text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE recorded bigint;
+BEGIN
+    SELECT seq INTO STRICT recorded FROM w5_audit_transport.dblink('w5_audit_endpoint',
+        format('SELECT w5_pilot.record_operation(%L,%L,%L,%L,%L,%L)', session_user, op, s, e, receipt, result)
+    ) AS committed(seq bigint);
+    IF recorded IS NULL THEN RAISE EXCEPTION 'audit_receipt_unavailable'; END IF;
+END $$;
+
+-- Only the public wrappers below can select the operation. Token-based calls
+-- resolve the edition from custody metadata, never from a caller-supplied label.
+CREATE FUNCTION w5_pilot.perform_operation(op text, s text, e text, package text, t uuid,
+    first_slot integer, rows_json jsonb, commitment text)
+RETURNS TABLE (value bytea, sealed bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE receipt uuid := gen_random_uuid();
+BEGIN
+    IF op IN ('public_input','append_rows','commit_grid') THEN
+        SELECT a.suite, a.edition INTO s, e FROM w5_pilot.attempt a WHERE a.token = t;
+    END IF;
+    PERFORM w5_pilot.log_operation(op, s, e, receipt, 'attempted');
+    BEGIN
+        CASE op
+            WHEN 'claim' THEN value := convert_to(w5_pilot.apply_claim(s,e,package)::text,'UTF8');
+            WHEN 'public_input' THEN value := w5_pilot.fetch_public(t);
+            WHEN 'append_rows' THEN
+                PERFORM w5_pilot.apply_chunk(t,first_slot,rows_json);
+                value := ''::bytea;
+            WHEN 'commit_grid' THEN value := w5_pilot.apply_commit(t);
+            WHEN 'scoring_input' THEN
+                SELECT i.payload,i.sealed_partition INTO value,sealed FROM w5_pilot.scoring_input i
+                WHERE i.suite = s AND i.edition = e AND i.package_sha256 = package AND i.digest = decode(commitment,'hex');
+        END CASE;
+    EXCEPTION WHEN OTHERS THEN
+        PERFORM w5_pilot.log_operation(op, s, e, receipt, 'denied');
+        RAISE;
+    END;
+    PERFORM w5_pilot.log_operation(op, s, e, receipt, CASE WHEN value IS NULL THEN 'denied' ELSE 'success' END);
+    IF value IS NOT NULL THEN RETURN NEXT; END IF;
+END $$;
+
+CREATE FUNCTION w5_pilot.claim(s text,e text,package text) RETURNS uuid
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT convert_from(value,'UTF8')::uuid FROM w5_pilot.perform_operation('claim',s,e,package,NULL,NULL,NULL,NULL)
+$$;
+CREATE FUNCTION w5_pilot.public_input(t uuid) RETURNS bytea
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT value FROM w5_pilot.perform_operation('public_input',NULL,NULL,NULL,t,NULL,NULL,NULL)
+$$;
+CREATE FUNCTION w5_pilot.append_rows(t uuid,first_slot integer,rows_json jsonb) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT value FROM w5_pilot.perform_operation('append_rows',NULL,NULL,NULL,t,first_slot,rows_json,NULL)
+$$;
+CREATE FUNCTION w5_pilot.commit_grid(t uuid) RETURNS bytea
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT value FROM w5_pilot.perform_operation('commit_grid',NULL,NULL,NULL,t,NULL,NULL,NULL)
+$$;
+CREATE FUNCTION w5_pilot.read_scoring_input(s text,e text,package text,commitment text)
+RETURNS TABLE(payload bytea,sealed_partition bytea)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT value,sealed FROM w5_pilot.perform_operation('scoring_input',s,e,package,NULL,NULL,NULL,commitment)
+$$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA w5_pilot FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA w5_pilot FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION w5_pilot.claim(text,text,text), w5_pilot.public_input(uuid), w5_pilot.append_rows(uuid,integer,jsonb), w5_pilot.commit_grid(uuid) TO w5_publisher;
 GRANT EXECUTE ON FUNCTION w5_pilot.record_access(text,text,text,text,text,bytea,text,text,text,jsonb) TO w5_ledger_writer;
-GRANT SELECT ON w5_pilot.scoring_input TO w5_scorer;
+GRANT EXECUTE ON FUNCTION w5_pilot.read_scoring_input(text,text,text,text) TO w5_scorer;
+GRANT EXECUTE ON FUNCTION w5_pilot.record_operation(name,text,text,text,uuid,text) TO w5_operation_recorder;
 GRANT SELECT ON w5_pilot.access_ledger TO w5_ledger_writer;

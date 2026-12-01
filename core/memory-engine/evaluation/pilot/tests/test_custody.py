@@ -30,12 +30,36 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
     binding = PartitionBinding("U", "synthetic", "0" * 64, sha256(public).hexdigest(), sha256(gold).hexdigest())
     schema = (Path(__file__).parents[1] / "w5_custody.sql").read_text()
     # Roles are cluster-wide, including across isolated test database clones.
-    publisher, scorer = ("w5_test_" + uuid4().hex for _ in range(2))
+    publisher, scorer, recorder, custodian = ("w5_test_" + uuid4().hex for _ in range(4))
     async with engine_database() as (config, _):
         dsn = config.database_url.get_secret_value()
         with psycopg.connect(dsn, autocommit=True) as owner:
-            owner.execute(cast(LiteralString, schema.replace("w5_publisher", publisher).replace("w5_scorer", scorer)))
+            for group, role in zip(
+                ("w5_publisher", "w5_scorer", "w5_operation_recorder", "w5_ledger_writer"),
+                (publisher, scorer, recorder, custodian),
+                strict=True,
+            ):
+                schema = schema.replace(group, role)
+            owner.execute(cast(LiteralString, schema))
             try:
+                passwords = {role: uuid4().hex for role in (publisher, scorer, recorder, custodian)}
+                for login, password in passwords.items():
+                    owner.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(login), password))
+
+                def connect(login: str) -> psycopg.Connection:
+                    return psycopg.connect(dsn, autocommit=True, user=login, password=passwords[login])
+
+                owner.execute(
+                    sql.SQL(
+                        "CREATE SERVER w5_audit_endpoint FOREIGN DATA WRAPPER dblink_fdw "
+                        "OPTIONS (host '127.0.0.1', dbname {})"
+                    ).format(owner.info.dbname)
+                )
+                owner.execute(
+                    sql.SQL(
+                        "CREATE USER MAPPING FOR CURRENT_USER SERVER w5_audit_endpoint OPTIONS (user {}, password {})"
+                    ).format(recorder, passwords[recorder])
+                )
                 owner.execute(
                     "INSERT INTO w5_pilot.edition VALUES ('U','synthetic',%s,%s,%s,"
                     "now()-interval '1 hour',now()+interval '1 hour',%s,%s,1,sha256('5:first'::bytea))",
@@ -43,13 +67,10 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
                 )
                 owner.execute("INSERT INTO w5_pilot.slot VALUES ('U','synthetic',1,'first')")
                 with (
-                    psycopg.connect(dsn, autocommit=True) as writer,
-                    psycopg.connect(dsn, autocommit=True) as reader,
-                    psycopg.connect(dsn, autocommit=True) as ledger,
+                    connect(publisher) as writer,
+                    connect(scorer) as reader,
+                    connect(custodian) as ledger,
                 ):
-                    writer.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(publisher)))
-                    reader.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(scorer)))
-                    ledger.execute("SET SESSION AUTHORIZATION w5_ledger_writer")
                     assert ledger.execute(
                         "SELECT w5_pilot.record_access(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
                         (
@@ -99,10 +120,30 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
                         verify_ledger(ledger, checkpoint[0], bytes(32))
                     with pytest.raises(ValueError, match="checkpoint_mismatch"):
                         verify_ledger(ledger, checkpoint[0] + 1, checkpoint[1])
+                    for client in (writer, reader):
+                        for statement in (
+                            "SELECT * FROM w5_pilot.edition",
+                            "SELECT * FROM w5_pilot.scoring_input",
+                            "SELECT * FROM w5_pilot.commitment",
+                            "SELECT w5_pilot.apply_claim('U','synthetic','fake')",
+                            "SELECT w5_pilot.record_operation('impostor','claim','U','synthetic',"
+                            "gen_random_uuid(),'success')",
+                            "SELECT w5_pilot.record_access('r','a','read','U','e',NULL,NULL,'p','success')",
+                            "SELECT w5_audit_transport.dblink_connect('w5_audit_endpoint')",
+                        ):
+                            with pytest.raises(InsufficientPrivilege):
+                                client.execute(cast(LiteralString, statement))
                     with pytest.raises(InsufficientPrivilege):
-                        writer.execute("SELECT * FROM w5_pilot.scoring_input")
+                        writer.execute("SELECT * FROM w5_pilot.read_scoring_input('U','synthetic','fake','00')")
                     with pytest.raises(InsufficientPrivilege):
-                        reader.execute("SELECT * FROM w5_pilot.edition")
+                        reader.execute("SELECT w5_pilot.public_input(gen_random_uuid())")
+                    owner.execute("ALTER SERVER w5_audit_endpoint RENAME TO temporarily_unavailable")
+                    try:
+                        with pytest.raises(psycopg.Error):
+                            writer.execute("SELECT w5_pilot.claim('U','synthetic',%s)", (binding.package_sha256,))
+                        assert owner.execute("SELECT count(*) FROM w5_pilot.attempt").fetchone() == (0,)
+                    finally:
+                        owner.execute("ALTER SERVER temporarily_unavailable RENAME TO w5_audit_endpoint")
                     with pytest.raises(ValueError, match="unavailable"):
                         scoring_inputs(reader, binding, "0" * 64)
                     with pytest.raises(RaiseException, match="immutable_custody_record"):
@@ -117,14 +158,26 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
                             None,
                         )
 
+                    assert owner.execute(
+                        "SELECT purpose,outcome FROM w5_pilot.access_ledger WHERE details->>'study_login'=%s "
+                        "ORDER BY sequence",
+                        (publisher,),
+                    ).fetchall() == [
+                        ("claim", "attempted"),
+                        ("claim", "success"),
+                        ("public_input", "attempted"),
+                        ("public_input", "denied"),
+                    ]
+
                     def predict(events: bytes) -> list[dict]:
                         assert events == public
-                        with psycopg.connect(dsn, autocommit=True) as second:
-                            second.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(publisher)))
+                        with connect(publisher) as second:
                             with pytest.raises(RaiseException, match="claim_unavailable"):
                                 run_publisher(second, binding, predict)
                         token = owner.execute("SELECT token FROM w5_pilot.attempt").fetchone()
                         assert token
+                        with pytest.raises(RaiseException, match="grid_mismatch"):
+                            writer.execute("SELECT w5_pilot.commit_grid(%s)", token)
                         with pytest.raises(RaiseException, match="grid_mismatch"):
                             writer.execute(
                                 "SELECT w5_pilot.append_rows(%s,1,%s::jsonb)",
@@ -170,9 +223,8 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
                         "SELECT count(*) FROM w5_pilot.prediction JOIN w5_pilot.attempt USING(token) "
                         "WHERE edition='interrupted'"
                     ).fetchone() == (128,)
-                    assert reader.execute(
-                        "SELECT count(*) FROM w5_pilot.scoring_input WHERE edition='interrupted'"
-                    ).fetchone() == (0,)
+                    with pytest.raises(ValueError, match="unavailable"):
+                        scoring_inputs(reader, interrupted, digest)
                     bound, rows, labels = p_inputs
                     ids = [row["id"] for row in rows]
                     roster_digest = sha256("".join(f"{len(key.encode())}:{key}" for key in ids).encode()).digest()
@@ -190,7 +242,45 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
                     scored = score_from_custody(reader, bound, committed)
                     assert scored["evidence"][0]["proposed"]["slots"][0] == "verified_true"
                     assert scored["prediction_sha256"] == committed and scored["decision"]["status"] == "adverse"
+                    receipts = owner.execute(
+                        "SELECT suite,edition,actor,details->>'study_login',purpose, "
+                        "array_agg(outcome ORDER BY sequence) FROM w5_pilot.access_ledger "
+                        "WHERE authority='custody_sql' GROUP BY 1,2,3,4,5,details->>'receipt'"
+                    ).fetchall()
+                    synthetic = []
+                    for suite, edition, actor, login, op, outcomes in receipts:
+                        assert actor == recorder and login == (scorer if op == "scoring_input" else publisher)
+                        assert outcomes in (["attempted", "success"], ["attempted", "denied"])
+                        if (suite, edition) == ("U", "synthetic"):
+                            synthetic.append((op, outcomes[1]))
+                    assert sorted(synthetic) == sorted(
+                        [
+                            ("claim", "success"),
+                            ("public_input", "denied"),  # rolled back by caller
+                            ("scoring_input", "denied"),
+                            ("claim", "success"),
+                            ("public_input", "success"),
+                            ("claim", "denied"),
+                            ("commit_grid", "denied"),
+                            ("append_rows", "denied"),
+                            ("scoring_input", "denied"),
+                            ("append_rows", "denied"),
+                            ("append_rows", "success"),
+                            ("commit_grid", "success"),
+                            ("scoring_input", "success"),
+                            ("commit_grid", "denied"),
+                        ]
+                    )
+                    # Fault after the attempt is committed and the sealed bytes are located.
+                    owner.execute("ALTER TABLE w5_pilot.access_ledger ADD CHECK (outcome <> 'success') NOT VALID")
+                    with pytest.raises(psycopg.errors.CheckViolation):
+                        scoring_inputs(reader, binding, digest)
+                    assert owner.execute(
+                        "SELECT purpose,outcome,details->>'study_login' FROM w5_pilot.access_ledger "
+                        "ORDER BY sequence DESC LIMIT 1"
+                    ).fetchone() == ("scoring_input", "attempted", scorer)
             finally:
                 owner.execute("DROP SCHEMA w5_pilot CASCADE")
-                for role in (publisher, scorer, "w5_ledger_writer"):
+                owner.execute("DROP SERVER w5_audit_endpoint CASCADE")
+                for role in (publisher, scorer, recorder, custodian):
                     owner.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
