@@ -53,7 +53,8 @@ GRANT SELECT, INSERT ON
 -- migration 33 (T-46, V2-D125): erasure markers and erased-turn flags are a deletion's append-only record, and the
 -- restore-reconciliation identity is appended by the journal replay and read by the worker and the host.
 GRANT SELECT, INSERT ON
-  {{schema}}.erasure_marker, {{schema}}.erased_turn, {{schema}}.restore_reconciliation
+  {{schema}}.erasure_marker, {{schema}}.erased_turn, {{schema}}.restore_reconciliation,
+  {{schema}}.cost_event
   TO {{role}};
 
 -- @verify-rls

@@ -55,7 +55,7 @@ artifact to ``none`` and would drop exactly the withdrawn rows an audit exists t
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import cast
 
@@ -99,6 +99,7 @@ from custom_memory_engine.engine.cost import (
     StageCollector,
     StageSpan,
 )
+from custom_memory_engine.engine.cost_accounting import AccountingError, CostLedger
 from custom_memory_engine.engine.expansion import expand_associations
 from custom_memory_engine.engine.hybrid import (
     JUDGE_CANDIDATES,
@@ -476,6 +477,7 @@ class ReadHandlers:
         observer: StageObserver | None = None,
         results: ResultStore | None = None,
         costs: CostStore | None = None,
+        ledger: CostLedger | None = None,
         clock: Callable[[], float] | None = None,
         collect_cost: bool = True,
         embedder: Embedder | None = None,
@@ -494,6 +496,7 @@ class ReadHandlers:
         self.results: ResultStore = results if results is not None else ResultStore()
         # E-036: per-stage cost collection and caller-scoped windowed reporting (`cost` operation).
         self.costs: CostStore = costs if costs is not None else CostStore()
+        self.ledger = ledger
         self._clock: Callable[[], float] | None = clock
         self._collect_cost: bool = collect_cost
         # The engine's own query embedder (V2-D98). ``None`` keeps the pre-W3.5 behaviour: text-only queries rank by
@@ -1832,10 +1835,18 @@ class ReadHandlers:
                 raise EntryError("forbidden") from exc
 
     async def cost(self, call: Call) -> CostReport:
-        """Return per-stage latency, candidate counts and tokens for the caller's own queries (``API_V2.md`` §4.11)."""
+        """Return process-local retrieval and, when wired, durable cognition accounting."""
         try:
-            return self.costs.report(call.ctx.principal, window=call.arguments.get("window"))
-        except CostError as exc:
+            report = self.costs.report(call.ctx.principal, window=call.arguments.get("window"))
+            if self.ledger is not None:
+                async with self.runtime.session(call.ctx.principal) as connection:
+                    cognition = await CostLedger(connection, schema_name=self.ledger.schema_name).report(
+                        call.ctx.principal,
+                        window=cast(timedelta | Mapping[str, object] | None, call.arguments.get("window")),
+                    )
+                    report = replace(report, cognition=cognition)
+            return report
+        except (CostError, AccountingError) as exc:
             raise EntryError("validation_error", exc.code) from None
 
     def _issue(
@@ -1889,6 +1900,7 @@ def register_read_handlers(
     observer: StageObserver | None = None,
     results: ResultStore | None = None,
     costs: CostStore | None = None,
+    ledger: CostLedger | None = None,
     clock: Callable[[], float] | None = None,
     collect_cost: bool = True,
     embedder: Embedder | None = None,
@@ -1920,6 +1932,7 @@ def register_read_handlers(
         observer=observer,
         results=store,
         costs=cost_store,
+        ledger=ledger,
         clock=clock,
         collect_cost=collect_cost,
         embedder=embedder,
