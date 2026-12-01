@@ -170,6 +170,7 @@ jobs:
           tests/integration/test_migration_m37_negative_control_pins_db.py
           tests/integration/test_heldout_admission_db.py
           tests/integration/test_personalization_db.py
+          tests/integration/test_own_u_public_facet_replay_db.py
           tests/integration/test_refine_db.py
           tests/integration/test_reflection_scheduler_db.py
           tests/integration/test_scheduled_deletion_fence_db.py
