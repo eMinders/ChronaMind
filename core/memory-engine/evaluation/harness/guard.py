@@ -66,6 +66,7 @@ class Authorization(Record):
     pilot_freeze_sha256: str | None = None
     freeze_git_tag: str | None = None
     freeze_git_commit: str | None = None
+    prospective_edition: str | None = None
 
     @property
     def claim_filename(self) -> str:
@@ -74,6 +75,8 @@ class Authorization(Record):
             "dataset_split_sha256": self.dataset_split_sha256,
             "suite_id": self.suite_id,
         }
+        if self.prospective_edition is not None:
+            identity = {"suite_id": self.suite_id, "prospective_edition": self.prospective_edition}
         digest = hashlib.sha256(canonical_json(identity)).hexdigest()
         return f"{digest}.json"
 
@@ -113,6 +116,8 @@ def authorize_run(
     pilot_freeze_path: Path | None = None,
     output_root: Path | None = None,
     unrelated_splits: tuple[Path, ...] = (),
+    prospective_edition: str | None = None,
+    expected_freeze_list: Path | None = None,
 ) -> Authorization:
     """Check explicit confirmation before accessing the test split at all."""
     if split not in {"dev", "test"}:
@@ -150,6 +155,8 @@ def authorize_run(
     if _git(repo_root, "show", f"{commit}:{freeze_relative}") != raw:
         raise ValueError("freeze_envelope_not_committed_at_tag")
     freeze_list = repo_root / freeze.freeze_list_path
+    if expected_freeze_list is not None and freeze_list != expected_freeze_list:
+        raise ValueError("unexpected_freeze_list_path")
     list_relative = _inside(freeze_list, repo_root)
     reject_split_overlap(freeze_list, protected_splits)
     list_bytes = freeze_list.read_bytes()
@@ -167,9 +174,13 @@ def authorize_run(
         pilot_freeze_sha256=hashlib.sha256(raw).hexdigest(),
         freeze_git_tag=freeze.git_tag,
         freeze_git_commit=commit,
+        prospective_edition=prospective_edition,
     )
     if output_root is None:
         raise ValueError("one_shot_runs_root_required")
+    if prospective_edition is not None:
+        # Keep the legacy config/split claim as well as the cross-config edition claim.
+        claim_test_run(output_root, authorization.model_copy(update={"prospective_edition": None}))
     claim_test_run(output_root, authorization)
     split_bytes = split_path.read_bytes()
     if hashlib.sha256(split_bytes).hexdigest() != authorization.dataset_split_sha256:

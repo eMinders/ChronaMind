@@ -44,11 +44,17 @@ def cluster_bootstrap(sample: PairedSample, *, seed: int, resamples: int = 10_00
     percentile is both the two-sided 95% lower endpoint and the one-sided 97.5%
     non-inferiority lower bound. No margin or research approval is inferred here.
     """
+    return bootstrap_effects(sample.cluster_effects(), seed=seed, resamples=resamples)
+
+
+def bootstrap_effects(clusters: tuple[ClusterEffect, ...], *, seed: int, resamples: int = 10_000) -> BootstrapResult:
+    """Resample one pre-aggregated effect per independent cluster in caller-supplied order."""
+    if not clusters or len({c.cluster_id for c in clusters}) != len(clusters):
+        raise ValueError("distinct_nonempty_cluster_effects_required")
     if type(seed) is not int or seed < 0:
         raise ValueError("nonnegative_integer_seed_required")
     if type(resamples) is not int or resamples < 10_000:
         raise ValueError("at_least_10000_bootstrap_resamples_required")
-    clusters = sample.cluster_effects()
     effects = [cluster.difference for cluster in clusters]
     weights, denominator = integer_lattice(effects)
     # Object arrays preserve Python integers even for subnormal inputs. Exact
