@@ -55,6 +55,25 @@ async def test_pg_dump_restore_preserves_checkpoint_consumed_claim_and_partial_a
         plain_dsn = make_conninfo(
             host=params["host"], port=params["port"], user=params["user"], dbname=params["dbname"]
         )
+
+        def configure_audit(owner: psycopg.Connection) -> None:
+            endpoint = owner.execute("SELECT host(inet_server_addr()), inet_server_port()").fetchone()
+            assert endpoint is not None
+            owner.execute(
+                sql.SQL(
+                    "CREATE SERVER w5_audit_endpoint FOREIGN DATA WRAPPER dblink_fdw "
+                    "OPTIONS (host {}, port {}, dbname {})"
+                ).format(sql.Literal(endpoint[0]), sql.Literal(str(endpoint[1])), sql.Literal(owner.info.dbname))
+            )
+            owner.execute(
+                sql.SQL(
+                    "CREATE USER MAPPING FOR CURRENT_USER SERVER w5_audit_endpoint OPTIONS (user {}, password {})"
+                ).format(
+                    sql.Literal(groups["w5_operation_recorder"]),
+                    sql.Literal(passwords[groups["w5_operation_recorder"]]),
+                )
+            )
+
         try:
             with psycopg.connect(source_dsn, autocommit=True) as owner:
                 owner.execute(cast(LiteralString, schema))
@@ -64,21 +83,7 @@ async def test_pg_dump_restore_preserves_checkpoint_consumed_claim_and_partial_a
                             sql.Identifier(role), sql.Literal(passwords[role])
                         )
                     )
-                server_host = owner.execute("SELECT host(inet_server_addr())").fetchone()[0]
-                owner.execute(
-                    sql.SQL(
-                        "CREATE SERVER w5_audit_endpoint FOREIGN DATA WRAPPER dblink_fdw "
-                        "OPTIONS (host {}, port '5432', dbname {})"
-                    ).format(sql.Literal(server_host), sql.Literal(params["dbname"]))
-                )
-                owner.execute(
-                    sql.SQL(
-                        "CREATE USER MAPPING FOR CURRENT_USER SERVER w5_audit_endpoint OPTIONS (user {}, password {})"
-                    ).format(
-                        sql.Literal(groups["w5_operation_recorder"]),
-                        sql.Literal(passwords[groups["w5_operation_recorder"]]),
-                    )
-                )
+                configure_audit(owner)
                 package = "1" * 64
                 scorer = groups["w5_scorer"]
                 publisher = groups["w5_publisher"]
@@ -95,10 +100,8 @@ async def test_pg_dump_restore_preserves_checkpoint_consumed_claim_and_partial_a
                 )
                 owner.execute("INSERT INTO w5_pilot.slot VALUES ('U','partial',1,'first'),('U','partial',2,'second')")
 
-            def connect(login: str) -> psycopg.Connection:
-                return psycopg.connect(
-                    make_conninfo(source_dsn, user=login, password=passwords[login]), autocommit=True
-                )
+            def connect(login: str, dsn: str = source_dsn) -> psycopg.Connection:
+                return psycopg.connect(make_conninfo(dsn, user=login, password=passwords[login]), autocommit=True)
 
             binding = PartitionBinding(
                 "P",
@@ -111,9 +114,9 @@ async def test_pg_dump_restore_preserves_checkpoint_consumed_claim_and_partial_a
                 commitment = run_publisher(
                     writer, binding, lambda public: [{"id": "invented-first", "decision": None}]
                 )
-                partial_token = writer.execute(
-                    "SELECT w5_pilot.claim(%s,%s,%s)", ("U", "partial", package)
-                ).fetchone()[0]
+                partial_claim = writer.execute("SELECT w5_pilot.claim(%s,%s,%s)", ("U", "partial", package)).fetchone()
+                assert partial_claim is not None
+                partial_token = partial_claim[0]
                 writer.execute("SELECT w5_pilot.public_input(%s)", (partial_token,))
                 writer.execute(
                     "SELECT w5_pilot.append_rows(%s,1,%s::jsonb)",
@@ -160,11 +163,12 @@ async def test_pg_dump_restore_preserves_checkpoint_consumed_claim_and_partial_a
                 newer_checkpoint = source.execute(
                     "SELECT sequence,record_digest FROM w5_pilot.access_ledger ORDER BY sequence DESC LIMIT 1"
                 ).fetchone()
-                assert newer and newer_checkpoint[0] > checkpoint[0]
+                assert newer and newer_checkpoint and newer_checkpoint[0] > checkpoint[0]
                 verify_ledger(source, *newer_checkpoint)
 
             with psycopg.connect(target_dsn, autocommit=True) as restored:
                 restored.execute(cast(LiteralString, restore_schema))
+                configure_audit(restored)
             await _run(
                 "pg_restore",
                 "--data-only",
@@ -180,7 +184,7 @@ async def test_pg_dump_restore_preserves_checkpoint_consumed_claim_and_partial_a
                 restored_checkpoint = restored.execute(
                     "SELECT sequence,record_digest FROM w5_pilot.access_ledger ORDER BY sequence DESC LIMIT 1"
                 ).fetchone()
-                assert restored_checkpoint == checkpoint
+                assert restored_checkpoint is not None and restored_checkpoint == checkpoint
                 verify_ledger(restored, *restored_checkpoint)
                 with pytest.raises(ValueError, match="checkpoint_mismatch"):
                     verify_ledger(restored, *newer_checkpoint)
@@ -194,6 +198,13 @@ async def test_pg_dump_restore_preserves_checkpoint_consumed_claim_and_partial_a
                     commitment,
                 )
                 assert restored.execute("SELECT count(*) FROM w5_pilot.prediction WHERE ordinal=1").fetchone() == (2,)
+                assert restored.execute(
+                    "SELECT decision FROM w5_pilot.prediction WHERE token=%s AND ordinal=1", (partial_token,)
+                ).fetchone() == ({"id": "first", "decision": None},)
+            with connect(publisher, target_dsn) as restored_writer:
+                for suite, edition in (("P", "committed"), ("U", "partial")):
+                    with pytest.raises(RaiseException, match="claim_unavailable"):
+                        restored_writer.execute("SELECT w5_pilot.claim(%s,%s,%s)", (suite, edition, package))
         finally:
             with psycopg.connect(make_conninfo(source_dsn, dbname="postgres"), autocommit=True) as admin:
                 admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(target_name)))
