@@ -1,7 +1,7 @@
 # Demo readiness (APP-10)
 
-The demo-laptop checklist, ticked **on the laptop itself**, and the record of two timed rehearsals. This closes the
-Epic's demo-length and fallback metrics (#276). Local verification is recorded where it was possible; demo-laptop-only
+The demo-laptop checklist, ticked **on the laptop itself**, and the record of two timed rehearsals. It will close the
+Epic's demo-length and fallback metrics (#276) once the pending rows below are filled in. Local verification is recorded where it was possible; demo-laptop-only
 checks remain pending until they are performed on that machine.
 
 **Status: locally verified on 2026-12-01 by Codex.** `uv sync`, `npm ci`, `npm run check`, `npm run build:mock` and
