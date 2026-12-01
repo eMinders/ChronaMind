@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { FORGET_MUTATION_KEY } from "@/features/memory/engineSlow";
 import { useCallback, useState } from "react";
 import { forgetEverything } from "@/api/memory";
 import { useAuth } from "@/auth/context";
@@ -24,6 +25,7 @@ export function useForget(userKey: string, onResetConfirm?: () => void) {
   }, [newChatSession]);
 
   const mutation = useMutation({
+    mutationKey: [...FORGET_MUTATION_KEY],
     mutationFn: () => forgetEverything(),
     onMutate: () => {
       setSessionError(null);

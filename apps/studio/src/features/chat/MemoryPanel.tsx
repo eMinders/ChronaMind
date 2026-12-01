@@ -3,6 +3,7 @@ import { messageFor } from "@/api/errors";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { MemorySections } from "@/components/MemorySections";
 import { Button } from "@/components/ui/button";
+import { EngineSlowNotice } from "@/features/memory/EngineSlowNotice";
 import { useMemoryAfterReply } from "./useMemoryAfterReply";
 
 export interface MemoryPanelProps {
@@ -25,6 +26,8 @@ export function MemoryPanel({ userKey, replyCount }: MemoryPanelProps) {
           </span>
         ) : null}
       </div>
+
+      <EngineSlowNotice />
 
       {memory.noNewMemory ? (
         <div

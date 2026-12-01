@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { EngineSlowNotice } from "@/features/memory/EngineSlowNotice";
 import { AlertTriangle } from "lucide-react";
 import { useId, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
@@ -58,6 +59,8 @@ function ForgetScreen({ session }: { session: AuthSession }) {
           sessions.
         </p>
       </header>
+
+      <EngineSlowNotice />
 
       <Card>
         <CardHeader>

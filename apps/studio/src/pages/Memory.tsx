@@ -6,6 +6,7 @@ import { messageFor } from "@/api/errors";
 import { useAuth } from "@/auth/context";
 import { MemoryItemRow } from "@/components/MemoryItemRow";
 import { Button } from "@/components/ui/button";
+import { EngineSlowNotice } from "@/features/memory/EngineSlowNotice";
 import { MemoryDrawer, type Decision } from "@/features/memory/MemoryDrawer";
 
 const sections = [
@@ -80,6 +81,7 @@ function Explorer({ userKey }: { userKey: string }) {
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold">
         Memory Explorer
       </h1>
+      <EngineSlowNotice />
       <div className="space-y-2">
         <label htmlFor="memory-search" className="block text-sm font-medium">
           Search memory
