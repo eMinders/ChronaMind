@@ -162,6 +162,7 @@ jobs:
           uv run --no-sync pytest -q
           tests/integration/test_full_schema.py
           tests/integration/test_cognition_candidates_db.py
+          tests/integration/test_cognition_pipeline_db.py
           tests/integration/test_facet_ledger_db.py
           tests/integration/test_dissent_development_db.py
           tests/integration/test_refutation_workflow_db.py

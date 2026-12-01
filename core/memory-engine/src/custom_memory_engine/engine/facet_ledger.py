@@ -2,11 +2,11 @@
 
 from collections.abc import Sequence
 
-from psycopg import AsyncConnection, sql
-from psycopg.rows import tuple_row
+from psycopg import AsyncConnection
 
 from custom_memory_engine.api.facet_predicate import FacetPredicate, read_observation
 from custom_memory_engine.engine.abstraction_ledger import DerivedLedger, LedgerError, derive_ledger
+from custom_memory_engine.engine.grounded_observations import grounded_observations
 from custom_memory_engine.scope.access import ReadSet
 
 
@@ -45,32 +45,9 @@ async def derive_facet_ledger(
     # silently omitted from the closure, or included across the source scope.
     if set(general.derivation_sources) != visible:
         raise LedgerError("contradictory_derivation")
-    async with connection.cursor(row_factory=tuple_row) as cursor:
-        await cursor.execute(
-            sql.SQL("""
-            SELECT v.id, v.content, t.id, t.content, t.role
-            FROM {versions} AS v JOIN {evidence} AS e ON (v.user_id, v.id) = (e.user_id, e.version_id)
-            LEFT JOIN {turns} AS t ON (t.user_id, t.id) = (e.user_id, e.turn_id)
-            WHERE v.user_id = %s AND v.scope_path = %s AND v.id = ANY(%s)
-              AND v.kind IN ('episode','claim') AND v.lifecycle IN ('observed','asserted')
-              AND v.event_range @> {clock}() AND v.recorded_range @> {clock}()
-              AND v.status = 'active' AND v.assertion_mode = 'asserted'
-            ORDER BY v.id
-        """).format(
-                versions=sql.Identifier(schema_name, "memory_version"),
-                evidence=sql.Identifier(schema_name, "memory_evidence"),
-                turns=sql.Identifier(schema_name, "turn"),
-                clock=sql.Identifier(schema_name, "clock_now"),
-            ),
-            (user_id, scope_path, list(sources)),
-        )
-        rows = await cursor.fetchall()
-    if len(rows) != len(sources) or {row[0] for row in rows} != visible or len({row[2] for row in rows}) != len(rows):
-        raise LedgerError("insufficient_evidence")
+    rows = await grounded_observations(connection, user_id, sources, scope_path=scope_path, schema_name=schema_name)
     support, counter, undetermined = [], [], []
-    for identifier, content, turn_id, turn_content, role in rows:
-        if role != "user" or turn_id is None:
-            raise LedgerError("insufficient_evidence")
+    for identifier, content, turn_content in rows:
         observed = read_observation(identifier, scope_path, content)
         if (
             observed is None

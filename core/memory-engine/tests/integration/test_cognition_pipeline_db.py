@@ -1,0 +1,189 @@
+"""Development operator-to-engine replay, including grounded user-turn checks on the actual write."""
+
+import json
+from datetime import timedelta
+from hashlib import sha256
+from pathlib import Path
+
+import httpx
+import pytest
+
+from chronamind_cognition.candidates import Method, Predicate
+from chronamind_cognition.pipeline import (
+    CheckContradiction,
+    DevelopmentSplit,
+    Discover,
+    UpdateFacet,
+    Verify,
+    run_development_reflection,
+)
+from chronamind_cognition.provider import SemanticProvider
+from chronamind_cognition.scheduler import ReflectionLimits, ReflectionQueue
+from custom_memory_engine.api.read_handlers import Artifact
+from custom_memory_engine.engine.cost import CostReport
+from custom_memory_engine.engine.statistics import ArtifactStats
+from custom_memory_engine.integrations.openai_compatible import ChatClient
+from tests.integration.test_api_wiring_lifecycle_db import (
+    INHERITED,
+    INHERITED_ID,
+    PERSONA_HASH,
+    caller,
+    grounded,
+    inferred,
+    world,
+)
+from tests.integration.test_api_wiring_structure import T0, database  # noqa: F401
+from tests.integration.test_facet_ledger_db import observed_turn
+from tests.test_cognition_candidates import _Embedding
+from tests.test_reflection_scheduler import BLOCKS
+
+pytestmark = pytest.mark.integration
+RELATION = Predicate(context="I review changes", outcome="I take notes")
+SENTENCE = "When I review changes, I take notes."
+
+
+def _wire(request: httpx.Request) -> httpx.Response:
+    body = json.loads(request.content)
+    if "temperature" in body:
+        return httpx.Response(400, json={"error": {"message": "unsupported temperature"}})
+    data = json.loads(body["messages"][1]["content"])
+    answer = (
+        {"predicate": RELATION.model_dump()} if "passages" in data else {"state": "support", "quote": data["passage"]}
+    )
+    return httpx.Response(
+        200,
+        json={
+            "choices": [{"message": {"content": json.dumps(answer)}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+        },
+    )
+
+
+@pytest.mark.parametrize("second", [SENTENCE, "My manager said I take notes."])
+async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_the_relation(
+    database,  # noqa: F811
+    tmp_path: Path,
+    second,
+):
+    ctx = caller("alice", "B")
+    queue = ReflectionQueue(tmp_path / "jobs", ReflectionLimits(8, 2, 10, 1, 8, 1, 32))
+    async with world(database) as (conn, engine, _):
+        sources = []
+        for i, text in enumerate([SENTENCE, second], 2):
+            sources.append(await observed_turn(conn, engine, i, "", sentence=text))
+        await conn.execute("SELECT set_config('app.clock', '', false)")
+        work = Discover(
+            operation="inference",
+            anchor=sources[0],
+            method_family=INHERITED,
+            blocks=BLOCKS[:1],
+            method=Method(INHERITED_ID, "1", PERSONA_HASH),
+            window_start=T0 - timedelta(minutes=1),
+            window_end=T0 + timedelta(days=1),
+        )
+
+        client = ChatClient(
+            base_url="http://development", api_key="test", model="fixture", transport=httpx.MockTransport(_wire)
+        )
+
+        async def run():
+            return await run_development_reflection(
+                engine,
+                ctx,
+                work,
+                queue=queue,
+                clock=lambda: 0,
+                embedder=_Embedding(),
+                provider=SemanticProvider(client),
+            )
+
+        result = await run()
+        if second == SENTENCE:
+            assert result.state == "completed"
+            row = await engine.call(ctx, "get", {"artifact_id": result.artifact_id})
+            assert isinstance(row, Artifact)
+            assert (row.channel, row.lifecycle, row.content) == ("hypotheses", "inferred", RELATION.statement)
+            stats = await engine.call(ctx, "stats", {"artifact_id": result.artifact_id})
+            assert isinstance(stats, ArtifactStats)
+            assert (stats.support_count, stats.opportunity_count) == (2, 2)
+        else:
+            assert (result.state, result.artifact_id) == ("suppressed", None)
+        assert (await run()).state == "duplicate"
+        await client.aclose()
+        report = await engine.call(ctx, "cost", {})
+        assert isinstance(report, CostReport) and report.cognition is not None
+        dims = {(row.operation, row.outcome): row for row in report.cognition.dimensions}
+        assert dims["propose", "failure"].unknown_usage == 1
+        assert dims["propose", "success"].retries == 1
+        scores = dims[sha256(b"score").hexdigest(), "success"]
+        assert (scores.input_tokens, scores.output_tokens) == (14, 6)
+        assert report.cognition.to_dict()["effects"] == int(second == SENTENCE)
+        other = await engine.call(caller("bob", "B"), "cost", {})
+        assert isinstance(other, CostReport) and other.cognition is not None and not other.cognition.dimensions
+
+
+async def test_development_notification_refutes_the_inference_through_the_scheduler(database, tmp_path):  # noqa: F811
+    ctx = caller("alice", "B")
+    queue = ReflectionQueue(tmp_path / "jobs", ReflectionLimits(8, 2, 10, 1, 8, 1, 32))
+    async with world(database) as (conn, engine, _):
+        await inferred(conn, "target")
+        await grounded(conn, "evidence", content="A later observation")
+        edge = await engine.call(caller("alice"), "link", {"from": "evidence", "to": "target", "type": "contradicts"})
+        assert isinstance(edge, str)
+        work = CheckContradiction(
+            operation="watcher", anchor="target", method_family=INHERITED, association_id=edge, blocks=BLOCKS[:1]
+        )
+        result = await run_development_reflection(engine, ctx, work, queue=queue, clock=lambda: 0)
+        assert (result.state, result.effect, result.artifact_id) == ("completed", "refute", "target")
+        row = await engine.call(ctx, "stats", {"artifact_id": "target"})
+        assert isinstance(row, ArtifactStats)
+        assert row.lifecycle == "retired"
+
+
+async def test_scheduled_facet_inference_and_unsubstantiated_verification(database, tmp_path):  # noqa: F811
+    ctx = caller("alice", "B")
+    queue = ReflectionQueue(tmp_path / "queue", ReflectionLimits(4, 2, 30, 1, 256, 1, 32))
+    async with world(database) as (conn, engine, _):
+        sources = tuple([await observed_turn(conn, engine, i, "blue") for i in (0, 1)])
+        await conn.execute("SELECT set_config('app.clock', '', false)")
+        work = UpdateFacet(
+            operation="facet",
+            anchor=sources[0],
+            method_family=INHERITED,
+            method=Method(INHERITED_ID, "1", PERSONA_HASH),
+            slot="context_0",
+            source_ids=sources,
+            blocks=BLOCKS[:1],
+        )
+        result = await run_development_reflection(engine, ctx, work, queue=queue, clock=lambda: 0)
+        assert result.state == "completed" and result.artifact_id
+        stats = await engine.call(ctx, "stats", {"artifact_id": result.artifact_id})
+        assert isinstance(stats, ArtifactStats) and stats.predicate_key and stats.method_family
+        split = DevelopmentSplit(
+            held_out_split_id="dev-followup",
+            negative_control_slice_id="dev-control",
+            support_window=(T0, T0 + timedelta(days=1)),
+            held_out_window=(T0 + timedelta(days=2), T0 + timedelta(days=3)),
+            support_context_key="first",
+            held_out_context_key="second",
+            support_artifact_ids=sources,
+            held_out_artifact_ids=("absent-heldout",),
+            negative_control_artifact_ids=("absent-control",),
+        )
+        verify = Verify(
+            operation="verification",
+            anchor=result.artifact_id,
+            method_family=stats.method_family,
+            predicate_key=stats.predicate_key,
+            blocks=BLOCKS,
+            split=split,
+        )
+        renamed = verify.model_copy(update={"method_family": "invented"})
+        assert (
+            await run_development_reflection(engine, ctx, renamed, queue=queue, clock=lambda: 0)
+        ).state == "invalid"
+        assert (
+            await run_development_reflection(engine, ctx, verify, queue=queue, clock=lambda: 0)
+        ).state == "suppressed"
+        current = await engine.call(ctx, "get", {"artifact_id": result.artifact_id})
+        assert isinstance(current, Artifact) and current.channel == "hypotheses"

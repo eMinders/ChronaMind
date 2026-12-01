@@ -91,7 +91,8 @@ class _AttemptEngine:
         if self.closed or self.clock() >= self.deadline:
             raise EntryError("precondition_failed")
         effect = operation in {"infer", "verify", "refute"}
-        if ctx != self.ctx and not (effect and ctx == self.effect_ctx):
+        metering = operation == "cost" and ctx.cognition_events and replace(ctx, cognition_events=()) == self.ctx
+        if ctx != self.ctx and not metering and not (effect and ctx == self.effect_ctx):
             raise EntryError("forbidden")
         if effect and self.ctx.expected_deletion_epoch not in (None, self.look.target.deletion_epoch):
             raise EntryError("precondition_failed")
@@ -140,6 +141,11 @@ class _AttemptEngine:
             if await _preflight(self, self.ctx, self.look) != "dispatch":
                 raise EntryError("precondition_failed")
             ctx = self.effect_ctx
+            if operation == "verify":
+                counts = (self.look.completed_blocks, self.look.failed_blocks)
+                if ctx.expected_verification_blocks not in (None, counts):
+                    raise EntryError("precondition_failed")
+                ctx = replace(ctx, expected_verification_blocks=counts)
         if self.closed or self.clock() >= self.deadline:
             raise EntryError("precondition_failed")
         return await self._engine.call(ctx, operation, arguments)
@@ -153,8 +159,12 @@ class ReflectionTarget:
     deletion_epoch: int
     evidence_generation: int
     association_id: str | None = None
+    work_digest: str = ""
+    lane: Literal["inference", "verification", "watcher", "facet"] = "verification"
 
     def __post_init__(self) -> None:
+        if self.work_digest and not _DIGEST.fullmatch(self.work_digest):
+            raise ValueError("invalid_work_digest")
         if any(
             not isinstance(v, str) or not 1 <= len(v) <= 256
             for v in (self.artifact_id, self.method_family, self.predicate_key)
@@ -256,7 +266,12 @@ class ReflectionQueue:
         if any(not isinstance(b, CompletedBlock) for b in blocks) or len({b.fingerprint for b in blocks}) != n:
             raise ValueError("invalid_block_history")
         fingerprints = tuple(b.fingerprint + str(int(b.failed)) for b in blocks)
-        family = _digest([target.method_family, target.predicate_key])
+        family_parts = [target.method_family, target.predicate_key]
+        if target.lane != "verification":
+            family_parts.append(target.lane)
+        if target.lane == "watcher" and target.association_id:
+            family_parts.append(target.association_id)
+        family = _digest(family_parts)
         key = _digest([owner, family, str(n)])
         with self._transaction() as db:
             last = db.execute(
@@ -288,7 +303,7 @@ class ReflectionQueue:
             )
         return "queued"
 
-    def claim(self, ctx: CallerContext, *, now: int) -> ReflectionLook | None:
+    def claim(self, ctx: CallerContext, *, now: int, work_digest: str | None = None) -> ReflectionLook | None:
         owner = _owner(ctx)
         with self._transaction() as db:
             db.execute(
@@ -298,8 +313,9 @@ class ReflectionQueue:
             )
             row = db.execute(
                 "SELECT key, trigger, target, blocks, attempts, failed FROM jobs WHERE owner=? "
-                "AND state IN ('ready','leased') AND due<=? ORDER BY due, rowid LIMIT 1",
-                (owner, now),
+                "AND state IN ('ready','leased') AND due<=? "
+                "AND COALESCE(json_extract(target, '$.work_digest'), '')=? ORDER BY due, rowid LIMIT 1",
+                (owner, now, work_digest or ""),
             ).fetchone()
             if row is None:
                 return None
@@ -308,6 +324,16 @@ class ReflectionQueue:
                 (now + self.limits.lease_seconds, row[0]),
             )
             return ReflectionLook(row[0], row[1], ReflectionTarget(**json.loads(row[2])), row[3], row[4] + 1, row[5])
+
+    def pending(self, ctx: CallerContext, work_digest: str) -> str | None:
+        """Report a matching reservation which is waiting for backoff or lease expiry."""
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT state FROM jobs WHERE owner=? AND state IN ('ready','leased') "
+                "AND json_extract(target, '$.work_digest')=? LIMIT 1",
+                (_owner(ctx), work_digest),
+            ).fetchone()
+        return row[0] if row else None
 
     def finish(self, ctx: CallerContext, look: ReflectionLook, outcome: str, *, now: int) -> str:
         """Fence late completions by owner and attempt. Unknown outcomes are terminal."""
@@ -361,6 +387,8 @@ class _Stats(_PublicResult):
     artifact_id: str
     deletion_epoch: int
     evidence_generation: int
+    method_family: str | None = None
+    predicate_key: str | None = None
     lifecycle: Literal["asserted", "observed", "inferred", "contested", "retired"]
     staleness: _Staleness
 
@@ -376,6 +404,9 @@ async def enqueue_reflection(
     trigger: Trigger,
     blocks: Sequence[CompletedBlock],
     now: int,
+    work_digest: str = "",
+    lane: Literal["inference", "verification", "watcher", "facet"] = "verification",
+    association_id: str | None = None,
 ) -> str:
     """Capture the caller's public watermark when accepting the trigger. Store no artifact content."""
     _owner(ctx)
@@ -383,8 +414,21 @@ async def enqueue_reflection(
         stats = _Stats.model_validate(await engine.call(ctx, "stats", {"artifact_id": artifact_id}))
         if stats.artifact_id != artifact_id:
             return "invalid"
+        if (
+            work_digest
+            and lane == "verification"
+            and (stats.method_family, stats.predicate_key) != (method_family, predicate_key)
+        ):
+            return "invalid"
         target = ReflectionTarget(
-            artifact_id, method_family, predicate_key, stats.deletion_epoch, stats.evidence_generation
+            artifact_id,
+            method_family,
+            predicate_key,
+            stats.deletion_epoch,
+            stats.evidence_generation,
+            association_id=association_id,
+            work_digest=work_digest,
+            lane=lane,
         )
         return await asyncio.to_thread(queue.enqueue, ctx, target, trigger, blocks, now=now)
     except EntryError:
@@ -445,12 +489,13 @@ async def run_reflection(
     ctx: CallerContext,
     *,
     clock: Callable[[], int],
+    work_digest: str | None = None,
     dispatch: Callable[[PublicEngine, CallerContext, ReflectionLook], Awaitable[Literal["completed", "suppressed"]]],
 ) -> str:
     """Run at most one lease. Transient failures consume a reservation even when the process crashes."""
     started = clock()
     try:
-        look = await asyncio.to_thread(queue.claim, ctx, now=started)
+        look = await asyncio.to_thread(queue.claim, ctx, now=started, work_digest=work_digest)
     except sqlite3.Error:
         return "queue_failure"
     if look is None:

@@ -1844,9 +1844,10 @@ class ReadHandlers:
         try:
             report = self.costs.report(call.ctx.principal, window=call.arguments.get("window"))
             async with self.runtime.session(call.ctx.principal) as connection:
-                cognition = await CostLedger(connection, schema_name=self.runtime.schema_name).report(
-                    call.ctx.principal, start=report.window_start, end=report.window_end
-                )
+                ledger = CostLedger(connection, schema_name=self.runtime.schema_name)
+                for event in call.ctx.cognition_events:
+                    await ledger.record(call.ctx.principal, event)
+                cognition = await ledger.report(call.ctx.principal, start=report.window_start, end=report.window_end)
             return replace(report, cognition=cognition)
         except CostError as exc:
             raise EntryError("validation_error", exc.code) from None

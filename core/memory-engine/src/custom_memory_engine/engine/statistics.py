@@ -82,6 +82,8 @@ class ArtifactStats:
     verified_negative_control_ids: tuple[str, ...] = ()
     #: Principal's deletion watermark in the snapshot containing the ledger row.
     deletion_epoch: int = 0
+    method_family: str | None = None
+    predicate_key: str | None = None
 
 
 async def _row(connection: AsyncConnection, user_id: str, artifact_id: str, schema_name: str) -> tuple[object, ...]:
@@ -101,13 +103,16 @@ async def _row(connection: AsyncConnection, user_id: str, artifact_id: str, sche
                 " COALESCE(s.coverage, 0)::double precision, COALESCE(s.evidence_generation, 0),"
                 " s.counter_absence_basis, COALESCE(s.refutation_attempts, 0),"
                 " s.confidence, s.confidence_method_id, s.expires_at, s.closed_over_hash,"
-                " (SELECT COALESCE(MAX(deletion_epoch), 0) FROM {requests} WHERE user_id = %s)"
+                " (SELECT COALESCE(MAX(deletion_epoch), 0) FROM {requests} WHERE user_id = %s), m.name,"
+                " COALESCE(CASE WHEN v.um_facet IS NOT NULL THEN v.semantic_slot END, v.predicate_key)"
                 " FROM {v} AS v LEFT JOIN {s} AS s ON s.version_id = v.id AND s.user_id = v.user_id"
+                " LEFT JOIN {m} AS m ON m.id = v.method_id"
                 " WHERE v.id = %s"
             ).format(
                 v=sql.Identifier(schema_name, "memory_version"),
                 s=sql.Identifier(schema_name, "abstraction_stats"),
                 requests=sql.Identifier(schema_name, "deletion_request"),
+                m=sql.Identifier(schema_name, "method"),
             ),
             (user_id, artifact_id),
         )
@@ -374,6 +379,8 @@ async def read_stats(
         verified_held_out_ids=verified_held,
         verified_negative_control_ids=verified_controls,
         deletion_epoch=int(row[16]),  # type: ignore[arg-type]
+        method_family=str(row[17]) if row[17] is not None else None,
+        predicate_key=str(row[18]) if row[18] is not None else None,
     )
 
 

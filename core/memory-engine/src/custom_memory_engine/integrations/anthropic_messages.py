@@ -25,6 +25,7 @@ import httpx
 import structlog
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_random_exponential
 
+from custom_memory_engine.integrations.attempts import post
 from custom_memory_engine.integrations.wire import (
     RETRYABLE_STATUS,
     Completion,
@@ -95,7 +96,7 @@ class MessagesClient:
                 reraise=True,
             ):
                 with attempt:
-                    response = await self.client().post("/messages", json=payload)
+                    response = await post(self.client(), "/messages", payload)
                     if response.status_code in RETRYABLE_STATUS:
                         response.raise_for_status()
                     if response.status_code == 400 and adaptations < 2:

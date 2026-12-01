@@ -147,7 +147,10 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
     async def handler(call: Call) -> object:
         calls.append(call.operation.name)
         if call.operation.name in {"infer", "verify", "refute"}:
-            assert call.ctx == replace(ALICE, expected_deletion_epoch=target.deletion_epoch)
+            blocks = (len(BLOCKS), sum(block.failed for block in BLOCKS)) if call.operation.name == "verify" else None
+            assert call.ctx == replace(
+                ALICE, expected_deletion_epoch=target.deletion_epoch, expected_verification_blocks=blocks
+            )
         else:
             assert call.ctx is ALICE
         if call.operation.name == "constraints":

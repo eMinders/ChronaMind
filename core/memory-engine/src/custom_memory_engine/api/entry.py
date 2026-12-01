@@ -46,6 +46,7 @@ from custom_memory_engine.api.refine import ResultSnapshot, ResultStore
 from custom_memory_engine.deletion.closure import DeletionPolicyError
 from custom_memory_engine.engine.channels import opens_contradiction
 from custom_memory_engine.engine.cost import CostStore
+from custom_memory_engine.engine.cost_accounting import CostEvent
 from custom_memory_engine.model.association import ASSOCIATION_TYPES
 from custom_memory_engine.model.axes import LIFECYCLES, Lifecycle
 from custom_memory_engine.scope.access import ReadSet, authorize_write, covers, row_visible
@@ -126,8 +127,27 @@ class CallerContext:
     write_scope: str
     read_set: ReadSet
     expected_deletion_epoch: int | None = None
+    expected_verification_blocks: tuple[int, int] | None = None
+    # Only a trusted in-process adapter can attach usage. The transport constructs a fresh context.
+    cognition_events: tuple[CostEvent, ...] = ()
 
     def __post_init__(self) -> None:
+        blocks = self.expected_verification_blocks
+        if blocks is not None and not (
+            isinstance(blocks, tuple)
+            and len(blocks) == 2
+            and all(type(n) is int for n in blocks)
+            and 0 <= blocks[1] <= blocks[0] <= 1_000_000
+            and blocks[0] > 0
+        ):
+            raise EntryError("validation_error", "invalid_verification_blocks")
+        if self.cognition_events and (
+            self.tier != "B"
+            or not isinstance(self.cognition_events, tuple)
+            or len(self.cognition_events) > 128
+            or not all(isinstance(event, CostEvent) for event in self.cognition_events)
+        ):
+            raise EntryError("validation_error", "invalid_cognition_events")
         epoch = self.expected_deletion_epoch
         if epoch is not None and (type(epoch) is not int or not 0 <= epoch <= 2**63 - 1):
             raise EntryError("validation_error", "invalid_expected_deletion_epoch")

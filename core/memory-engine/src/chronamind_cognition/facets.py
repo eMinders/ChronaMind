@@ -80,6 +80,7 @@ async def infer_facet(
     slot: str,
     source_ids: Sequence[str],
     method: Mapping[str, str],
+    idempotency_key: str | None = None,
 ) -> object | None:
     """Read ordered source IDs through get and submit an idempotent infer, or abstain."""
     if ctx.tier != "B":
@@ -114,4 +115,4 @@ async def infer_facet(
         ledger=candidate.ledger,
     )
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-    return await engine.call(ctx, "infer", {**payload, "idempotency_key": f"facet-{digest}"})
+    return await engine.call(ctx, "infer", {**payload, "idempotency_key": idempotency_key or f"facet-{digest}"})

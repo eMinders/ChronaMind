@@ -16,6 +16,7 @@ from typing import Literal, Protocol, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from custom_memory_engine.api.protected_attributes import contains_protected_attribute
+from custom_memory_engine.api.relation_predicate import RelationPredicate as Predicate
 
 
 class Context(Protocol):
@@ -33,14 +34,6 @@ class PublicAPI[C: Context](Protocol):
 
 class Embedder(Protocol):
     async def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]: ...
-
-
-class Predicate(BaseModel):
-    """A natural-language condition and a falsifiable outcome, proposed together."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, str_strip_whitespace=True)
-    context: str = Field(min_length=1, max_length=512)
-    outcome: str = Field(min_length=1, max_length=512)
 
 
 type State = Literal["support", "counter", "undetermined", "outside_context"]

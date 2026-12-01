@@ -211,6 +211,9 @@ class LifecycleHandlers:
             _, lifecycle, _ = await self.own_version(connection, user, artifact_id)
             if lifecycle != "inferred":
                 raise EntryError("precondition_failed", "artifact_not_inferable")
+            # A scheduled lifetime look requires the W5 held-out evidence evaluator to confirm both counts.
+            if call.ctx.expected_verification_blocks is not None:
+                raise EntryError("precondition_failed", "grounded_verification_required")
             epoch = call.ctx.expected_deletion_epoch
             if epoch is None:
                 epoch = await current_deletion_epoch(connection, user, schema_name=self.runtime.schema_name)

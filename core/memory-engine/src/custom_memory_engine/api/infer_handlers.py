@@ -47,6 +47,7 @@ from pydantic import ValidationError
 from custom_memory_engine.api.entry import Call, Engine, EntryError, Handler
 from custom_memory_engine.api.facet_predicate import FacetPredicate
 from custom_memory_engine.api.protected_attributes import ProtectedAttributeError, require_allowed
+from custom_memory_engine.api.relation_predicate import RelationPredicate
 from custom_memory_engine.api.runtime import Receipt, Rejected, Runtime, new_id, now, remember, replayed
 from custom_memory_engine.deletion.closure import guard_verification_commit
 from custom_memory_engine.engine.abstraction_ledger import LedgerError, derive_ledger
@@ -63,6 +64,7 @@ from custom_memory_engine.engine.expiry import expiry_instant
 from custom_memory_engine.engine.facet_ledger import derive_facet_ledger
 from custom_memory_engine.engine.facet_policy import HALF_LIFE_DAYS
 from custom_memory_engine.engine.refutation import run_refutation_probes
+from custom_memory_engine.engine.relation_ledger import derive_relation_ledger
 from custom_memory_engine.engine.staleness import compute_closure
 from custom_memory_engine.engine.transactions import CandidateVersionInput, DerivationInput, commit_initial_version
 from custom_memory_engine.model.axes import Retention
@@ -160,16 +162,21 @@ class InferHandlers:
             )
         except ProtectedAttributeError:
             return Rejected("protected_attribute_refused")
-        facet = None
-        if (raw_predicate := call.arguments.get("predicate")) is not None:
+        facet = relation = None
+        if raw is not None:
             try:
-                facet = FacetPredicate.model_validate(raw_predicate)
+                if isinstance(raw, Mapping) and "context" in raw:
+                    relation = RelationPredicate.model_validate(raw)
+                    if statement != relation.statement:
+                        raise EntryError("validation_error", "predicate_statement_mismatch")
+                else:
+                    facet = FacetPredicate.model_validate(raw)
+                    if self.profile is not None and facet.facet not in self.profile.facets:
+                        raise EntryError("validation_error", "facet_not_enabled_by_profile")
+                    if statement != facet.statement:
+                        raise EntryError("validation_error", "facet_statement_mismatch")
             except ValidationError:
                 raise EntryError("validation_error", "predicate_not_supported") from None
-            if self.profile is not None and facet.facet not in self.profile.facets:
-                raise EntryError("validation_error", "facet_not_enabled_by_profile")
-            if statement != facet.statement:
-                raise EntryError("validation_error", "facet_statement_mismatch")
         try:
             scope = parse_scope(call.arguments.get("scope")).text
         except ScopeError:
@@ -186,13 +193,17 @@ class InferHandlers:
                 await guard_verification_commit(
                     connection, user, call.ctx.expected_deletion_epoch, schema_name=self.runtime.schema_name
                 )
+            if facet is not None or relation is not None:
+                # Serialize replay, evidence and dissent reads with competing typed writes and erasure.
+                await connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (user,))
             if (found := await replayed(self.runtime, connection, user, "infer", key)) is not None:
                 return await self._receipt(connection, user, found)
 
             async def finish(result: Receipt | Rejected) -> Receipt | Rejected:
-                if facet is not None:
+                if facet is not None or relation is not None:
                     succeeded = isinstance(result, Receipt)
-                    digest = sha256(("infer_facet:" + key).encode()).hexdigest()
+                    operation = "infer_facet" if facet else "infer_relation"
+                    digest = sha256((operation + ":" + key).encode()).hexdigest()
                     profile_hash = (
                         sha256(self.profile.model_dump_json().encode()).hexdigest() if self.profile else "default"
                     )
@@ -201,11 +212,11 @@ class InferHandlers:
                         CostEvent(
                             operation_id=digest,
                             idempotency_key=digest + (":success" if succeeded else ":failure"),
-                            operation="infer_facet",
+                            operation=operation,
                             provider="local",
                             model="deterministic",
                             profile=profile_hash,
-                            configuration_id="facet_v1",
+                            configuration_id="facet_v1" if facet else "relation_v1",
                             input_tokens=0,
                             output_tokens=0,
                             embedding_tokens=0,
@@ -222,7 +233,7 @@ class InferHandlers:
                 # a derivation is same-tenant (migration 4): a source readable through a grant cannot be derived from
                 raise EntryError("forbidden")
             try:
-                if facet is None:
+                if facet is None and relation is None:
                     derived = await derive_ledger(
                         connection,
                         user,
@@ -233,19 +244,27 @@ class InferHandlers:
                         schema_name=self.runtime.schema_name,
                     )
                 else:
-                    # Serialize the evidence read and dissent check with belief writes and erasure.
-                    await connection.execute(
-                        "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (user,)
-                    )
-                    derived = await derive_facet_ledger(
-                        connection,
-                        user,
-                        sources,
-                        predicate=facet,
-                        scope_path=scope,
-                        read_set=call.ctx.read_set,
-                        schema_name=self.runtime.schema_name,
-                    )
+                    if relation is not None:
+                        derived = await derive_relation_ledger(
+                            connection,
+                            user,
+                            sources,
+                            predicate=relation,
+                            scope_path=scope,
+                            read_set=call.ctx.read_set,
+                            schema_name=self.runtime.schema_name,
+                        )
+                    else:
+                        assert facet is not None
+                        derived = await derive_facet_ledger(
+                            connection,
+                            user,
+                            sources,
+                            predicate=facet,
+                            scope_path=scope,
+                            read_set=call.ctx.read_set,
+                            schema_name=self.runtime.schema_name,
+                        )
             except LedgerError as exc:
                 failed_counts = caller_ledger if caller_ledger is not None else LedgerCounts(0, 0, 0)
                 failed_candidate = SoundnessCandidate(
@@ -330,7 +349,7 @@ class InferHandlers:
                     method_id=method.method_id,
                     subject_key="self",
                     predicate_key="statement",
-                    semantic_slot=facet.key if facet else None,
+                    semantic_slot=facet.key if facet else ("recurring_relation" if relation else None),
                     um_facet=facet.facet if facet else None,
                     single_valued=False,
                     content=statement,
