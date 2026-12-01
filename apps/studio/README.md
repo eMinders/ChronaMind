@@ -134,15 +134,19 @@ committed with WEB-13 (`"source": "synthesized"`).
 Run on the live stack (`tools/demo/up.py`, then `tools/demo/seed.py`, then `npm run dev`). Cause each failure, record
 PASS or FAIL with a screenshot, and open a linked fix issue for every FAIL.
 
-| #   | Cause                                                   | Expected                                                                                                                                                                         | Result      |
-| --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| D1  | Stop the engine host process                            | Chat replies; the panel and the Explorer show "The memory engine is unavailable" with Retry; the indicator reads "Engine down"; after a restart, Retry recovers without a reload | not run yet |
-| D2  | Stop the app process                                    | Every page shows the network message, no blank page; recovers after a restart without a reload                                                                                   | not run yet |
-| D3  | Edit `chronamind.auth` in sessionStorage to a bad token | The next request opens /login with "Session expired"                                                                                                                             | not run yet |
-| D4  | Restart the app with an invalid LLM key                 | Chat shows its error inline after the app's timeout; memory pages work for the seeded user                                                                                       | not run yet |
-| D5  | Restart the app with `MEMORY_ENGINE_USER_TOKEN` empty   | Memory pages show "Memory inspector not configured"; chat works                                                                                                                  | not run yet |
-| D6  | Pause the engine host for 12 s                          | "The memory engine is slow to answer" after 10 s; clears when the host resumes                                                                                                   | not run yet |
-| D7  | Double-click Forget and Confirm                         | One request each (network tab)                                                                                                                                                   | not run yet |
+| #   | Cause                                                   | Expected                                                                                                                                                                         | Result                             |
+| --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| D1  | Stop the engine host process                            | Chat replies; the panel and the Explorer show "The memory engine is unavailable" with Retry; the indicator reads "Engine down"; after a restart, Retry recovers without a reload | pending: live-stack drill required |
+| D2  | Stop the app process                                    | Every page shows the network message, no blank page; recovers after a restart without a reload                                                                                   | pending: live-stack drill required |
+| D3  | Edit `chronamind.auth` in sessionStorage to a bad token | The next request opens /login with "Session expired"                                                                                                                             | pending: live-stack drill required |
+| D4  | Restart the app with an invalid LLM key                 | Chat shows its error inline after the app's timeout; memory pages work for the seeded user                                                                                       | pending: live-stack drill required |
+| D5  | Restart the app with `MEMORY_ENGINE_USER_TOKEN` empty   | Memory pages show "Memory inspector not configured"; chat works                                                                                                                  | pending: live-stack drill required |
+| D6  | Pause the engine host for 12 s                          | "The memory engine is slow to answer" after 10 s; clears when the host resumes                                                                                                   | pending: live-stack drill required |
+| D7  | Double-click Forget and Confirm                         | One request each (network tab)                                                                                                                                                   | pending: live-stack drill required |
+
+The mock suite passed locally on 2026-12-01 with all five journeys green. That result does not substitute for the
+live-stack drills above. Record PASS or FAIL with a screenshot after each live drill, and open a linked fix issue for
+every FAIL.
 
 ## Quality Gates
 
