@@ -78,8 +78,10 @@ def test_verify_runs_the_safe_postgres_subset_on_pinned_services(engine: str) ->
     assert "test_concurrency_and_hnsw.py" in verify
     assert "validation/bitemporal_checks.sql" in verify
     assert re.search(r"pgvector/pgvector:0\.8\.7-pg16-bookworm@sha256:[0-9a-f]{64}", verify)
-    assert re.search(r"falkordb/falkordb:[0-9.]+@sha256:[0-9a-f]{64}", verify)
-    assert "CME_TEST_DATABASE_URL" in verify and "--extra" not in verify  # extras come from setup-cme
+    assert "falkordb" not in verify and "evaluation.baselines.assets" not in verify
+    assert "CME_TEST_DATABASE_URL" in verify and "extras: baselines" not in verify
+    restricted = (WORKFLOWS / "custom-memory-engine-restricted.yaml").read_text(encoding="utf-8")
+    assert re.search(r"falkordb/falkordb:[0-9.]+@sha256:[0-9a-f]{64}", _job(restricted, "verify"))
 
 
 def test_restricted_workflow_is_manual_only() -> None:

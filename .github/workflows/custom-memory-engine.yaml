@@ -103,12 +103,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12  # about 2 minutes since per-test clones (#178); a hang should fail fast
     services:
-      falkor:
-        image: falkordb/falkordb:6.0.3@sha256:a3f7f58482504f49bc1c0d703c472f73e6eb0fc421d0c31a391cc26e21753c33
-        ports: ["16389:6379"]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 2s --health-timeout 3s --health-retries 30
       postgres:
         image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
         env:
@@ -121,9 +115,6 @@ jobs:
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       CME_TEST_DATABASE_URL: postgresql://cme_test:isolated_ci_only@localhost:5433/cme_compatibility  # pragma: allowlist secret
-      CME_BASELINE_TEST_DATABASE_URL: postgresql://cme_test:isolated_ci_only@localhost:5433/cme_compatibility  # pragma: allowlist secret
-      CME_BASELINE_TEST_FALKOR_PORT: "16389"
-      CME_BASELINE_TEST_ASSETS: /tmp/chronamind-rl031-assets
       PGPASSWORD: isolated_ci_only  # pragma: allowlist secret
     defaults:
       run:
@@ -133,10 +124,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-cme
-        with:
-          extras: baselines
-      - name: Prepare immutable local model assets
-        run: uv run --no-sync python -m evaluation.baselines.assets prepare --directory "$CME_BASELINE_TEST_ASSETS"
       - name: Prepare disposable database (extensions; durability off)
         # The service container holds throwaway data only. fsync, synchronous_commit and full_page_writes are reloadable
         # settings; switching them off halves a commit- and DDL-bound suite and changes no query result.
@@ -159,7 +146,7 @@ jobs:
         # test gets a private clone of a template the production migration runner built once per worker
         # (tests/integration/schema.py), so tests share nothing and work-stealing (pyproject addopts) balances them.
         run: >-
-          uv run --no-sync pytest -q
+          uv run --no-sync pytest -q -n auto
           tests/integration/test_full_schema.py
           evaluation/pilot/tests/test_custody.py
           tests/integration/test_w5_public_runtime_db.py
