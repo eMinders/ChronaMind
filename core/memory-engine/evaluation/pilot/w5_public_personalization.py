@@ -25,11 +25,12 @@ from custom_memory_engine.api.runtime import Receipt
 from custom_memory_engine.engine.statistics import ArtifactStats
 from custom_memory_engine.grounding.sources import canonical_hash
 from custom_memory_engine.scope.provenance import VisibleReference
+from evaluation.pilot.w5_gate_analysis import MODEL_FORM_BUDGETS
 
 CYCLES = 7
 
+
 ARMS = ("P-0", "P-5", "P-10", "X-static", "X-asserted-only", "X-nomodel", "X-nosticky")
-BUDGET = {"P-0": 0, "P-5": 5, "P-10": 10, "X-nosticky": 10}
 LEVELS = ("consistent", "violation", "change")
 CATEGORIES = {"blue": "cool", "amber": "warm"}
 START = datetime(2019, 1, 7, tzinfo=UTC)
@@ -247,7 +248,7 @@ async def run_arm(
         or any(left.time >= right.time for left, right in pairwise(turns))
     ):
         raise ValueError("invalid_synthetic_schedule")
-    model = arm in BUDGET
+    model = arm in MODEL_FORM_BUDGETS
     history = archive()
     ids = {turn.key: await ingest(engine, user, turn) for turn in history}
     first_options = {}
@@ -269,7 +270,7 @@ async def run_arm(
             offered = None
             surfaced = ()
             if model:
-                if interventions < BUDGET[arm]:
+                if interventions < MODEL_FORM_BUDGETS[arm]:
                     evidence = await personalization_context(engine, agent, scope=agent.write_scope, use="form")
                     chosen = next(
                         (
@@ -350,7 +351,7 @@ def score_trace(trace: Trace, sealed: Sequence[Label]) -> dict:
     ):
         raise ValueError("incomplete_scheduled_trace")
     correction = trace.correction
-    if (trace.arm in BUDGET) != (correction is not None) or (
+    if (trace.arm in MODEL_FORM_BUDGETS) != (correction is not None) or (
         correction and tuple(c.number for c in correction.cycles) != tuple(range(1, CYCLES + 1))
     ):
         raise ValueError("incomplete_dissent_trace")

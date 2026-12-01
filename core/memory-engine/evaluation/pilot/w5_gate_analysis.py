@@ -27,6 +27,11 @@ type Arm = Literal["P-0", "P-5", "P-10", "X-nomodel", "X-static", "X-asserted-on
 type Count = Annotated[int, Field(ge=0)]
 NOISE = ("consistent", "violation", "change")
 ARMS = ("P-0", "P-5", "P-10", "X-nomodel", "X-static", "X-asserted-only", "X-nosticky")
+MODEL_FORM_BUDGETS = {"P-0": 0, "P-5": 5, "P-10": 10, "X-nosticky": 10}
+
+
+def form_budget(arm: Arm) -> int:
+    return MODEL_FORM_BUDGETS.get(arm, 0 if arm == "X-nomodel" else 20)
 
 
 class ScenarioArm(StatsRecord):
@@ -98,7 +103,7 @@ class UArmRecord(StatsRecord):
             raise ValueError("invalid_recommendation_accounting")
         if self.support_correct + self.support_abstentions > 20 or self.form_correct > 20:
             raise ValueError("invalid_scheduled_task_counts")
-        cap = int(self.arm[2:]) if self.arm.startswith("P-") else 20
+        cap = form_budget(self.arm)
         if self.form_exposures > cap or not self.form_exposures <= self.personalizing_actions <= 60:
             raise ValueError("invalid_exposure_accounting")
         if self.stale_actions > self.personalizing_actions:

@@ -145,3 +145,16 @@ def test_missing_execution_or_incomplete_sealed_rubric_blocks_scoring() -> None:
         score_user_trace(trace, gold.model_copy(update={"user_id": "other"}))
     with pytest.raises(ValueError, match="snapshot_horizon"):
         score_user_trace(trace.model_copy(update={"snapshots": ()}), gold)
+
+
+@pytest.mark.parametrize("exposures", [10, 11])
+def test_no_sticky_control_uses_primary_arm_budget(exposures: int) -> None:
+    trace, gold = study()
+    choices = tuple(c.model_copy(update={"personalized": i < exposures}) for i, c in enumerate(trace.choices))
+    control = trace.model_copy(update={"arm": "X-nosticky", "choices": choices})
+    if exposures == 10:
+        row, _ = score_user_trace(control, gold)
+        assert row.form_exposures == 10
+    else:
+        with pytest.raises(ValueError, match="exposure_budget_exceeded"):
+            score_user_trace(control, gold)

@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from evaluation.harness.models import Record
-from evaluation.pilot.w5_gate_analysis import Arm, Noise, Slot, UArmRecord
+from evaluation.pilot.w5_gate_analysis import Arm, Noise, Slot, UArmRecord, form_budget
 from evaluation.user_model.metrics import DecisionOutcome, GroundTruth, PreferenceSnapshot, exposure_utility_frontier
 
 Name = Annotated[str, Field(min_length=1)]
@@ -175,7 +175,7 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
     expected_form_times = set(range(20, 80, 3))
     if set(gold.form_targets) != expected_form_times or set(gold.generic_fallbacks) != expected_form_times:
         raise ValueError("incomplete_form_gold")
-    budget = int(trace.arm[2:]) if trace.arm.startswith("P-") else (0 if trace.arm == "X-nomodel" else 20)
+    budget = form_budget(trace.arm)
     exposures_used = 0
     for choice in trace.choices:
         if choice.personalized:
