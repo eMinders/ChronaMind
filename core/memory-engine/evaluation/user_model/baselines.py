@@ -4,13 +4,17 @@ These controls are evaluation-only. They consume the public ``own_U`` event stre
 never call the Tier-A engine, and never inspect the sealed oracle envelope.
 """
 
+from __future__ import annotations
+
 from collections.abc import Sequence
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import Field
 
 from evaluation.harness.models import Record, Usage
-from research.benchmarks.own_U.generator import UserEvent
+
+if TYPE_CHECKING:
+    from research.benchmarks.own_U.generator import UserEvent
 
 BaselineName = Literal["X-nomodel", "X-static", "X-asserted-only", "X-frozen"]
 

@@ -219,6 +219,19 @@ def test_invalid_decision_keeps_partial_trace_without_gold(
         invoke(tmp_path, "U", config)
 
 
+def test_failure_record_reports_stage_without_adapter_content(tmp_path: Path) -> None:
+    config = prepare(tmp_path, "P")
+
+    def broken(cluster: str, noise: str, arm: str):
+        raise ValueError("invented_private_identifier")
+
+    with pytest.raises(ValueError, match="invented_private_identifier"):
+        run_paired(root=tmp_path, suite="P", edition=EDITION, config=config, confirm=True, begin=broken)
+    dest = tmp_path / "w5-runs/P" / EDITION
+    assert json.loads((dest / "failure.json").read_bytes()) == {"stage": "prediction", "reason": "execution_failed"}
+    assert not (dest / "complete.json").exists()
+
+
 def test_alias_refused_before_guard_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = prepare(tmp_path, "P")
     source = tmp_path / "simulated-excluded-input"

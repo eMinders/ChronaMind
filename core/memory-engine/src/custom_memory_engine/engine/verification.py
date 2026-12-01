@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Literal
 from uuid import uuid4
@@ -85,8 +85,8 @@ class SplitWindow:
     def __post_init__(self) -> None:
         if not isinstance(self.start, datetime) or not isinstance(self.end, datetime):
             raise VerificationError("split_window_not_a_datetime")
-        if self.start.tzinfo is None or self.end.tzinfo is None:
-            raise VerificationError("split_window_must_carry_a_timezone")
+        object.__setattr__(self, "start", _utc(self.start, "split_window"))
+        object.__setattr__(self, "end", _utc(self.end, "split_window"))
         if self.end <= self.start:
             raise VerificationError("split_window_is_empty")
 
@@ -381,18 +381,17 @@ async def record_verification(
         days = expiry_days.get(facet) if facet is not None else None
         expires_at = expiry_instant(verified_row[0], days) if days is not None else None
         va_table = sql.Identifier(schema_name, "verification_artifact")
-        for role, artifact_group in (
+        pin_groups = (
             ("support", record.support_artifact_ids),
             ("held_out", record.held_out_artifact_ids),
             ("negative_control", record.negative_control_artifact_ids),
-        ):
-            for pinned_artifact_id in artifact_group:
-                await cursor.execute(
-                    sql.SQL(
-                        "INSERT INTO {va} (verification_id, user_id, role, artifact_id) VALUES (%s, %s, %s, %s)"
-                    ).format(va=va_table),
-                    (verification_id, user_id, role, pinned_artifact_id),
-                )
+        )
+        await cursor.executemany(
+            sql.SQL("INSERT INTO {} (verification_id, user_id, role, artifact_id) VALUES (%s, %s, %s, %s)").format(
+                va_table
+            ),
+            ((verification_id, user_id, role, pin) for role, ids in pin_groups for pin in ids),
+        )
 
         if record.outcome == "verified":
             await cursor.execute(
@@ -456,8 +455,6 @@ def windows_from(support: object, held_out: object) -> tuple[SplitWindow, SplitW
 
 
 def _instant(value: object, name: str) -> datetime:
-    from datetime import UTC
-
     if isinstance(value, datetime):
         parsed = value
     elif isinstance(value, str):
@@ -467,9 +464,16 @@ def _instant(value: object, name: str) -> datetime:
             raise VerificationError(f"{name}_invalid") from None
     else:
         raise VerificationError(f"{name}_invalid")
-    if parsed.tzinfo is None:
+    return _utc(parsed, name)
+
+
+def _utc(value: datetime, name: str) -> datetime:
+    if value.utcoffset() is None:
         raise VerificationError(f"{name}_must_carry_a_timezone")
-    return parsed.astimezone(UTC)
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise VerificationError(f"{name}_invalid") from None
 
 
 #: How far a verification record's clock may run ahead of the engine's own, in the same spirit as `expire`'s bound:

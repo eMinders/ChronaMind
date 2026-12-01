@@ -161,6 +161,13 @@ jobs:
         run: >-
           uv run --no-sync pytest -q
           tests/integration/test_full_schema.py
+          evaluation/pilot/tests/test_custody.py
+          tests/integration/test_w5_public_runtime_db.py
+          tests/integration/test_type_completeness.py::test_infer_enforces_ledger_bounds_and_routes_the_result_to_hypotheses
+          tests/integration/test_type_completeness.py::test_verify_moves_an_inference_from_hypotheses_to_facts_through_engine_call
+          tests/integration/test_type_completeness.py::test_refute_recovers_a_revision_and_retires_the_refuted_artifact
+          tests/integration/test_type_completeness.py::test_dissent_sticks_and_blocks_public_infer_until_lifted
+          tests/integration/test_w5_public_personalization_db.py
           tests/integration/test_cognition_candidates_db.py
           tests/integration/test_cognition_pipeline_db.py
           tests/integration/test_facet_ledger_db.py
@@ -227,6 +234,8 @@ jobs:
           tests/test_user_model_policies.py
           tests/test_benchmarks_public.py
           tests/test_ci_workflow.py
+      - name: Isolated pre-W6 synthetic release preflight
+        run: uv run --no-sync bash scripts/check_pre_w6.sh
 
   dual-profile:
     # E-023 (G2): migrate once, then run the conversational and coding profiles on that one database. The job is the

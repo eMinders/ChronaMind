@@ -8,4 +8,12 @@ The independent reviewer of PR #350 at `022ca79` also reported that an initial b
 
 During accounting-recovery work a separate agent reported that a directory listing displayed a benchmark directory name outside its assigned paths. It reported reading no benchmark files.
 
+During pre-W6 feasibility preparation on 2026-12-01, the budget implementation agent reported a repository-wide search of source and Markdown that traversed benchmark directories. It read a Suite D development summary and attempted two P/U summary reads for which no files were found. The full search exposure is unknown. The agent reported excluding the results from its implementation and tests. Record that session as exposed for prospective custody and eligibility review.
+
+The pre-W6 CI agent separately reported that an initial unit run imported benchmark generator source through a type annotation. It reported no protected-input read or confirmatory execution. It moved the import behind `TYPE_CHECKING` and repeated local verification with imports from the research package blocked. Include that initial source access in the custodian's review.
+
+The G5b public-trace agent reported an incidental benchmark-generator import through a package initializer during preliminary testing. It reported using no benchmark samples. The gate-analysis agent separately read two neighboring synthetic test modules and the engine package configuration outside its assigned file list, and reported no study data access. Record both deviations for independent review.
+
+The G5 public runtime verification agent reported searching additional engine source and test files during diagnosis beyond its named inspection scope. It reported running synthetic PostgreSQL scenarios. Its exact search traversal is unverified. Include the session in the access review.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.
