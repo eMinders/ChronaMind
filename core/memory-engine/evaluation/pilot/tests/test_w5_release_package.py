@@ -150,7 +150,7 @@ def _package(root: Path, *, wrong_blob: bool = False, expired: bool = False) -> 
                         "scorer_login": "scorer_u",
                         "window": {
                             "opens_at": opens.isoformat(),
-                            "closes_at": (opens + timedelta(hours=2)).isoformat(),
+                            "closes_at": (opens + timedelta(hours=3)).isoformat(),
                         },
                     },
                 ],
@@ -313,6 +313,11 @@ def test_enrollment_refuses_a_valid_signature_once_the_window_closes(
     with pytest.raises(ValueError, match="enrollment_window_expired"):
         main([str(metadata), "--trust-root", str(trust), "--repository", str(tmp_path / "repo")])
     assert capsys.readouterr().out == ""
+    args = [str(metadata), "--trust-root", str(trust), "--repository", str(tmp_path / "repo")]
+    with pytest.raises(ValueError, match="enrollment_window_expired"):
+        main([*args, "--suite", "P"])
+    assert main([*args, "--suite", "U"]) == 0
+    assert [item["suite"] for item in json.loads(capsys.readouterr().out)] == ["U"]
 
 
 def test_checks_committed_blob_even_if_working_file_matches(tmp_path: Path) -> None:
