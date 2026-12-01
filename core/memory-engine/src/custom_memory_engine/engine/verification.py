@@ -341,6 +341,7 @@ async def record_verification(
                     read_set=read_set,
                     schema_name=schema_name,
                     expected_blocks=expected_blocks,
+                    family_size_bound=family_size_bound,
                 )
                 admitted_confidence = min(admitted_confidence, heldout_confidence)
             if counter == 0:
