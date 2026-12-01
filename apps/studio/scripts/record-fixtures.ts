@@ -61,7 +61,8 @@ interface CallOptions {
   form?: Record<string, string>;
 }
 
-/** A network failure (not an HTTP error) is retried once, then reported in one readable line. */
+/** A network failure (not an HTTP error) is reported in one readable line; only a GET is retried, once, since a
+ * repeated POST (register, chat) could act twice. */
 async function fetchWithRetry(
   url: string,
   init: RequestInit,
@@ -70,7 +71,7 @@ async function fetchWithRetry(
     try {
       return await fetch(url, init);
     } catch (error) {
-      if (attempt >= 2) {
+      if (attempt >= 2 || init.method !== "GET") {
         const cause = (error as { cause?: { code?: string } }).cause?.code;
         throw new Error(
           `request to ${init.method} ${new URL(url).pathname} failed: ${cause ?? String(error)}`,
