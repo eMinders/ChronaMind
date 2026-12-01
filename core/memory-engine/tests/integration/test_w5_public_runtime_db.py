@@ -144,6 +144,38 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
         assert stats.verification == "unverified"
 
 
+@pytest.mark.parametrize("failure", ["embed", "propose", "score"])
+async def test_primary_failure_retains_attempts_and_public_trace(database, failure):  # noqa: F811
+    class Primary(Model):
+        async def embed(self, texts):
+            if failure == "embed":
+                raise ConnectionError("offline")
+            return [(1.0, 0.0)] * len(texts)
+
+        async def propose(self, passages):
+            if failure == "propose":
+                raise ConnectionError("offline")
+            return await super().propose(passages)
+
+        async def score(self, predicate, passage):
+            raise ConnectionError("offline")
+
+    async with world(database) as (conn, engine, _):
+        scenario = SyntheticScenario("primary-failure", START, START + timedelta(days=1))
+        for user in ("alice", "bob"):
+            for i in range(2):
+                await observe(conn, engine, user, i, 0, "When reviewing, I take notes.")
+        await conn.execute("SELECT set_config('app.clock', '', false)")
+        primary = Primary()
+        trace = await replay(engine, scenario, primary, Model(), embedder=primary)
+        (event,) = [e for e in trace.events if e.arm == "P"]
+        attempts = ("embed", "propose", "score")
+        assert event.attempts == attempts[: attempts.index(failure) + 1]
+        assert trace.attempts_by_arm["P"] == len(event.attempts)
+        assert event.outcome == "inconclusive" and event.outputs == 0
+        assert ("alice", "infer") not in trace.public_calls
+
+
 async def test_blind_prediction_failure_and_mismatched_exposure(database):  # noqa: F811
     class Offline:
         async def predict(self, passages):
