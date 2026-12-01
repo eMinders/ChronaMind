@@ -61,9 +61,7 @@ def record_access(
     return int(row[0])
 
 
-def record_access_independently(
-    connect: Callable[[], Connection], **kwargs: Any
-) -> int:
+def record_access_independently(connect: Callable[[], Connection], **kwargs: Any) -> int:
     """Record an event on a fresh authority/session, including a failed caller attempt."""
     with connect() as ledger_conn:
         return record_access(ledger_conn, **kwargs)

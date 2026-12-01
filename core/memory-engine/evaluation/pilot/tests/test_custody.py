@@ -36,22 +36,54 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                     (binding.package_sha256, publisher, scorer, public, gold),
                 )
                 owner.execute("INSERT INTO w5_pilot.slot VALUES ('U','synthetic',1,'first')")
-                with psycopg.connect(dsn, autocommit=True) as writer, psycopg.connect(dsn, autocommit=True) as reader, psycopg.connect(dsn, autocommit=True) as ledger:
+                with (
+                    psycopg.connect(dsn, autocommit=True) as writer,
+                    psycopg.connect(dsn, autocommit=True) as reader,
+                    psycopg.connect(dsn, autocommit=True) as ledger,
+                ):
                     writer.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(publisher)))
                     reader.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(scorer)))
                     ledger.execute("SET SESSION AUTHORIZATION w5_ledger_writer")
                     assert ledger.execute(
                         "SELECT w5_pilot.record_access(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
-                        ("custodian", "test-authority", "attempt", "U", "synthetic", None, "test", "denied probe", "denied", '{"reason":"synthetic"}'),
+                        (
+                            "custodian",
+                            "test-authority",
+                            "attempt",
+                            "U",
+                            "synthetic",
+                            None,
+                            "test",
+                            "denied probe",
+                            "denied",
+                            '{"reason":"synthetic"}',
+                        ),
                     ).fetchone() == (1,)
                     assert ledger.execute(
                         "SELECT w5_pilot.record_access(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
-                        ("custodian", "test-authority", "claim", "U", "synthetic", None, "test", "successful claim", "success", '{}'),
+                        (
+                            "custodian",
+                            "test-authority",
+                            "claim",
+                            "U",
+                            "synthetic",
+                            None,
+                            "test",
+                            "successful claim",
+                            "success",
+                            "{}",
+                        ),
                     ).fetchone() == (2,)
                     assert owner.execute(
                         "SELECT sequence, preceding_digest = lag(record_digest) OVER (ORDER BY sequence) "
                         "FROM w5_pilot.access_ledger ORDER BY sequence"
                     ).fetchall() == [(1, None), (2, True)]
+                    assert owner.execute(
+                        "SELECT bool_and(record_digest = sha256(convert_to(jsonb_build_array(sequence, "
+                        "extract(epoch FROM recorded_at), actor, actor_role, authority, action, suite, edition, "
+                        "encode(object_digest,'hex'), destination, purpose, outcome, details, "
+                        "encode(preceding_digest,'hex'))::text,'UTF8'))) FROM w5_pilot.access_ledger"
+                    ).fetchone() == (True,)
                     with pytest.raises(InsufficientPrivilege):
                         writer.execute("SELECT * FROM w5_pilot.scoring_input")
                     with pytest.raises(InsufficientPrivilege):

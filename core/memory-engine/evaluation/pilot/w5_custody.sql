@@ -11,7 +11,7 @@ GRANT USAGE ON SCHEMA w5_pilot TO w5_publisher, w5_scorer, w5_ledger_writer;
 -- The ledger is an independent append-only custody record. Its digest binds the
 -- canonical fields and the previous row, so a gap or rewrite is detectable.
 CREATE TABLE w5_pilot.access_ledger (
-    sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    sequence bigint PRIMARY KEY,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     actor name NOT NULL,
     actor_role text NOT NULL CHECK (actor_role <> ''),
@@ -30,7 +30,6 @@ CREATE TABLE w5_pilot.access_ledger (
     details jsonb NOT NULL DEFAULT '{}'::jsonb,
     preceding_digest bytea,
     record_digest bytea NOT NULL CHECK (octet_length(record_digest) = 32),
-    UNIQUE (sequence),
     UNIQUE (record_digest)
 );
 CREATE INDEX access_ledger_edition_idx ON w5_pilot.access_ledger (suite, edition, sequence);
@@ -95,22 +94,20 @@ CREATE FUNCTION w5_pilot.record_access(
     p_purpose text, p_outcome text, p_details jsonb DEFAULT '{}'::jsonb
 ) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE previous bytea; next_sequence bigint; digest bytea;
+DECLARE previous bytea; next_sequence bigint; digest bytea; stamp timestamptz;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('w5_pilot.access_ledger', 0));
     SELECT l.record_digest INTO previous FROM w5_pilot.access_ledger l ORDER BY l.sequence DESC LIMIT 1;
     SELECT COALESCE(max(sequence), 0) + 1 INTO next_sequence FROM w5_pilot.access_ledger;
-    digest := sha256(convert_to(
-        next_sequence::text || '|' || clock_timestamp()::text || '|' || session_user || '|' ||
-        p_actor_role || '|' || p_authority || '|' || p_action || '|' || coalesce(p_suite, '') || '|' ||
-        coalesce(p_edition, '') || '|' || coalesce(encode(p_object_digest, 'hex'), '') || '|' ||
-        coalesce(p_destination, '') || '|' || p_purpose || '|' || p_outcome || '|' || p_details::text || '|' ||
-        coalesce(encode(previous, 'hex'), ''), 'UTF8'));
-    INSERT INTO w5_pilot.access_ledger(
+    stamp := clock_timestamp();
+    digest := sha256(convert_to(jsonb_build_array(next_sequence, extract(epoch FROM stamp), session_user,
+        p_actor_role, p_authority, p_action, p_suite, p_edition, encode(p_object_digest, 'hex'), p_destination,
+        p_purpose, p_outcome, p_details, encode(previous, 'hex'))::text, 'UTF8'));
+    INSERT INTO w5_pilot.access_ledger(sequence, recorded_at,
         actor, actor_role, authority, action, suite, edition, object_digest,
         destination, purpose, outcome, details, preceding_digest, record_digest
     ) VALUES (
-        session_user, p_actor_role, p_authority, p_action, p_suite, p_edition,
+        next_sequence, stamp, session_user, p_actor_role, p_authority, p_action, p_suite, p_edition,
         p_object_digest, p_destination, p_purpose, p_outcome, p_details,
         previous, digest
     );
@@ -211,4 +208,3 @@ GRANT EXECUTE ON FUNCTION w5_pilot.claim(text,text,text), w5_pilot.public_input(
 GRANT EXECUTE ON FUNCTION w5_pilot.record_access(text,text,text,text,text,bytea,text,text,text,jsonb) TO w5_ledger_writer;
 GRANT SELECT ON w5_pilot.scoring_input TO w5_scorer;
 GRANT SELECT ON w5_pilot.access_ledger TO w5_ledger_writer;
-GRANT USAGE, SELECT ON SEQUENCE w5_pilot.access_ledger_sequence_seq TO w5_ledger_writer;
