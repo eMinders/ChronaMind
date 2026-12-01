@@ -228,6 +228,20 @@ async def test_stats_on_someone_elses_artifact_is_forbidden_and_indistinguishabl
         assert absent.code == "forbidden"
 
 
+async def test_stats_watermark_advances_only_for_the_principal_whose_memory_was_deleted(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _):
+        await inferred(conn, "v-alice")
+        await inferred(conn, "v-bob", user="bob")
+        await grounded(conn, "v-delete", content="Temporary")
+        before = await engine.call(caller("alice"), "stats", {"artifact_id": "v-alice"})
+        assert isinstance(before, ArtifactStats) and before.deletion_epoch == 0
+        await engine.call(caller("alice", "C"), "delete", {"scope": "memory", "target_ref": "v-delete"})
+        after = await engine.call(caller("alice"), "stats", {"artifact_id": "v-alice"})
+        other = await engine.call(caller("bob"), "stats", {"artifact_id": "v-bob"})
+        assert isinstance(after, ArtifactStats) and after.deletion_epoch == 1
+        assert isinstance(other, ArtifactStats) and other.deletion_epoch == 0
+
+
 async def test_stats_reports_a_grounded_artifacts_empty_ledger_rather_than_failing(database) -> None:  # noqa: F811
     async with world(database) as (conn, engine, _):
         await grounded(conn, "v-claim", content="I moved to Berlin")
