@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol, cast
 
+from custom_memory_engine.api.protected_attributes import contains_protected_attribute
+
 
 class StatementRenderError(ValueError):
     """Static, content-free renderer contract failure."""
@@ -185,9 +187,13 @@ async def render_statement(
         raise StatementRenderError("artifact_id_invalid")
     artifact = await engine.call(context, "get", {"artifact_id": artifact_id})
     relation = relation_from_artifact(artifact)
+    if contains_protected_attribute(relation.predicate, relation.statement):
+        raise StatementRenderError("protected_attribute_refused")
     text = await language_model.render(relation)
     if not isinstance(text, str) or not text.strip():
         raise StatementRenderError("rendered_statement_invalid")
+    if contains_protected_attribute(text):
+        raise StatementRenderError("protected_attribute_refused")
     return RenderedStatement(text=text, relation=relation)
 
 

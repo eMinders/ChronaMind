@@ -6,10 +6,10 @@ from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
 
 from custom_memory_engine.api.entry import CallerContext, EntryError
+from custom_memory_engine.api.protected_attributes import contains_protected_attribute
 from custom_memory_engine.api.runtime import Runtime
 from custom_memory_engine.engine.artifact_provenance import read_artifact_provenance
 from custom_memory_engine.engine.channels import stale_of
-from custom_memory_engine.engine.protected_attributes import contains_protected_attribute
 from custom_memory_engine.engine.provenance import MAX_PROVENANCE_DEPTH, provenance_view
 from custom_memory_engine.engine.staleness import ClosureCache, staleness_inputs
 from custom_memory_engine.scope.access import row_visible

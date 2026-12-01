@@ -46,6 +46,7 @@ from pydantic import ValidationError
 
 from custom_memory_engine.api.entry import Call, Engine, EntryError, Handler
 from custom_memory_engine.api.facet_predicate import FacetPredicate
+from custom_memory_engine.api.protected_attributes import ProtectedAttributeError, require_allowed
 from custom_memory_engine.api.runtime import Receipt, Rejected, Runtime, new_id, now, remember, replayed
 from custom_memory_engine.deletion.closure import guard_verification_commit
 from custom_memory_engine.engine.abstraction_ledger import LedgerError, derive_ledger
@@ -61,7 +62,6 @@ from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger
 from custom_memory_engine.engine.expiry import expiry_instant
 from custom_memory_engine.engine.facet_ledger import derive_facet_ledger
 from custom_memory_engine.engine.facet_policy import HALF_LIFE_DAYS
-from custom_memory_engine.engine.protected_attributes import ProtectedAttributeError, require_allowed
 from custom_memory_engine.engine.refutation import run_refutation_probes
 from custom_memory_engine.engine.staleness import compute_closure
 from custom_memory_engine.engine.transactions import CandidateVersionInput, DerivationInput, commit_initial_version
@@ -152,8 +152,12 @@ class InferHandlers:
             raise EntryError("validation_error", "kind_not_enabled_by_profile")
         statement = _text(call.arguments.get("statement"), "statement", limit=_STATEMENT_LIMIT)
         try:
-            raw = call.arguments.get("predicate")
-            require_allowed(statement, *(raw.values() if isinstance(raw, Mapping) else (raw,)))
+            require_allowed(
+                statement,
+                call.arguments.get("predicate"),
+                call.arguments.get("method"),
+                call.arguments.get("ledger"),
+            )
         except ProtectedAttributeError:
             return Rejected("protected_attribute_refused")
         facet = None

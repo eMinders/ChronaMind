@@ -113,6 +113,16 @@ async def test_public_workflow_requires_tier_b_context() -> None:
 
 
 @pytest.mark.asyncio
+async def test_public_workflow_rejects_protected_provider_output() -> None:
+    class ProtectedModel:
+        async def render(self, relation: VerifiedRelation) -> str:
+            return "Rendered: the user's medical condition"
+
+    with pytest.raises(StatementRenderError, match="protected_attribute_refused"):
+        await render_statement(FakeEngine(artifact()), SimpleNamespace(tier="B"), "artifact-1", ProtectedModel())
+
+
+@pytest.mark.asyncio
 async def test_public_workflow_rejects_empty_provider_output() -> None:
     class EmptyModel:
         async def render(self, relation: VerifiedRelation) -> str:

@@ -2,6 +2,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from custom_memory_engine.api.protected_attributes import (
+    ProtectedAttributeError,
+    contains_protected_attribute,
+    require_allowed,
+)
 from custom_memory_engine.engine.dissent_policy import (
     DISSENT_CYCLES,
     ConstraintKey,
@@ -14,11 +19,6 @@ from custom_memory_engine.engine.facet_policy import (
     needs_reverification,
     route_for,
     validate_facet,
-)
-from custom_memory_engine.engine.protected_attributes import (
-    ProtectedAttributeError,
-    contains_protected_attribute,
-    require_allowed,
 )
 
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
@@ -67,6 +67,12 @@ def test_protected_attribute_policy_covers_aliases_multilingual_text_and_code_sw
     assert contains_protected_attribute("health preference")
     assert contains_protected_attribute("preferred جنس identity")
     assert contains_protected_attribute("religion")
+    assert contains_protected_attribute("الإعاقة الصحية")
+    assert contains_protected_attribute("LGBTQ identity")
+    assert contains_protected_attribute({"predicate": [{"medical_history": "unknown"}]})
+    assert contains_protected_attribute({"slot": "preferred_الصحة"})
+    assert not contains_protected_attribute({"slot": "feedback_format", "value": "bullets"})
     assert not contains_protected_attribute("preferred tea temperature")
+    assert not contains_protected_attribute("I chose bullets for feedback")
     with pytest.raises(ProtectedAttributeError, match="protected_attribute_refused"):
         require_allowed("goal", "medical history")

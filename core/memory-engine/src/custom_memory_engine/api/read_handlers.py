@@ -66,6 +66,7 @@ from psycopg.rows import tuple_row
 
 from custom_memory_engine.api.association_stats import AssociationStats, association_stats
 from custom_memory_engine.api.entry import Call, Engine, EntryError, Handler
+from custom_memory_engine.api.protected_attributes import contains_protected_attribute
 from custom_memory_engine.api.refine import (
     MAX_REFINE_DEPTH,
     InstructionError,
@@ -1511,6 +1512,9 @@ class ReadHandlers:
                     )
                     if channel is None:
                         refused.append((row.id, "illegal_artifact_tuple"))
+                        continue
+                    if row.kind == "abstraction" and contains_protected_attribute(row.content):
+                        refused.append((row.id, "protected_attribute_refused"))
                         continue
                     audited.append(
                         Artifact(

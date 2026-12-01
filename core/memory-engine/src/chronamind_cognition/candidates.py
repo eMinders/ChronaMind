@@ -15,6 +15,8 @@ from typing import Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from custom_memory_engine.api.protected_attributes import contains_protected_attribute
+
 
 class Context(Protocol):
     @property
@@ -212,6 +214,7 @@ async def generate_candidates[C: Context](
             and bool(row.content.strip())
             and bool(row.provenance)
             and all(ref.readable and ref.scope_path == ctx.write_scope for ref in row.provenance)
+            and not contains_protected_attribute(row.content, *(row.steps or ()))
         )
 
     rows = sorted(
@@ -246,7 +249,7 @@ async def generate_candidates[C: Context](
         proposed: dict[Predicate, set[str]] = {}
         for ids in dict.fromkeys(g.artifact_ids for g in groups):
             predicate = await provider.propose(tuple(by_id[i].content for i in ids))
-            if predicate is not None:
+            if predicate is not None and not contains_protected_attribute(predicate.context, predicate.outcome):
                 proposed.setdefault(predicate, set()).update(ids)
         candidates: list[Candidate] = []
         for predicate, sources in proposed.items():
