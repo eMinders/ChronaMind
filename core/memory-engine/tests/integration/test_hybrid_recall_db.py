@@ -14,7 +14,7 @@ import pytest
 
 from custom_memory_engine.api.entry import Engine, EntryError
 from custom_memory_engine.api.ingest_handlers import register_ingest_handlers
-from custom_memory_engine.api.read_handlers import QueryResult, register_read_handlers
+from custom_memory_engine.api.read_handlers import Artifact, QueryResult, register_read_handlers
 from custom_memory_engine.api.runtime import Receipt
 from custom_memory_engine.engine.predicates import TemporalQuery, compile_predicate
 from custom_memory_engine.grounding.sources import canonical_hash
@@ -98,7 +98,7 @@ async def test_query_and_get_project_the_typed_predicate(database) -> None:  # n
         result = await query(engine, {"text": "tea"})
         assert result.facts[0].predicate == "statement"
         fetched = await engine.call(caller("alice", "B"), "get", {"artifact_id": "v-predicate"})
-        assert fetched.predicate == "statement"
+        assert isinstance(fetched, Artifact) and fetched.predicate == "statement"
 
 
 async def test_a_relevance_query_returns_the_matching_memory_rather_than_the_newest_ones(database) -> None:  # noqa: F811

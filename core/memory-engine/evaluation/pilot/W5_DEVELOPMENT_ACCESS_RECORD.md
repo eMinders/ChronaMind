@@ -1,0 +1,5 @@
+# W5 development access record
+
+During W5 cost-accounting development on 2026-12-01, the implementation agent reported that a repository-wide `rg` search traversed `research/benchmarks`. Its visible output included an `own_T` split-manifest hash line. The agent stopped broad searches and restricted subsequent searches to eligible paths. The exact set of files traversed is unverified. The agent reported no split regeneration, confirmatory evaluation or restricted workflow execution.
+
+Preserve this disclosure with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.

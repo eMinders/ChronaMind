@@ -79,7 +79,7 @@ class FakeEngine:
         self.result = result
         self.calls: list[tuple[str, dict[str, object]]] = []
 
-    async def call(self, _ctx: object, operation: str, arguments: dict[str, object]) -> object:
+    async def call(self, context: object, operation: str, arguments: dict[str, object]) -> object:
         self.calls.append((operation, arguments))
         return self.result
 
@@ -115,7 +115,7 @@ async def test_public_workflow_requires_tier_b_context() -> None:
 @pytest.mark.asyncio
 async def test_public_workflow_rejects_empty_provider_output() -> None:
     class EmptyModel:
-        async def render(self, _relation: VerifiedRelation) -> str:
+        async def render(self, relation: VerifiedRelation) -> str:
             return "  "
 
     with pytest.raises(StatementRenderError, match="rendered_statement_invalid"):

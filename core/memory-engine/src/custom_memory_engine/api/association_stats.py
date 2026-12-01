@@ -23,6 +23,7 @@ class AssociationStats:
     lifecycle: str
     stale: bool
     eligible: bool
+    evidence_type: str | None
 
 
 async def association_stats(
@@ -42,11 +43,14 @@ async def association_stats(
                             (t.lifecycle = 'inferred' AND t.created_by = %s AND t.created_tier = 'B'))
                        AND NOT EXISTS (SELECT 1 FROM {constraints} n WHERE n.user_id = t.user_id
                            AND n.scope_path = t.scope_path AND n.predicate_key = t.predicate_key
-                           AND n.lifted_at IS NULL), e.content, t.content, t.predicate_key, e.predicate_key
+                           AND n.lifted_at IS NULL), e.content, t.content, t.predicate_key, e.predicate_key,
+                       (SELECT min(me.source_type::text) FROM {evidence_table} me
+                        WHERE me.version_id=e.id AND me.user_id=e.user_id)
                        FROM {a} a JOIN {v} e ON (e.user_id,e.id) = (a.user_id,a.from_id)
                        JOIN {v} t ON (t.user_id,t.id) = (a.user_id,a.to_id)
                        WHERE a.user_id = %s AND a.id = %s""").format(
                 constraints=runtime.table("negative_constraint"),
+                evidence_table=runtime.table("memory_evidence"),
                 a=runtime.table("association"),
                 v=runtime.table("memory_version"),
             )
@@ -57,7 +61,13 @@ async def association_stats(
     if not row or not all(row_visible(ctx.read_set, row[i], row[i + 1]) for i in (3, 5, 7)):
         raise EntryError("forbidden")
     evidence, target = str(row[0]), str(row[1])
-    eligible = bool(row[9]) and row[5] == row[7] == ctx.write_scope and not contains_protected_attribute(*row[10:])
+    evidence_type = row[14]
+    eligible = (
+        evidence_type is not None
+        and bool(row[9])
+        and row[5] == row[7] == ctx.write_scope
+        and not contains_protected_attribute(*row[10:14])
+    )
     if eligible:
         attribution = await read_artifact_provenance(
             conn,
@@ -68,7 +78,7 @@ async def association_stats(
             provenance_key=runtime.provenance_key,
             schema_name=runtime.schema_name,
         )
-        eligible = all(
+        eligible = bool(attribution) and all(
             a.readable
             and a.origin_kind in ("tier_c_call", "evidence_version")
             and (a.source_reference is None or getattr(a.source_reference, "scope_path", None) == ctx.write_scope)
@@ -98,4 +108,4 @@ async def association_stats(
             await staleness_inputs(conn, ctx.principal, target, cache=ClosureCache(), schema_name=runtime.schema_name)
         )
     )
-    return AssociationStats(edge_id, evidence, target, str(row[2]), stale, eligible)
+    return AssociationStats(edge_id, evidence, target, str(row[2]), stale, eligible, evidence_type)

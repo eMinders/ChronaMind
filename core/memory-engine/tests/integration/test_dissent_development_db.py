@@ -73,4 +73,5 @@ async def test_the_seven_cycle_pair_replays_identical_public_opportunities(datab
                 await reflect(engine, agent, target, interrupted)
             # Deletion reactivation is covered by the engine's dedicated public lifecycle suite. This
             # workflow records the grounded lift and keeps its retry gate content-free.
-            assert (await engine.call(agent, "constraints", {})).constraints == ()
+            lifted = await engine.call(agent, "constraints", {})
+            assert isinstance(lifted, ConstraintList) and lifted.constraints == ()

@@ -16,6 +16,7 @@ from chronamind_cognition.candidates import Context, PublicAPI
 
 class _Association(Protocol):
     association_id: str
+    evidence_type: str | None
     target_id: str
     evidence_id: str
     eligible: bool
@@ -108,7 +109,9 @@ async def watch_contradictions[C: Context](
                     {
                         "artifact_id": edge.target_id,
                         "reason": "contradiction_watcher",
-                        "counter_evidence": [{"type": "event", "ref": edge.evidence_id, "association_id": edge_id}],
+                        "counter_evidence": [
+                            {"type": edge.evidence_type, "ref": edge.evidence_id, "association_id": edge_id}
+                        ],
                     },
                 )
         except Exception as error:

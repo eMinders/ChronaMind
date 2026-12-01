@@ -62,7 +62,7 @@ def arguments(operation: str) -> dict[str, object]:
     return {
         "artifact_id": "belief",
         "reason": "counter_evidence",
-        "counter_evidence": [{"type": "turn", "ref": "t-alice"}],
+        "counter_evidence": [{"type": "turn", "ref": "src-belief"}],
     }
 
 
