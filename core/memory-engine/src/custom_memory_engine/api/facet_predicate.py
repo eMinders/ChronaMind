@@ -8,9 +8,10 @@ names the entire recent opportunity window so deletion reaches counters and abst
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
+
+from custom_memory_engine.model.axes import Facet
 
 # Values denote observable choices. The meta-preference is limited to explicit feedback requests.
 _COLORS = ("amber", "blue", "green", "red", "silver", "teal", "violet")
@@ -29,7 +30,7 @@ class FacetPredicate(BaseModel):
     """Closed, validated predicate payload for the public infer operation."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-    facet: Literal["preference", "goal", "constraint", "context", "decision_pattern", "meta_preference"]
+    facet: Facet
     slot: str
     value: str
 

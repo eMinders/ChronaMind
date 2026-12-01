@@ -62,13 +62,12 @@ from custom_memory_engine.engine.admission import (
 from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger
 from custom_memory_engine.engine.expiry import expiry_instant
 from custom_memory_engine.engine.facet_ledger import derive_facet_ledger
-from custom_memory_engine.engine.facet_policy import HALF_LIFE_DAYS
 from custom_memory_engine.engine.refutation import run_refutation_probes
 from custom_memory_engine.engine.relation_ledger import derive_relation_ledger
 from custom_memory_engine.engine.staleness import compute_closure
 from custom_memory_engine.engine.transactions import CandidateVersionInput, DerivationInput, commit_initial_version
 from custom_memory_engine.model.axes import Retention
-from custom_memory_engine.profile import Profile
+from custom_memory_engine.profile import Profile, facet_expiry_days
 from custom_memory_engine.scope.paths import ScopeError, parse_scope
 from custom_memory_engine.security.audit_guard import content_free_details
 from custom_memory_engine.soundness.admission import DEFAULT_TAU_CONFIDENCE, DEFAULT_TAU_COVERAGE
@@ -367,9 +366,7 @@ class InferHandlers:
             closure = await compute_closure(connection, user, version_id, schema_name=self.runtime.schema_name)
             expires_at = None
             if facet is not None:
-                days = HALF_LIFE_DAYS[facet.facet]
-                if self.profile is not None:
-                    days = self.profile.abstraction_expiry.days_by_facet.get(facet.facet, days)
+                days = facet_expiry_days(self.profile)[facet.facet]
                 expires_at = expiry_instant(recorded, days)
             await self._fill_ledger(
                 connection,

@@ -24,6 +24,7 @@ from custom_memory_engine.engine.verification import (
     record_verification,
     windows_from,
 )
+from custom_memory_engine.profile import Profile, facet_expiry_days
 from custom_memory_engine.security.audit_guard import content_free_details
 
 _CODE = re.compile(r"[a-z0-9_]{1,64}")
@@ -63,7 +64,8 @@ class LifecycleHandlers:
     model, ``USER_MODEL.md`` §3); ``verify`` records the held-out check that lets a status say ``verified``.
     """
 
-    def __init__(self, handlers: Handlers) -> None:
+    def __init__(self, handlers: Handlers, profile: Profile | None = None) -> None:
+        self.expiry_days = facet_expiry_days(profile)
         self.runtime = handlers.runtime
 
     async def refute(self, call: Call) -> Receipt:
@@ -220,6 +222,7 @@ class LifecycleHandlers:
                     user_id=user,
                     artifact_id=artifact_id,
                     record=record,
+                    expiry_days=self.expiry_days,
                     read_set=call.ctx.read_set,
                     schema_name=self.runtime.schema_name,
                     epoch_start=epoch,
@@ -447,9 +450,11 @@ def _verification_record(raw: object) -> VerificationRecord:
     return record
 
 
-def register_lifecycle_handlers(engine: Engine, handlers: Handlers) -> LifecycleHandlers:
+def register_lifecycle_handlers(
+    engine: Engine, handlers: Handlers, profile: Profile | None = None
+) -> LifecycleHandlers:
     """Wire the lifecycle operations onto ``engine``; the entry point's contract owns the rest of the guards."""
-    lifecycle = LifecycleHandlers(handlers)
+    lifecycle = LifecycleHandlers(handlers, profile)
     for name, handler in {
         "refute": lifecycle.refute,
         "dissent": lifecycle.dissent,

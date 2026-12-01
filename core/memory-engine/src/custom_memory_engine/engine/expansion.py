@@ -90,7 +90,7 @@ async def expand_associations(
         ), shortest AS (
             SELECT id, min(hop) AS hop FROM reached GROUP BY id HAVING min(hop) > 0
         )
-        SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, s.hop
+        SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, s.hop, m.um_facet
         FROM shortest AS s JOIN {versions} AS m ON m.id = s.id
         ORDER BY s.hop, m.id
         LIMIT %(row_budget)s
@@ -113,6 +113,15 @@ async def expand_associations(
             },
         )
         return tuple(
-            ScopedRow(str(id_), str(kind), str(lifecycle), str(content), str(scope), str(visibility), int(hop))
-            for id_, kind, lifecycle, content, scope, visibility, hop in await cursor.fetchall()
+            ScopedRow(
+                str(id_),
+                str(kind),
+                str(lifecycle),
+                str(content),
+                str(scope),
+                str(visibility),
+                int(hop),
+                um_facet=facet,
+            )
+            for id_, kind, lifecycle, content, scope, visibility, hop, facet in await cursor.fetchall()
         )

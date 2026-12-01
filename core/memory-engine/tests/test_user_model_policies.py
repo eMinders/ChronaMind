@@ -7,6 +7,7 @@ from custom_memory_engine.api.protected_attributes import (
     contains_protected_attribute,
     require_allowed,
 )
+from custom_memory_engine.engine.channels import Bound
 from custom_memory_engine.engine.dissent_policy import (
     DISSENT_CYCLES,
     ConstraintKey,
@@ -16,10 +17,12 @@ from custom_memory_engine.engine.dissent_policy import (
 from custom_memory_engine.engine.facet_policy import (
     HALF_LIFE_DAYS,
     expiry_at,
+    facet_uses,
     needs_reverification,
     route_for,
     validate_facet,
 )
+from custom_memory_engine.scope.provenance import OpaqueReference, VisibleReference
 
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
 KEY = ConstraintKey("/u/u1/", "statement", "cooccurrence")
@@ -32,6 +35,38 @@ def test_facet_policy_routes_only_verified_fresh_provenance_backed_content_to_de
     assert not route_for(trust="verified", use="decision_support", stale=True)
     assert not route_for(trust="verified", use="decision_support", provenance_rendered=False)
     assert route_for(trust="verified", use="decision_support")
+
+
+@pytest.mark.parametrize(
+    ("facet", "kind", "lifecycle", "verification", "channel", "bounded", "visible", "expected"),
+    [
+        ("goal", "abstraction", "inferred", "unverified", "hypotheses", False, True, ("form",)),
+        (
+            "goal",
+            "abstraction",
+            "inferred",
+            "verified",
+            "facts",
+            True,
+            True,
+            ("form", "recommendation", "decision_support"),
+        ),
+        ("goal", "abstraction", "inferred", "verified", "facts", True, False, ("form", "recommendation")),
+        ("goal", "abstraction", "inferred", "verified", "facts", False, True, ()),
+        ("goal", "abstraction", "inferred", "verified", "hypotheses", True, True, ()),
+        ("goal", "abstraction", "contested", "verified", "conflicts", True, True, ()),
+        ("goal", "abstraction", "retired", "refuted", "none", True, True, ()),
+        (None, "abstraction", "inferred", "verified", "facts", True, True, ()),
+        ("preference", "claim", "asserted", "none", "facts", False, True, ("form",)),
+        ("preference", "claim", "contested", "none", "conflicts", False, True, ()),
+    ],
+)
+def test_only_eligible_assembled_artifacts_supply_each_use(
+    facet, kind, lifecycle, verification, channel, bounded, visible, expected
+):
+    bound = Bound(36, 36, 0.9, 1, "m", "1", NOW.isoformat(), NOW + timedelta(days=14)) if bounded else None
+    ref = VisibleReference("src", "/u/a/", "turn", "evidence") if visible else OpaqueReference("opaque", "other")
+    assert facet_uses(facet, kind, lifecycle, verification, channel, bound, (ref,)) == expected
 
 
 def test_facet_decay_is_anchored_to_verification_time() -> None:

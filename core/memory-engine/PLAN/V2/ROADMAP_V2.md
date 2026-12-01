@@ -594,10 +594,10 @@ latent structure (the oracle solver reports the same rule at every register, or 
 | `C-026` | **Refutation path**: `refute(abstraction, counter_evidence)` → recovery or retirement, fully recorded | First-class, not an afterthought | M |
 | `C-027` | **Cognition cost accounting**: tokens + latency per abstraction produced | Feeds G6 frontier | M |
 | `UM-010` | **User-model inference** (`C-024` renamed, now explicitly required): preferences, goals, constraints, context, decision patterns as abstractions with the full ledger | **Not de-scopeable** (see §12) | L |
-| `UM-011` | **Facet routing + trust ladder**: `provisional` → form only; `verified` → recommendations; `verified ∧ unexpired ∧ provenance-rendered` → decision support. Facets are now actually **written** (`V2-D87`), so this has data to route | `USER_MODEL.md` §4; thresholds calibrated by `SD-009` | M |
+| `UM-011` | **Facet routing + trust ladder**: `provisional` → form only; `verified` → recommendations; `verified ∧ unexpired ∧ provenance-rendered` → decision support. **Implemented** in `facet_policy.py`, the public `Artifact` projection, and `chronamind_cognition.personalization` with PostgreSQL route/deletion/RLS controls (`#333`). | `USER_MODEL.md` §4; thresholds calibrated by `SD-009` | M |
 | `UM-012` | **Sticky dissent**: user rejection → the `dissent` operation (`inferred → retired`, `reason='user_dissent'`, `V2-D46`) + `NEGATIVE_CONSTRAINT(predicate, scope, method_family)`; scheduler consults it before proposing; lifting requires new grounded evidence and is recorded | Safety-critical; `UM8` must be 0 (`V2-D33`) | M |
 | `UM-015` | **`X-nosticky` variant** + dissent-persistence test across `K = 7` scheduler cycles | Needed for `S18`; without it the mechanism is unproven | M |
-| `UM-013` | **Facet decay**: half-life per facet, `stale` transition, re-verification rather than silent renewal | "Evolving" requires expiry | M |
+| `UM-013` | **Facet decay**: half-life per facet, derived stale routing, and grounded re-verification rather than silent renewal. **Implemented** with V2-D14 profile windows, verification-time bounds, database-clock boundary tests, and eligible own_U development replay (`#336`). | "Evolving" requires expiry | M |
 | `UM-014` | **Protected-attribute deny-list** + conformance test | Sensitive-attribute inference is refused, not discouraged | M |
 | `C-025` | **Contradiction watcher**: `contradicts` associations → automatic retirement/confirmation prompts | Keeps abstractions honest over time | M |
 

@@ -334,6 +334,7 @@ class ScopedRow:
     #: The version's validity interval as canonical ISO-8601 text, so a diff is deterministic and serialisable.
     valid_from: str = ""
     valid_until: str | None = None
+    um_facet: str | None = None
 
 
 def _interval_text(bound: object) -> str:
@@ -407,7 +408,8 @@ async def fetch_scoped_rows(
         )
         await cursor.execute(
             sql.SQL(
-                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility{identity} FROM {table} AS m "
+                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, m.um_facet{identity} "
+                "FROM {table} AS m "
                 "WHERE {artifact_filter} "
                 "ORDER BY lower(m.recorded_range) DESC NULLS LAST, m.id LIMIT %(row_limit)s"
             ).format(
@@ -427,9 +429,10 @@ async def fetch_scoped_rows(
                     str(content),
                     str(scope),
                     str(visibility),
+                    um_facet=facet,
                     predicate_key=str(predicate_key),
                 )
-                for id_, kind, lifecycle, content, scope, visibility, predicate_key in fetched
+                for id_, kind, lifecycle, content, scope, visibility, facet, predicate_key in fetched
             )
         return tuple(
             ScopedRow(
@@ -439,6 +442,7 @@ async def fetch_scoped_rows(
                 str(content),
                 str(scope),
                 str(visibility),
+                um_facet=facet,
                 memory_key=str(memory_key),
                 subject_key=str(subject_key),
                 predicate_key=str(predicate_key),
@@ -453,6 +457,7 @@ async def fetch_scoped_rows(
                 content,
                 scope,
                 visibility,
+                facet,
                 memory_key,
                 subject_key,
                 predicate_key,

@@ -199,15 +199,15 @@ def test_the_conversational_profile_uses_no_facets_because_v1_had_none() -> None
     assert conversational().facets == ()
 
 
-# --- placeholders for the open decision V2-D14 -----------------------------------------------------
+# --- approved defaults and legacy profile loading --------------------------------------------------
 
 
-def test_abstraction_expiry_is_explicitly_marked_as_a_placeholder() -> None:
-    assert conversational().abstraction_expiry.status == PLACEHOLDER_V2_D14
-    assert PLACEHOLDER_V2_D14 in dump_profile(conversational())
+def test_the_facet_free_conversational_profile_has_no_expiry_windows() -> None:
+    assert conversational().abstraction_expiry.status == "decided"
+    assert conversational().abstraction_expiry.days_by_facet == {}
 
 
-def test_a_profile_cannot_pass_off_expiry_values_as_decided_by_default() -> None:
+def test_legacy_expiry_documents_keep_their_placeholder_status() -> None:
     document = base()
     document["facets"] = ["preference"]
     document["abstraction_expiry"] = {"days_by_facet": {"preference": 180}}
@@ -288,7 +288,7 @@ def test_json_and_toml_documents_load_to_the_same_profile(tmp_path: Path) -> Non
         "[render]\nshow_provenance = true\nshow_validity_intervals = true\n"
         "[render.channel_budget_share]\nfacts = 1.0\n"
         "[association]\ndegree_cap = 32\nextensions = []\n"
-        '[abstraction_expiry]\nstatus = "placeholder:V2-D14"\n[abstraction_expiry.days_by_facet]\n',
+        '[abstraction_expiry]\nstatus = "decided"\n[abstraction_expiry.days_by_facet]\n',
         encoding="utf-8",
     )
     assert load_profile(as_json) == profile

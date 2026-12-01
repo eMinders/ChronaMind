@@ -6,25 +6,19 @@ facet decay arithmetic without storing a stale flag or changing an artifact life
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Literal
 
-from custom_memory_engine.model.axes import FACETS
+from custom_memory_engine.engine.channels import Bound
+from custom_memory_engine.engine.expiry import expiry_instant
+from custom_memory_engine.model.axes import FACETS, Facet
+from custom_memory_engine.profile import V2_D14_EXPIRY_DAYS
+from custom_memory_engine.scope.provenance import ProvenanceReference, VisibleReference
 
-Facet = Literal["preference", "goal", "constraint", "context", "decision_pattern", "meta_preference"]
 Trust = Literal["provisional", "verified"]
 Use = Literal["form", "recommendation", "decision_support"]
 
-# The policy values declared by USER_MODEL.md section 3. They are durations, rather than
-# lifecycle settings, because decay changes salience and starts re-verification.
-HALF_LIFE_DAYS: dict[Facet, int] = {
-    "preference": 180,
-    "goal": 90,
-    "constraint": 365,
-    "context": 14,
-    "decision_pattern": 365,
-    "meta_preference": 180,
-}
+HALF_LIFE_DAYS = V2_D14_EXPIRY_DAYS
 
 
 class FacetPolicyError(ValueError):
@@ -47,13 +41,53 @@ def route_for(*, trust: Trust, use: Use, stale: bool = False, provenance_rendere
     """Return whether a facet may influence one consequence under the trust ladder."""
     if trust not in ("provisional", "verified") or use not in ("form", "recommendation", "decision_support"):
         raise FacetPolicyError("trust_or_use_invalid")
+    if stale:
+        return False
     if use == "form":
         return True
     if trust != "verified":
         return False
     if use == "recommendation":
-        return not stale
-    return not stale and provenance_rendered
+        return True
+    return provenance_rendered
+
+
+def facet_uses(
+    facet: str | None,
+    kind: str,
+    lifecycle: str,
+    verification: str,
+    channel: str,
+    bound: Bound | None,
+    provenance: tuple[ProvenanceReference, ...],
+) -> tuple[Use, ...]:
+    """Project uses from the assembled channel, including its derived freshness verdict."""
+    if (
+        facet in ("preference", "meta_preference")
+        and kind == "claim"
+        and lifecycle == "asserted"
+        and channel == "facts"
+    ):
+        return ("form",)
+    if facet not in FACETS or kind != "abstraction" or lifecycle != "inferred":
+        return ()
+    if verification == "unverified" and channel == "hypotheses":
+        trust: Trust = "provisional"
+    elif verification == "verified" and channel == "facts" and bound is not None:
+        trust = "verified"
+    else:
+        return ()
+    visible = any(isinstance(ref, VisibleReference) for ref in provenance)
+    uses: tuple[Use, ...] = ("form", "recommendation", "decision_support")
+    return tuple(use for use in uses if route_for(trust=trust, use=use, provenance_rendered=visible))
+
+
+def facet_salience(start: datetime, expires_at: datetime, as_of: datetime) -> float:
+    """Relative retrieval weight at the database clock using the verified profile window."""
+    window = expires_at - start
+    if window.total_seconds() <= 0:
+        return 0.0
+    return 2.0 ** -max(0.0, (as_of - start) / window)
 
 
 def expiry_at(verified_at: datetime, facet: Facet) -> datetime:
@@ -61,7 +95,7 @@ def expiry_at(verified_at: datetime, facet: Facet) -> datetime:
     if verified_at.tzinfo is None:
         raise FacetPolicyError("verified_at_must_carry_a_timezone")
     validate_facet(facet)
-    return verified_at + timedelta(days=HALF_LIFE_DAYS[facet])
+    return expiry_instant(verified_at, HALF_LIFE_DAYS[facet])
 
 
 def needs_reverification(verified_at: datetime, facet: Facet, *, as_of: datetime) -> bool:
@@ -78,6 +112,8 @@ __all__ = [
     "Trust",
     "Use",
     "expiry_at",
+    "facet_salience",
+    "facet_uses",
     "needs_reverification",
     "route_for",
     "validate_facet",

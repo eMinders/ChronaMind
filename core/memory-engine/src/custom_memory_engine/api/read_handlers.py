@@ -74,7 +74,7 @@ from custom_memory_engine.api.refine import (
     ResultStore,
     parse_instruction,
 )
-from custom_memory_engine.api.runtime import Runtime
+from custom_memory_engine.api.runtime import Runtime, now
 from custom_memory_engine.engine.change import Change, diff_views
 from custom_memory_engine.engine.channels import (
     ArtifactView,
@@ -103,6 +103,7 @@ from custom_memory_engine.engine.cost import (
 )
 from custom_memory_engine.engine.cost_accounting import CostLedger
 from custom_memory_engine.engine.expansion import expand_associations
+from custom_memory_engine.engine.facet_policy import facet_salience, facet_uses
 from custom_memory_engine.engine.hybrid import (
     JUDGE_CANDIDATES,
     JUDGE_RELEVANCE_FLOOR,
@@ -188,7 +189,7 @@ class Artifact:
     __slots__ = (
         "artifact_id", "bound", "channel", "conflict_sides", "content", "hop_distance", "kind", "label",
         "lifecycle", "predicate", "preconditions", "provenance", "scope_path", "steps", "support_summary",
-        "verification",
+        "verification", "um_facet", "allowed_uses", "salience",
     )  # fmt: skip
 
     def __init__(
@@ -202,6 +203,10 @@ class Artifact:
         channel: Channel,
         verification: str,
         predicate: str = "",
+        um_facet: str | None = None,
+        as_of: datetime | None = None,
+        window: tuple[datetime, datetime] | None = None,
+        current: bool = True,
         shape: ProcedureShape | None = None,
         hop_distance: int = 0,
         provenance: tuple[ProvenanceReference, ...] = (),
@@ -222,6 +227,13 @@ class Artifact:
         self.provenance = provenance
         self.label = label
         self.support_summary = support_summary
+        self.salience = facet_salience(*window, as_of) if um_facet and window and as_of else None
+        if window and as_of and as_of >= window[1]:
+            current = False
+        self.um_facet = um_facet
+        self.allowed_uses = (
+            facet_uses(um_facet, kind, lifecycle, verification, channel, bound, provenance) if current else ()
+        )
         self.bound = bound
         self.conflict_sides = conflict_sides
         # E-030: a procedure's preconditions and steps (empty when stored without them); None on every other kind
@@ -246,6 +258,9 @@ class Artifact:
             self.support_summary,
             self.bound,
             self.conflict_sides,
+            self.um_facet,
+            self.allowed_uses,
+            self.salience,
         )
 
     def __eq__(self, other: object) -> bool:
@@ -569,19 +584,21 @@ class ReadHandlers:
 
     async def _bounds_of(
         self, connection: AsyncConnection, user: str, ids: Sequence[str]
-    ) -> tuple[dict[str, Bound], dict[str, str]]:
+    ) -> tuple[dict[str, Bound], dict[str, str], dict[str, tuple[datetime, datetime]]]:
         """Return complete verified-abstraction bounds and their content-free support summaries."""
         del user
         if not ids:
-            return {}, {}
+            return {}, {}, {}
+        windows: dict[str, tuple[datetime, datetime]] = {}
         bounds: dict[str, Bound] = {}
         summaries: dict[str, str] = {}
         async with connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
                     "SELECT s.version_id, s.support_count, s.opportunity_count, s.confidence, "
-                    "s.coverage, s.confidence_method_id, m.version, s.expires_at, v.verified_on "
-                    "FROM {s} AS s "
+                    "s.coverage, s.confidence_method_id, m.version, s.expires_at, v.verified_on, "
+                    "lower(mv.event_range) "
+                    "FROM {s} AS s JOIN {mv} mv ON mv.id = s.version_id AND mv.user_id = s.user_id "
                     "LEFT JOIN {m} AS m ON m.id = s.confidence_method_id "
                     "LEFT JOIN LATERAL ("
                     "  SELECT verified_on FROM {v} "
@@ -592,6 +609,7 @@ class ReadHandlers:
                 ).format(
                     s=self.runtime.table("abstraction_stats"),
                     m=self.runtime.table("method"),
+                    mv=self.runtime.table("memory_version"),
                     v=self.runtime.table("verification"),
                 ),
                 (list(ids),),
@@ -606,8 +624,12 @@ class ReadHandlers:
                 method_version,
                 expires,
                 verified,
+                valid_from,
             ) in await cursor.fetchall():
                 identifier = str(artifact_id)
+                start = verified or valid_from
+                if isinstance(start, datetime) and isinstance(expires, datetime):
+                    windows[identifier] = (start, expires)
                 summaries[identifier] = f"{support} supporting observations of {opportunity} opportunities"
                 if (
                     confidence is None
@@ -627,7 +649,7 @@ class ReadHandlers:
                     verified_on=verified.isoformat(),
                     expires_at=expires,
                 )
-        return bounds, summaries
+        return bounds, summaries, windows
 
     async def _facts_of(
         self, connection: AsyncConnection, user: str, rows: Sequence[ScopedRow]
@@ -767,7 +789,9 @@ class ReadHandlers:
         async with self.runtime.session(user) as connection, connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
-                    "SELECT id, kind, lifecycle, content, predicate_key, scope_path, visibility FROM {t} "
+                    "SELECT id, kind, lifecycle, content, predicate_key, scope_path, visibility, um_facet, "
+                    "status = 'active' AND event_range @> transaction_timestamp() "
+                    "AND recorded_range @> transaction_timestamp() FROM {t} "
                     "WHERE id = %s AND kind IS NOT NULL AND lifecycle IS NOT NULL"
                 ).format(t=self.runtime.table("memory_version")),
                 (artifact_id,),
@@ -775,7 +799,17 @@ class ReadHandlers:
             row = await cursor.fetchone()
             if row is None:
                 raise EntryError("forbidden")  # absent and unreadable are the same answer (T-11, T-18)
-            raw_id, raw_kind, raw_lifecycle, raw_content, raw_predicate, raw_scope, raw_visibility = row
+            (
+                raw_id,
+                raw_kind,
+                raw_lifecycle,
+                raw_content,
+                raw_predicate,
+                raw_scope,
+                raw_visibility,
+                facet,
+                current,
+            ) = row
             identifier = str(raw_id)
             kind = str(raw_kind)
             lifecycle = str(raw_lifecycle)
@@ -801,9 +835,10 @@ class ReadHandlers:
             sources = (
                 await sources_for_artifacts(connection, user, [identifier], schema_name=self.runtime.schema_name)
             ).get(identifier, ())
-            bounds, summaries = (
-                await self._bounds_of(connection, user, [identifier]) if kind == "abstraction" else ({}, {})
+            bounds, summaries, windows = (
+                await self._bounds_of(connection, user, [identifier]) if kind == "abstraction" else ({}, {}, {})
             )
+            as_of = await now(connection) if facet and windows else None
             shape: ProcedureShape | None = None
             if kind == "procedure":
                 shapes = await shapes_for(
@@ -867,6 +902,10 @@ class ReadHandlers:
                 scope_path=scope_path,
                 predicate=predicate,
                 channel="facts",
+                window=windows.get(identifier),
+                current=bool(current),
+                as_of=as_of,
+                um_facet=facet,
                 verification=verification,
                 provenance=item.provenance,
                 bound=item.bound if isinstance(item, BoundedFact) else None,
@@ -881,6 +920,10 @@ class ReadHandlers:
                 scope_path=scope_path,
                 predicate=predicate,
                 channel="hypotheses",
+                window=windows.get(identifier),
+                current=bool(current),
+                as_of=as_of,
+                um_facet=facet,
                 verification=verification,
                 shape=shape,
                 provenance=hyp.provenance,
@@ -898,6 +941,7 @@ class ReadHandlers:
                 scope_path=scope_path,
                 predicate=predicate,
                 channel="procedures",
+                um_facet=facet,
                 verification=verification,
                 shape=shape,
                 provenance=proc.provenance,
@@ -912,6 +956,7 @@ class ReadHandlers:
                 scope_path=scope_path,
                 predicate=predicate,
                 channel="conflicts",
+                um_facet=facet,
                 verification=verification,
                 shape=shape,
                 provenance=conflict.provenance,
@@ -1476,6 +1521,7 @@ class ReadHandlers:
                         procedure_ids=surviving_procedure_ids,
                         schema_name=self.runtime.schema_name,
                     )
+                    as_of = None
                     counterpart_sides: dict[str, tuple[ConflictSide, ...]] = {}
                     if not is_audit:
                         # V2-D80: each artifact's own counterparts, loaded whether or not they were retrieved
@@ -1489,9 +1535,11 @@ class ReadHandlers:
                         source_map = await sources_for_artifacts(
                             connection, user, [row.id for row in rows], schema_name=self.runtime.schema_name
                         )
-                        bounds, support_summaries = await self._bounds_of(
+                        bounds, support_summaries, windows = await self._bounds_of(
                             connection, user, [row.id for row in rows if row.kind == "abstraction"]
                         )
+                        if windows and any(row.um_facet for row in rows):
+                            as_of = await now(connection)
                     if span is not None:
                         span.candidates_out = len(rows)
         except InsufficientPrivilege as exc:
@@ -1588,6 +1636,10 @@ class ReadHandlers:
                     scope_path=row.scope_path,
                     predicate=row.predicate_key,
                     channel=channel,
+                    as_of=as_of,
+                    window=windows.get(artifact_id),
+                    current=plan.mode == "current_state",
+                    um_facet=row.um_facet,
                     verification=_verification_for(row.lifecycle, verifications.get(artifact_id)),
                     shape=shapes.get(artifact_id, NO_SHAPE) if row.kind == "procedure" else None,
                     hop_distance=row.hop_distance,
