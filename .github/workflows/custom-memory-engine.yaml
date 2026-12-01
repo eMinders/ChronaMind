@@ -141,6 +141,8 @@ jobs:
         # The public query cases require migrated PostgreSQL. An unset URL must fail here, not skip the cases.
         timeout-minutes: 2
         run: test -n "$CME_TEST_DATABASE_URL" && uv run --no-sync pytest -q tests/integration/test_change_channel_integrity_db.py --durations=5
+      - name: Custody backup tools
+        run: pg_dump --version && pg_restore --version
       - name: pytest (full CI scope, PostgreSQL integration and RLS)
         # One xdist worker per core, each with its own copy of the disposable database (conftest.py, #167). Each DB
         # test gets a private clone of a template the production migration runner built once per worker
@@ -150,6 +152,7 @@ jobs:
           tests/integration/test_full_schema.py
           evaluation/pilot/tests/test_custody.py
           evaluation/pilot/tests/test_w5_custody_preflight.py
+          evaluation/pilot/tests/test_w5_backup_restore.py
           tests/integration/test_w5_public_runtime_db.py
           tests/integration/test_type_completeness.py::test_infer_enforces_ledger_bounds_and_routes_the_result_to_hypotheses
           tests/integration/test_type_completeness.py::test_verify_moves_an_inference_from_hypotheses_to_facts_through_engine_call
