@@ -1,12 +1,12 @@
 # W5 execution and readiness plan
 
-**W5 kickoff is on hold.** The Project Owner and Team Lead authorized development-only pre-W5 preparation and reserved W5 kickoff for a separate instruction after review. Tracker #75 links all thirteen implementation issues. Issue #325 closed the package-preparation task. J7 review is tracked in #340, J8 measurements in #342, and the independent decision on held-out `own_P` eligibility in #343.
+**W5 development is authorized.** The Project Owner requested implementation and closure of the thirteen issues under tracker #75. Issue #340 closed J7 through delegated internal review. Issue #342 closed J8 for the synthetic PDP-1 scope. Issue #343 quarantined the existing `own_P` split. G5 and G5b remain open.
 
 ## Purpose and boundary
 
 W5 implements the cognition runtime and evolving user model defined in `ROADMAP_V2.md` §8. Every Tier-B component remains a client of the public `Engine.call` API. W5 does not add privileged engine imports, direct database access, or shortcuts around RLS, provenance, temporal predicates, deletion closure, channel routing, audit, or statistical admission.
 
-The plan is preparation and dependency ordering only. No W5 runtime, test-split evaluation, or confirmatory claim begins from this document.
+Runtime implementation and development verification follow the issue contracts below. Confirmatory execution requires its own prospective protocol and approvals.
 
 ## Verified prerequisites
 
@@ -20,12 +20,12 @@ The plan is preparation and dependency ordering only. No W5 runtime, test-split 
 | W4 statistical parameters | `V2-D30`, `V2-D31`, `V2-D34` | Resolved |
 | W5 retention decision | `V2-D14` | Resolved |
 | RL-093 slow-lane contention and HNSW | `tests/integration/test_slow_lane_concurrency_db.py`, `tests/integration/test_concurrency_and_hnsw.py`, issue #339 | Pass, eight slow-lane workers across two users and a descriptive synthetic HNSW comparison |
-| J7 testing-matrix review | `tests/integration/report.md`, issue #340 | Technical evidence prepared, human sign-off required |
-| Held-out `own_P` eligibility | Manifest access and split regeneration during pre-W5 verification, issue #343 | Independent methodology-owner and supervisor decision pending |
+| J7 testing-matrix review | `tests/integration/report.md`, issue #340 | Closed on delegated internal technical review |
+| Held-out `own_P` eligibility | Manifest access and split regeneration during pre-W5 verification, issue #343 | Existing split retired from confirmatory use under the current protocol |
 | Confirmatory test authorization | Signed `PilotFreeze`, eligible split and one-shot claim immediately before separately authorized execution | Pending |
-| Project Owner W5 authorization | W5 tracker #75 and child issues #326–#338 | **Required before implementation** |
+| Project Owner W5 authorization | W5 tracker #75 and child issues #326–#338 | Granted for W5 development |
 
-The development evidence does not authorize reading frozen confirmatory test data. G-TS is structurally green, RL-093 is complete, and the J7 technical report is assembled. J7 human review, J8 development parameter measurements, and signed `PilotFreeze` requirements remain applicable before G5 or G5b claims.
+The historical G-TS result establishes byte integrity only. A future confirmatory replacement requires prospective generation, an independent access ledger, an eligible split, genuine freeze signatures and separate execution authorization. See `evaluation/pilot/OWN_P_QUARANTINE.md` and `evaluation/pilot/PDP-1_PROTOCOL.md`.
 
 ## Dependency order
 
@@ -71,11 +71,9 @@ C-027 cognition cost accounting is wired with every cognition-producing path and
 - G5b requires positive UM5 improvement over `X-nomodel`, UM6 and UM7 improvement over `X-asserted-only`, `UM8 = 0`, bounded stale-harm change, and an earned-intervention UM10 frontier.
 - Every negative result and every failed baseline comparison is retained in the evidence record.
 
-## Verification during the pre-W5 hold
+## Development verification
 
-Issue #343 records prior manifest access and split regeneration. The methodology owner and supervisor must decide whether `own_P` remains eligible. The G-TS result above is historical. While that review is open, use `make check` at the repository root for the API and `npm ci && npm run check` in `apps/studio` for Studio. The separate `app-engine-boundary` job exercises the live API routes with the engine interpreter and disposable PostgreSQL/pgvector. Its acceptance criterion is zero skips.
-
-For engine checks, select individual cases whose setup and inputs have been verified as synthetic. G-TS, the unrestricted engine suite, and the non-integration subset include repository-data integrity checks. The engine workflow runs G-TS for PRs touching `core/memory-engine/` (including documentation) or `.github/`, for pushes to `main`, and on manual dispatch. Keep verification local while those triggers would run restricted checks.
+Use the required pull-request workflows for engine static checks, PostgreSQL integration, application boundaries, API and Studio. The separate `app-engine-boundary` job exercises live API routes with the engine interpreter and disposable PostgreSQL/pgvector and requires zero skips. Run the safe engine selections in `.github/workflows/custom-memory-engine.yaml`. Full split and benchmark checks require the manual restricted workflow and its environment approval.
 
 ## W5 lane closure checks after authorization
 
