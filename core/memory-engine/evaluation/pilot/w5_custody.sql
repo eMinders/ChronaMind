@@ -3,9 +3,42 @@
 -- login roles, then enroll the two login names and frozen inputs per edition.
 CREATE ROLE w5_publisher NOLOGIN;
 CREATE ROLE w5_scorer NOLOGIN;
+CREATE ROLE w5_ledger_writer NOLOGIN;
 CREATE SCHEMA w5_pilot;
 REVOKE ALL ON SCHEMA w5_pilot FROM PUBLIC;
-GRANT USAGE ON SCHEMA w5_pilot TO w5_publisher, w5_scorer;
+GRANT USAGE ON SCHEMA w5_pilot TO w5_publisher, w5_scorer, w5_ledger_writer;
+
+-- The ledger is an independent append-only custody record. Its digest binds the
+-- canonical fields and the previous row, so a gap or rewrite is detectable.
+CREATE TABLE w5_pilot.access_ledger (
+    sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    actor name NOT NULL,
+    actor_role text NOT NULL CHECK (actor_role <> ''),
+    authority text NOT NULL CHECK (authority <> ''),
+    action text NOT NULL CHECK (action IN (
+        'generate', 'validate', 'claim', 'read', 'append', 'commit',
+        'attempt', 'deny', 'copy', 'export', 'provider', 'ci', 'backup',
+        'restore', 'provenance', 'reconcile', 'destroy', 'incident'
+    )),
+    suite text CHECK (suite IS NULL OR suite IN ('P', 'U')),
+    edition text,
+    object_digest bytea CHECK (object_digest IS NULL OR octet_length(object_digest) = 32),
+    destination text,
+    purpose text NOT NULL CHECK (purpose <> ''),
+    outcome text NOT NULL CHECK (outcome IN ('success', 'denied', 'attempted', 'failed', 'incomplete')),
+    details jsonb NOT NULL DEFAULT '{}'::jsonb,
+    preceding_digest bytea,
+    record_digest bytea NOT NULL CHECK (octet_length(record_digest) = 32),
+    UNIQUE (sequence),
+    UNIQUE (record_digest)
+);
+CREATE INDEX access_ledger_edition_idx ON w5_pilot.access_ledger (suite, edition, sequence);
+CREATE FUNCTION w5_pilot.refuse_ledger_mutation() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN RAISE EXCEPTION 'immutable_custody_record'; END $$;
+CREATE TRIGGER immutable_access_ledger BEFORE UPDATE OR DELETE OR TRUNCATE
+ON w5_pilot.access_ledger FOR EACH STATEMENT EXECUTE FUNCTION w5_pilot.refuse_ledger_mutation();
 
 CREATE TABLE w5_pilot.edition (
     suite text NOT NULL CHECK (suite IN ('P', 'U')),
@@ -56,6 +89,34 @@ CREATE TABLE w5_pilot.commitment (
 
 -- Enrollment is append-only. After a successful claim every allowed ordinal
 -- is occupied, so even a concurrent enrollment transaction cannot extend it.
+CREATE FUNCTION w5_pilot.record_access(
+    p_actor_role text, p_authority text, p_action text, p_suite text,
+    p_edition text, p_object_digest bytea, p_destination text,
+    p_purpose text, p_outcome text, p_details jsonb DEFAULT '{}'::jsonb
+) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE previous bytea; next_sequence bigint; digest bytea;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('w5_pilot.access_ledger', 0));
+    SELECT l.record_digest INTO previous FROM w5_pilot.access_ledger l ORDER BY l.sequence DESC LIMIT 1;
+    SELECT COALESCE(max(sequence), 0) + 1 INTO next_sequence FROM w5_pilot.access_ledger;
+    digest := sha256(convert_to(
+        next_sequence::text || '|' || clock_timestamp()::text || '|' || session_user || '|' ||
+        p_actor_role || '|' || p_authority || '|' || p_action || '|' || coalesce(p_suite, '') || '|' ||
+        coalesce(p_edition, '') || '|' || coalesce(encode(p_object_digest, 'hex'), '') || '|' ||
+        coalesce(p_destination, '') || '|' || p_purpose || '|' || p_outcome || '|' || p_details::text || '|' ||
+        coalesce(encode(previous, 'hex'), ''), 'UTF8'));
+    INSERT INTO w5_pilot.access_ledger(
+        actor, actor_role, authority, action, suite, edition, object_digest,
+        destination, purpose, outcome, details, preceding_digest, record_digest
+    ) VALUES (
+        session_user, p_actor_role, p_authority, p_action, p_suite, p_edition,
+        p_object_digest, p_destination, p_purpose, p_outcome, p_details,
+        previous, digest
+    );
+    RETURN next_sequence;
+END $$;
+
 CREATE FUNCTION w5_pilot.check_new_slots() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -147,4 +208,7 @@ JOIN w5_pilot.commitment c USING (token) WHERE e.scorer = session_user;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA w5_pilot FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA w5_pilot FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION w5_pilot.claim(text,text,text), w5_pilot.public_input(uuid), w5_pilot.append_rows(uuid,integer,jsonb), w5_pilot.commit_grid(uuid) TO w5_publisher;
+GRANT EXECUTE ON FUNCTION w5_pilot.record_access(text,text,text,text,text,bytea,text,text,text,jsonb) TO w5_ledger_writer;
 GRANT SELECT ON w5_pilot.scoring_input TO w5_scorer;
+GRANT SELECT ON w5_pilot.access_ledger TO w5_ledger_writer;
+GRANT USAGE, SELECT ON SEQUENCE w5_pilot.access_ledger_sequence_seq TO w5_ledger_writer;

@@ -2,6 +2,12 @@
 
 The custodian controls a dedicated PostgreSQL database, access ledger and freeze package. Engineering validation uses invented bytes on a disposable PostgreSQL clone. Deployment requires independent administration, durable storage, trusted clients, protected backups and TLS. The engine's disposable Compose configuration disables durability and is suitable only for testing.
 
+## Independent access ledger
+
+`w5_pilot.access_ledger` is the append-only custody record. Each row binds the sequence, UTC time, session actor, role, authority or ticket, action, suite and edition, object digest, destination, purpose, outcome, structured details, and the preceding and current SHA-256 digests. The database serializes ledger appends with an advisory transaction lock and rejects update, delete, and truncate. The `w5_ledger_writer` login is a separate authority from publisher and scorer sessions. Use `custody.record_access_independently` for denied and attempted operations so a rollback or failed caller transaction cannot remove the record.
+
+Record successful and denied reads and claims, copy and export, provider retention, CI validation, backup and restore, provenance checks, reconciliation, and incident handling. A row with `outcome = 'incomplete'` records a partial operation. External provider, IAM, CI, backup, and host audit logs are evidence to reconcile against this ledger. They are not silently treated as present. Until those logs are supplied and matched, the deployment report must state the external log as an open dependency. A digest of an object proves bytes, while the ledger records access history. Neither substitutes for the other.
+
 ## Provisioning and enrollment
 
 1. The custodian installs `w5_custody.sql` in a new database using `psql --single-transaction --set ON_ERROR_STOP=1 --file w5_custody.sql`. The schema and its two privilege groups are created together. Use a dedicated owner with no membership shared with either study client. Restrict database connection, replication, debugging, backups and server logs to their intended operators.
