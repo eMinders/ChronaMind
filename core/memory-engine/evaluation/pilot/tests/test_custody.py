@@ -15,6 +15,7 @@ from psycopg.errors import InsufficientPrivilege, RaiseException, UniqueViolatio
 from evaluation.pilot.custody import PartitionBinding, run_publisher, scoring_inputs
 from evaluation.pilot.tests.test_w5_sealed_scorer import observer_trust, p_inputs, signer  # noqa: F401
 from evaluation.pilot.w5_sealed_scorer import score_from_custody
+from evaluation.pilot.w5_verify_ledger import verify_ledger
 from tests.integration.schema import engine_database
 
 
@@ -89,6 +90,15 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
                         "encode(object_digest,'hex'), destination, purpose, outcome, details, "
                         "encode(preceding_digest,'hex'))::text,'UTF8'))) FROM w5_pilot.access_ledger"
                     ).fetchone() == (True,)
+                    checkpoint = ledger.execute(
+                        "SELECT sequence, record_digest FROM w5_pilot.access_ledger ORDER BY sequence DESC LIMIT 1"
+                    ).fetchone()
+                    assert checkpoint
+                    verify_ledger(ledger, *checkpoint)
+                    with pytest.raises(ValueError, match="checkpoint_mismatch"):
+                        verify_ledger(ledger, checkpoint[0], bytes(32))
+                    with pytest.raises(ValueError, match="checkpoint_mismatch"):
+                        verify_ledger(ledger, checkpoint[0] + 1, checkpoint[1])
                     with pytest.raises(InsufficientPrivilege):
                         writer.execute("SELECT * FROM w5_pilot.scoring_input")
                     with pytest.raises(InsufficientPrivilege):
