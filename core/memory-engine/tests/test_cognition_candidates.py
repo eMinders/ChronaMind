@@ -19,14 +19,14 @@ from custom_memory_engine.scope.provenance import OpaqueReference, VisibleRefere
 _SCOPE = "/u/dev/"
 _END = datetime(2020, 2, 20, tzinfo=UTC)
 _START = _END - timedelta(days=20)
-_EN = "When a check-in, I use paper for notes."
-_AR = "عندما a check-in، I use paper for notes."
-_PARAPHRASE = "I use paper for notes when a check-in."
-_COUNTER = "When a check-in, I do not use paper for notes."
-_MISSING = "If a check-in, I cannot tell whether I use paper for notes."
+_EN = "On Atlas calls, I take notes on paper."
+_AR = "في اجتماع Atlas أدوّن الملاحظات على الورق."
+_PARAPHRASE = "At our check-in I reach for a notebook."
+_COUNTER = "During our check-in I typed everything."
+_MISSING = "The check-in took place."
 _OUTSIDE = "I walked home."
 _METHOD = Method("test-method", "1", "synthetic-parameters")
-_PREDICATE = {"context": "a check-in", "outcome": "I use paper for notes"}
+_PREDICATE = {"context": "during a check-in", "outcome": "uses paper for notes"}
 
 
 def _row(i: str, text: str, kind: str = "claim", *, scope: str = _SCOPE, opaque: bool = False) -> Artifact:
@@ -145,6 +145,7 @@ def test_proposals_preserve_multilingual_evidence_and_distinguish_each_recall_ar
     assert groups == {
         ("semantic", ("0", "1", "2")),
         ("semantic", ("3", "4", "5")),
+        ("entity_cooccurrence", ("0", "1")),
         ("temporal_window", ("0", "3")),
         ("scope_conditioned", tuple("012345")),
         ("procedure_similarity", ("0", "1", "2")),

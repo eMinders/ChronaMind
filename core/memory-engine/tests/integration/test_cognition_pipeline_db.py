@@ -44,13 +44,13 @@ RELATION = Predicate(context="I review changes", outcome="I take notes")
 SENTENCE = "When I review changes, I take notes."
 
 
-def _wire(request: httpx.Request) -> httpx.Response:
+def _wire(request: httpx.Request, relation: Predicate = RELATION) -> httpx.Response:
     body = json.loads(request.content)
     if "temperature" in body:
         return httpx.Response(400, json={"error": {"message": "unsupported temperature"}})
     data = json.loads(body["messages"][1]["content"])
     answer = (
-        {"predicate": RELATION.model_dump()} if "passages" in data else {"state": "support", "quote": data["passage"]}
+        {"predicate": relation.model_dump()} if "passages" in data else {"state": "support", "quote": data["passage"]}
     )
     return httpx.Response(
         200,
@@ -62,20 +62,37 @@ def _wire(request: httpx.Request) -> httpx.Response:
 
 
 @pytest.mark.parametrize(
-    ("second", "flush_failure"),
-    [(SENTENCE, None), ("My manager said I take notes.", None), (SENTENCE, "before"), (SENTENCE, "after")],
+    ("relation", "first", "second", "writes", "flush_failure"),
+    [
+        (RELATION, SENTENCE, SENTENCE, True, None),
+        (RELATION, SENTENCE, "I take notes when I review changes.", True, None),
+        (RELATION, SENTENCE, "عندما I review changes، I take notes.", True, None),
+        (
+            Predicate(context="أراجع التغييرات", outcome="أدوّن ملاحظاتي"),
+            "عندما أراجع التغييرات، أدوّن ملاحظاتي.",
+            "كلما أراجع التغييرات، أدوّن ملاحظاتي.",
+            True,
+            None,
+        ),
+        (RELATION, SENTENCE, "My manager said I take notes.", False, None),
+        (RELATION, SENTENCE, SENTENCE, True, "before"),
+        (RELATION, SENTENCE, SENTENCE, True, "after"),
+    ],
 )
 async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_the_relation(
     database,  # noqa: F811
     tmp_path: Path,
+    relation,
+    first,
     second,
+    writes,
     flush_failure,
 ):
     ctx = caller("alice", "B")
     queue = ReflectionQueue(tmp_path / "jobs", ReflectionLimits(8, 2, 10, 1, 8, 1, 32))
     async with world(database) as (conn, engine, _):
         sources = []
-        for i, text in enumerate([SENTENCE, second], 2):
+        for i, text in enumerate([first, second], 2):
             sources.append(await observed_turn(conn, engine, i, "", sentence=text))
         await conn.execute("SELECT set_config('app.clock', '', false)")
         work = Discover(
@@ -89,7 +106,10 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
         )
 
         client = ChatClient(
-            base_url="http://development", api_key="test", model="fixture", transport=httpx.MockTransport(_wire)
+            base_url="http://development",
+            api_key="test",
+            model="fixture",
+            transport=httpx.MockTransport(lambda request: _wire(request, relation)),
         )
 
         inference_calls = 0
@@ -124,11 +144,11 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
             )
 
         result = await run()
-        if second == SENTENCE:
+        if writes:
             assert result.state == ("accounting_pending" if flush_failure else "completed")
             row = await engine.call(ctx, "get", {"artifact_id": result.artifact_id})
             assert isinstance(row, Artifact)
-            assert (row.channel, row.lifecycle, row.content) == ("hypotheses", "inferred", RELATION.statement)
+            assert (row.channel, row.lifecycle, row.content) == ("hypotheses", "inferred", relation.statement)
             stats = await engine.call(ctx, "stats", {"artifact_id": result.artifact_id})
             assert isinstance(stats, ArtifactStats)
             assert (stats.support_count, stats.opportunity_count) == (2, 2)
@@ -151,7 +171,7 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
         assert dims["propose", "success"].retries == 1
         scores = dims[sha256(b"score").hexdigest(), "success"]
         assert (scores.input_tokens, scores.output_tokens) == (14, 6)
-        assert report.cognition.to_dict()["effects"] == int(second == SENTENCE)
+        assert report.cognition.to_dict()["effects"] == int(writes)
         other = await engine.call(caller("bob", "B"), "cost", {})
         assert isinstance(other, CostReport) and other.cognition is not None and not other.cognition.dimensions
 

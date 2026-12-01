@@ -251,18 +251,7 @@ async def generate_candidates[C: Context](
                 score = await provider.score(predicate, row.content)
                 if len(score.quote.strip()) < 2 or score.quote not in row.content:
                     raise ValueError("ungrounded_score")
-                observed = predicate.observation(row.content)
-                if observed is None:
-                    continue
-                evidence.append(
-                    Evidence(
-                        row.artifact_id,
-                        tuple(sorted({r.source_id for r in row.provenance})),
-                        score.model_copy(update={"state": observed}),
-                    )
-                )
-            if len(evidence) < 2:
-                continue
+                evidence.append(Evidence(row.artifact_id, tuple(sorted({r.source_id for r in row.provenance})), score))
             candidate = Candidate(
                 predicate, ctx.write_scope, method, window_start, window_end, tuple(sorted(sources)), tuple(evidence)
             )
