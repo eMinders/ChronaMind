@@ -36,6 +36,7 @@ async def test_recovery_preserves_the_revision_and_replays_the_original_receipt(
         )
         assert len(audit) == 1
         details, event_at = audit[0]
+        assert isinstance(details, dict)
         assert event_at == first.recorded_at
         assert (details["refutation_decision"], details["successor_id"], details["reason_code"]) == (
             "recovered",
