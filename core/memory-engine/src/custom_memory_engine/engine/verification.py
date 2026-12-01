@@ -277,8 +277,11 @@ async def record_verification(
             refutation_attempts = int(stats_row[4])
             verified_method_id = None if stats_row[5] is None else str(stats_row[5])
             typed = stats_row[6] is not None or stats_row[7] == "recurring_relation"
-            if typed and not record.negative_control_artifact_ids:
-                raise VerificationError("negative_control_artifacts_required")
+            if typed:
+                if not record.negative_control_artifact_ids:
+                    raise VerificationError("negative_control_artifacts_required")
+                # A source ID is an attribution, not a measured control outcome.
+                raise VerificationError("held_out_admission_required")
             try:
                 assessment = assess_soundness_admission(
                     Ledger(support=support, counter=counter, undetermined=undetermined),
