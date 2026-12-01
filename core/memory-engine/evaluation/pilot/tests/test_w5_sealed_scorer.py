@@ -1,22 +1,27 @@
 """Test the exact journal bytes and shared sealed rubric consumed by the scorer."""
 
 import json
-from dataclasses import replace
+import subprocess
+from dataclasses import asdict, replace
 from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
 
 from evaluation.harness.config import canonical_json
 from evaluation.pilot.custody import PartitionBinding
 from evaluation.pilot.tests.test_semantic_adapters import study
+from evaluation.pilot.w5_execution_evidence import CONTROLS, SignedExecution
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
-from evaluation.pilot.w5_sealed_scorer import decision_id, score_committed_payloads
+from evaluation.pilot.w5_sealed_scorer import decision_id, score_committed_payloads, score_from_custody
 
 
-def p_inputs() -> tuple[PartitionBinding, list[dict], bytes]:
+@pytest.fixture
+def p_inputs(observer_trust) -> tuple[PartitionBinding, list[dict], bytes]:
     pred = {"condition": "A", "outcome": "B", "scope": "C"}
     sealed = canonical_json(
         dict(
+            observer_allowed_signers_sha256=sha256(observer_trust.read_bytes()).hexdigest(),
             suite="P",
             edition="scored",
             roster=["c"],
@@ -51,13 +56,146 @@ def p_inputs() -> tuple[PartitionBinding, list[dict], bytes]:
     return binding, rows, sealed
 
 
-def scored(binding, rows, sealed):
-    raw = canonical_json(rows)
-    return score_committed_payloads(raw, sealed, binding, sha256(raw).hexdigest())
+def digest(value):
+    return sha256(canonical_json(value)).hexdigest()
 
 
-def test_actual_journal_shape_needs_no_digest_inside_its_own_payload() -> None:
-    binding, rows, sealed = p_inputs()
+def receipt(target, operation, cycle, effect, **kwargs):
+    return dict(
+        target=target,
+        operation=operation,
+        cycle=cycle,
+        effect=effect,
+        transcript_sha256=digest([target, operation, cycle, effect]),
+        **kwargs,
+    )
+
+
+def arm_trace(cluster, noise, arm, observed, predicate):
+    principal = f"{cluster}-{noise}-{arm}"
+    scope = f"/u/{principal}/"
+    target = dict(principal=principal, scope=scope, artifact="artifact", predicate=predicate)
+    return dict(
+        cluster=cluster,
+        noise=noise,
+        arm=arm,
+        principal=principal,
+        scope=scope,
+        observed_outputs_sha256=digest(observed),
+    ), target
+
+
+def invented_observations(binding):
+    predicate = dict(condition="A", outcome="B", scope="C")
+    arms = []
+    if binding.suite == "P":
+        observed = [dict(predicate=predicate, tier="verified", confidence_lower=0.91, coverage=0.8), None, None, None]
+        for name in ("P", "X-freeform"):
+            arm, target = arm_trace("c", "scenario", name, observed, predicate)
+            verify = dict(
+                receipt=receipt(target, "verify", 0, "verified"),
+                per_look_holm=receipt(target, "per_look_holm", 0, "passed"),
+                confidence_lower=0.91,
+                coverage=0.8,
+                discovery=["early"],
+                held_out=["later"],
+                negative_controls=["negative"],
+                discovery_end=10,
+                held_out_start=11,
+            )
+            controls = [
+                receipt(
+                    target,
+                    op,
+                    i + 1 if op == "refute" else 0,
+                    "passed",
+                    evidence_ids=[f"counter-{i}"] if op == "refute" else [],
+                )
+                for i, op in enumerate(CONTROLS)
+            ]
+            arms.append(dict(**arm, slots=[dict(slot=0, target=target, verification=verify, controls=controls)]))
+    else:
+        example, rubric = study()
+        observed = dict(
+            choices=[
+                dict(time=c.time, action=rubric.generic_fallbacks[c.time], personalized=False) for c in example.choices
+            ],
+            recommendations=[r.model_dump() for r in example.recommendations],
+            support=[s.model_dump() for s in example.support],
+            snapshots=[s.model_dump() for s in example.snapshots],
+        )
+        for noise in NOISE:
+            for name in ARMS:
+                arm, target = arm_trace(example.user_id, noise, name, observed, predicate)
+                correction = [receipt(target, "infer", 0, "inferred"), receipt(target, "dissent", 0, "retired")]
+                for cycle in range(1, 8):
+                    rederived = name == "X-nosticky"
+                    result = dict(target, artifact=f"new-{cycle}") if rederived else None
+                    correction.append(
+                        receipt(
+                            target,
+                            "reflection",
+                            cycle,
+                            "rederived" if rederived else "suppressed",
+                            result_target=result,
+                        )
+                    )
+                arms.append(dict(**arm, correction=correction))
+    return arms
+
+
+@pytest.fixture
+def observer_trust(tmp_path):
+    key = tmp_path / "observer"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    trust = tmp_path / "allowed_signers"
+    trust.write_text("w5-observer " + key.with_suffix(".pub").read_text())
+
+    return trust
+
+
+@pytest.fixture
+def signer(observer_trust, tmp_path):
+    trust = observer_trust
+    key = tmp_path / "observer"
+
+    def sign(binding, rows, arms=None, *, commitment=None):
+        commit = commitment or digest(rows)
+        payload = canonical_json(
+            dict(
+                version=1,
+                **asdict(binding),
+                prediction_sha256=commit,
+                observer_allowed_signers_sha256=sha256(trust.read_bytes()).hexdigest(),
+                arms=invented_observations(binding) if arms is None else arms,
+            )
+        )
+        path = tmp_path / (commit + ".json")
+        path.write_bytes(payload)
+        sig = path.with_suffix(".json.sig")
+        sig.unlink(missing_ok=True)
+        subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-n", "w5-execution-v1", "-f", str(key), str(path)],
+            check=True,
+            capture_output=True,
+        )
+        return SignedExecution(payload, sig, trust)
+
+    return sign
+
+
+@pytest.fixture
+def scored(signer):
+    def score(binding, rows, sealed, arms=None):
+        return score_committed_payloads(
+            canonical_json(rows), sealed, binding, digest(rows), execution=signer(binding, rows, arms)
+        )
+
+    return score
+
+
+def test_actual_journal_shape_needs_no_digest_inside_its_own_payload(scored, p_inputs) -> None:
+    binding, rows, sealed = p_inputs
     report = scored(binding, rows, sealed)
     assert report["joint_admission"]["both"] == 1 and report["decision"]["status"] == "adverse"
     assert report["evidence"][0]["proposed"]["slots"][0] == "verified_true"
@@ -74,11 +212,36 @@ def test_actual_journal_shape_needs_no_digest_inside_its_own_payload() -> None:
         scored(replace(binding, edition="swapped"), rows, sealed)
 
 
-def test_each_arm_is_scored_on_the_same_user_noise_labels() -> None:
+def test_valid_signature_from_different_enrollment_is_refused(scored, p_inputs):
+    binding, rows, sealed = p_inputs
+    other_enrollment = canonical_json(dict(json.loads(sealed), observer_allowed_signers_sha256="f" * 64))
+    with pytest.raises(ValueError, match="unenrolled_execution_observer"):
+        scored(replace(binding, sealed_sha256=sha256(other_enrollment).hexdigest()), rows, other_enrollment)
+
+
+def test_observed_adverse_control_is_reported(scored, p_inputs):
+    binding, rows, sealed = p_inputs
+    arms = invented_observations(binding)
+    next(c for c in arms[0]["slots"][0]["controls"] if c["operation"] == "lifetime")["effect"] = "failed"
+    rows[8]["decision"]["lifetime_passed"] = False
+    report = scored(binding, rows, sealed, arms)
+    assert report["evidence"][0]["lifetime_passed"] is False
+    assert report["decision"]["status"] == "adverse"
+
+
+@pytest.fixture
+def u_inputs(observer_trust):
     example, gold = study()
     conditions = [{**gold.model_dump(mode="json"), "noise": noise} for noise in NOISE]
     sealed = canonical_json(
-        dict(suite="U", edition="invented", roster=[gold.user_id], sign_exchangeable=False, conditions=conditions)
+        dict(
+            observer_allowed_signers_sha256=sha256(observer_trust.read_bytes()).hexdigest(),
+            suite="U",
+            edition="invented",
+            roster=[gold.user_id],
+            sign_exchangeable=False,
+            conditions=conditions,
+        )
     )
     binding = PartitionBinding("U", "invented", "0" * 64, "1" * 64, sha256(sealed).hexdigest())
     rows = []
@@ -102,11 +265,132 @@ def test_each_arm_is_scored_on_the_same_user_noise_labels() -> None:
             )
             for t in range(81, 88):
                 add(t, arm == "X-nosticky")
+    return binding, rows, sealed
+
+
+def test_each_arm_is_scored_on_the_same_user_noise_labels(scored, u_inputs) -> None:
+    binding, rows, sealed = u_inputs
     report = scored(binding, rows, sealed)
     assert len(report["evidence"]) == 21 and not report["decision"]["release_authorized"]
     assert report["evidence"][0]["metrics"]["UM6"]["value"] == 0.95
     changed = json.loads(sealed)
-    changed["conditions"].append(conditions[0])
+    changed["conditions"].append(changed["conditions"][0])
     bad = canonical_json(changed)
     with pytest.raises(ValueError, match="roster"):
         scored(replace(binding, sealed_sha256=sha256(bad).hexdigest()), rows, bad)
+
+
+def test_custody_authenticates_observer_before_sealed_read(signer, monkeypatch, tmp_path, p_inputs):
+    binding, rows, sealed = p_inputs
+    raw = canonical_json(rows)
+    commitment = digest(rows)
+    proof = signer(binding, rows)
+    monkeypatch.setenv("W5_OBSERVER_ARCHIVE", str(tmp_path))
+    monkeypatch.setenv("W5_OBSERVER_ALLOWED_SIGNERS", str(proof.allowed_signers))
+    reads = []
+    conn = Mock()
+
+    def read(conn, expected, sha):
+        reads.append((expected, sha))
+        return raw, sealed
+
+    monkeypatch.setattr("evaluation.pilot.w5_sealed_scorer.scoring_inputs", read)
+    wrong_trust = tmp_path / "other-signers"
+    wrong_trust.write_text("")
+    monkeypatch.setenv("W5_OBSERVER_ALLOWED_SIGNERS", str(wrong_trust))
+    with pytest.raises(ValueError, match="signature"):
+        score_from_custody(conn, binding, commitment)
+    monkeypatch.setenv("W5_OBSERVER_ALLOWED_SIGNERS", str(proof.allowed_signers))
+    with pytest.raises(ValueError, match="binding"):
+        score_from_custody(conn, replace(binding, edition="other"), commitment)
+    assert not reads
+    assert score_from_custody(conn, binding, commitment)["execution_audit_sha256"] == sha256(proof.payload).hexdigest()
+    assert reads == [(binding, commitment)]
+    with pytest.raises(ValueError, match="required"):
+        score_committed_payloads(raw, sealed, binding, commitment)
+    with pytest.raises(ValueError, match="signature"):
+        score_committed_payloads(
+            raw, sealed, binding, commitment, execution=replace(proof, payload=proof.payload + b" ")
+        )
+    with pytest.raises(ValueError, match="binding"):
+        score_committed_payloads(raw + b" ", sealed, binding, sha256(raw + b" ").hexdigest(), execution=proof)
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "missing_slot",
+        "wrong_predicate",
+        "wrong_scope",
+        "wrong_principal",
+        "confidence",
+        "overlap",
+        "holm",
+        "refute",
+        "lifetime",
+        "replay",
+        "null",
+        "permutation",
+        "negative",
+        "dependence",
+    ],
+)
+def test_signed_qualification_and_controls_must_match_observed_target(scored, defect, p_inputs):
+    binding, rows, sealed = p_inputs
+    arms = invented_observations(binding)
+    slot = arms[0]["slots"][0]
+    verify = slot["verification"]
+    controls = slot["controls"]
+    if defect == "missing_slot":
+        arms[0]["slots"] = []
+    elif defect == "wrong_predicate":
+        slot["target"]["predicate"]["scope"] = "other"
+    elif defect in ("wrong_scope", "wrong_principal"):
+        controls[1]["target"] = dict(slot["target"], **{defect.removeprefix("wrong_"): "other"})
+    elif defect == "confidence":
+        verify["confidence_lower"] = 0.89
+    elif defect == "overlap":
+        verify["held_out"] = verify["discovery"]
+    elif defect == "holm":
+        verify["per_look_holm"]["effect"] = "failed"
+    elif defect == "refute":
+        controls[2]["cycle"] = 1
+    elif defect == "replay":
+        controls[2]["transcript_sha256"] = controls[1]["transcript_sha256"]
+    else:
+        index = {"lifetime": 8, "null": 5, "permutation": 6, "negative": 7, "dependence": 9}[defect]
+        controls[index]["effect"] = "failed"
+    with pytest.raises(ValueError):
+        scored(binding, rows, sealed, arms)
+
+
+@pytest.mark.parametrize(
+    "defect", ["missing", "cycle", "scope", "target", "lift", "recurrence", "outputs", "paired_probe"]
+)
+def test_signed_dissent_and_each_scheduler_cycle_must_match(scored, defect, u_inputs):
+    binding, rows, sealed = u_inputs
+    arms = invented_observations(binding)
+    a = next(a for a in arms if a["arm"] == "X-nosticky")
+    correction = a["correction"]
+    if defect == "missing":
+        correction.pop()
+    elif defect == "cycle":
+        correction[3]["cycle"] = 1
+    elif defect == "scope":
+        correction[3]["target"] = dict(correction[3]["target"], scope="/other/")
+    elif defect == "target":
+        correction[4]["result_target"]["artifact"] = correction[0]["target"]["artifact"]
+    elif defect == "lift":
+        correction[4]["evidence_ids"] = ["new-lift"]
+    elif defect == "recurrence":
+        correction[5].update(effect="suppressed", result_target=None)
+    elif defect == "outputs":
+        a["observed_outputs_sha256"] = "2" * 64
+    else:
+        other = dict(condition="other", outcome="B", scope="C")
+        for r in correction:
+            r["target"]["predicate"] = other
+            if r.get("result_target"):
+                r["result_target"]["predicate"] = other
+    with pytest.raises(ValueError):
+        scored(binding, rows, sealed, arms)

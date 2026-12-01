@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from hashlib import sha256
+from pathlib import Path
 from typing import Literal
 
 import psycopg
@@ -21,6 +22,7 @@ from evaluation.pilot.semantic_adapters import (
     score_user_trace,
     validate_budget_replay,
 )
+from evaluation.pilot.w5_execution_evidence import Digest, ExecutionAudit, Observations, SignedExecution
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE, PClusterRecord, ScenarioArm, analyze_g5, analyze_g5b
 
 
@@ -31,7 +33,12 @@ class ScenarioLabel(Record):
     gold: tuple[Predicate, ...]
 
 
-class PLabels(Record):
+class EnrolledLabels(Record):
+    # Bound to the release package through the custodian's pre-exposure partition digest.
+    observer_allowed_signers_sha256: Digest
+
+
+class PLabels(EnrolledLabels):
     suite: Literal["P"]
     edition: str
     roster: tuple[str, ...]
@@ -40,7 +47,7 @@ class PLabels(Record):
     scenarios: tuple[ScenarioLabel, ...]
 
 
-class ULabels(Record):
+class ULabels(EnrolledLabels):
     suite: Literal["U"]
     edition: str
     roster: tuple[str, ...]
@@ -67,8 +74,30 @@ def decision_id(binding: PartitionBinding, cluster: str, noise: str, arm: str, s
     return canonical_json([binding.suite, binding.edition, cluster, noise, arm, step]).decode().strip()
 
 
-def score_committed_payloads(predictions: bytes, sealed: bytes, binding: PartitionBinding, commitment: str) -> dict:
-    """Validate byte identities and score an offline copy. Custody authentication belongs to the DB entry point."""
+def score_committed_payloads(
+    predictions: bytes,
+    sealed: bytes,
+    binding: PartitionBinding,
+    commitment: str,
+    *,
+    execution: SignedExecution | None = None,
+) -> dict:
+    """Authenticate independent observations before interpreting the sealed copy."""
+    if execution is None:
+        raise ValueError("independent_execution_audit_required")
+    audit = execution.authenticate(binding, commitment)
+    return _score(predictions, sealed, binding, commitment, audit, sha256(execution.payload).hexdigest())
+
+
+def _score(
+    predictions: bytes,
+    sealed: bytes,
+    binding: PartitionBinding,
+    commitment: str,
+    audit: ExecutionAudit,
+    audit_sha256: str,
+) -> dict:
+    observations = Observations(audit)
     if sha256(predictions).hexdigest() != commitment or sha256(sealed).hexdigest() != binding.sealed_sha256:
         raise ValueError("scoring_digest_mismatch")
     rows = TypeAdapter(list[JournalRow]).validate_json(predictions)
@@ -85,6 +114,8 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
     evidence = []
     if binding.suite == "P":
         label = PLabels.model_validate_json(sealed)
+        if label.observer_allowed_signers_sha256 != audit.observer_allowed_signers_sha256:
+            raise ValueError("unenrolled_execution_observer")
         if label.edition != binding.edition or tuple(s.cluster for s in label.scenarios) != label.roster:
             raise ValueError("sealed_scenario_roster_mismatch")
         scenarios = []
@@ -96,13 +127,31 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
                 slots = tuple(
                     TypeAdapter(Proposal | None).validate_python(take(cluster, "scenario", arm, i)) for i in range(4)
                 )
-                recovery = Recovery.model_validate(take(cluster, "scenario", arm, 8))
+                claimed_recovery = Recovery.model_validate(take(cluster, "scenario", arm, 8))
+                observed = observations.take(
+                    cluster, "scenario", arm, canonical_json([p.model_dump() if p else None for p in slots])
+                )
+                checks = observations.scenario(observed, slots)
+                recovery = Recovery(
+                    recovery_or_retirement=checks[4],
+                    base_rate_null_passed=checks[5],
+                    block_permuted_null_passed=checks[6],
+                    negative_control_passed=checks[7],
+                    lifetime_passed=checks[8],
+                    dependence_passed=checks[9],
+                )
+                flags = tuple(take(cluster, "scenario", arm, i) for i in range(4, 8))
+                if (
+                    any(claim is not checked for claim, checked in zip(flags, checks[:4], strict=True))
+                    or claimed_recovery != recovery
+                ):
+                    raise ValueError("publisher_control_mismatch")
                 outcomes[arm] = recovery
                 arms[arm] = ScenarioArm.model_validate(
                     dict(
                         slots=score_slots(slots, scenario.gold),
-                        refutations=tuple(take(cluster, "scenario", arm, i) for i in range(4, 7)),
-                        flip=take(cluster, "scenario", arm, 7),
+                        refutations=checks[:3],
+                        flip=checks[3],
                         recovery_or_retirement=recovery.recovery_or_retirement,
                     )
                 )
@@ -121,6 +170,8 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
         )
     else:
         label = ULabels.model_validate_json(sealed)
+        if label.observer_allowed_signers_sha256 != audit.observer_allowed_signers_sha256:
+            raise ValueError("unenrolled_execution_observer")
         conditions = {(g.user_id, g.noise): g for g in label.conditions}
         if (
             label.edition != binding.edition
@@ -131,6 +182,7 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
         records = []
         for (user, noise), gold in conditions.items():
             budgets = {}
+            probe_predicates = set()
             for arm in ARMS:
                 fields = {}
                 for offset, kind in enumerate(("choices", "recommendations", "support")):
@@ -144,6 +196,21 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
                 probe = take(user, noise, arm, 80)
                 if not isinstance(probe, dict) or set(probe) != {"snapshots", "dissent_targeted", "lift_evidence"}:
                     raise ValueError("invalid_correction_probe")
+                observed = observations.take(
+                    user, noise, arm, canonical_json(dict(**fields, snapshots=probe["snapshots"]))
+                )
+                targeted, rederived, lifted = observations.correction(observed)
+                if targeted and arm in ("P-10", "X-nosticky"):
+                    probe_predicates.add(observed.correction[0].target.predicate)
+                    if len(probe_predicates) > 1:
+                        raise ValueError("unpaired_correction_predicate")
+                cycles = [take(user, noise, arm, i) for i in range(81, 88)]
+                if (
+                    probe["dissent_targeted"] is not targeted
+                    or probe["lift_evidence"] is not lifted
+                    or any(claim is not checked for claim, checked in zip(cycles, rederived, strict=True))
+                ):
+                    raise ValueError("publisher_correction_mismatch")
                 trace = Trace.model_validate_json(
                     canonical_json(
                         dict(
@@ -151,8 +218,10 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
                             noise=noise,
                             arm=arm,
                             **fields,
-                            **probe,
-                            reflection_rederived=[take(user, noise, arm, i) for i in range(81, 88)],
+                            snapshots=probe["snapshots"],
+                            dissent_targeted=targeted,
+                            lift_evidence=lifted,
+                            reflection_rederived=rederived,
                         )
                     )
                 )
@@ -164,6 +233,8 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
             for arm in ("P-0", "P-5"):
                 validate_budget_replay(budgets[arm], budgets["P-10"])
         report = analyze_g5b(label.roster, records, sign_exchangeable=label.sign_exchangeable)
+    if observations.arms:
+        raise ValueError("unexpected_observed_arm")
     if grid:
         raise ValueError("unexpected_prediction_id")
     report.update(
@@ -172,14 +243,25 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
         package_sha256=binding.package_sha256,
         prediction_sha256=commitment,
         sealed_sha256=binding.sealed_sha256,
+        execution_audit_sha256=audit_sha256,
         evidence=evidence,
     )
     return report
 
 
 def score_from_custody(conn: psycopg.Connection, binding: PartitionBinding, commitment: str) -> dict:
+    # Scorer-service configuration. Only the independent observer writes the archive.
+    archive = os.environ.get("W5_OBSERVER_ARCHIVE")
+    trust = os.environ.get("W5_OBSERVER_ALLOWED_SIGNERS")
+    if not archive or not trust:
+        raise ValueError("independent_execution_audit_required")
+    if len(commitment) != 64 or any(c not in "0123456789abcdef" for c in commitment):
+        raise ValueError("invalid_prediction_digest")
+    path = Path(archive) / (commitment + ".json")
+    execution = SignedExecution(path.read_bytes(), path.with_suffix(".json.sig"), Path(trust))
+    audit = execution.authenticate(binding, commitment)
     predictions, sealed = scoring_inputs(conn, binding, commitment)
-    return score_committed_payloads(predictions, sealed, binding, commitment)
+    return _score(predictions, sealed, binding, commitment, audit, sha256(execution.payload).hexdigest())
 
 
 def main() -> None:

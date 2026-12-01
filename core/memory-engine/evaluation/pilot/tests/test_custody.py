@@ -13,13 +13,18 @@ from psycopg import sql
 from psycopg.errors import InsufficientPrivilege, RaiseException, UniqueViolation
 
 from evaluation.pilot.custody import PartitionBinding, run_publisher, scoring_inputs
-from evaluation.pilot.tests.test_w5_sealed_scorer import p_inputs
+from evaluation.pilot.tests.test_w5_sealed_scorer import observer_trust, p_inputs, signer  # noqa: F401
 from evaluation.pilot.w5_sealed_scorer import score_from_custody
 from tests.integration.schema import engine_database
 
 
 @pytest.mark.integration
-async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> None:
+async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
+    p_inputs,  # noqa: F811
+    signer,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+) -> None:
     public, gold = b"invented visible event", b"invented sealed label"
     binding = PartitionBinding("U", "synthetic", "0" * 64, sha256(public).hexdigest(), sha256(gold).hexdigest())
     schema = (Path(__file__).parents[1] / "w5_custody.sql").read_text()
@@ -158,7 +163,7 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                     assert reader.execute(
                         "SELECT count(*) FROM w5_pilot.scoring_input WHERE edition='interrupted'"
                     ).fetchone() == (0,)
-                    bound, rows, labels = p_inputs()
+                    bound, rows, labels = p_inputs
                     ids = [row["id"] for row in rows]
                     roster_digest = sha256("".join(f"{len(key.encode())}:{key}" for key in ids).encode()).digest()
                     owner.execute(
@@ -169,6 +174,9 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                     with owner.cursor() as cur:
                         cur.executemany("INSERT INTO w5_pilot.slot VALUES ('P','scored',%s,%s)", enumerate(ids, 1))
                     committed = run_publisher(writer, bound, lambda _: rows)
+                    proof = signer(bound, rows, commitment=committed)
+                    monkeypatch.setenv("W5_OBSERVER_ARCHIVE", str(tmp_path))
+                    monkeypatch.setenv("W5_OBSERVER_ALLOWED_SIGNERS", str(proof.allowed_signers))
                     scored = score_from_custody(reader, bound, committed)
                     assert scored["evidence"][0]["proposed"]["slots"][0] == "verified_true"
                     assert scored["prediction_sha256"] == committed and scored["decision"]["status"] == "adverse"
