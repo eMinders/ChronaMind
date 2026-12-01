@@ -530,7 +530,11 @@ collision). The association degree cap returns `resource_limit`. A concurrent tr
 coverage, evidence generation, counter-search basis, refutation attempts, CP-bound confidence and method, expiry,
 verification split metadata, derived staleness, and readable lineage ids. `deletion_epoch` is the caller's committed
 deletion watermark read in the same SQL statement as the ledger counts. It starts at zero. Reflection workers compare
-it with their queued observation before acting. For procedures the operation also returns outcome
+it with their queued observation before acting. For scheduled `infer`, `verify` and `refute`, the in-process worker
+also sets `CallerContext.expected_deletion_epoch` on the write. The handler acquires the same transaction lock as
+principal deletion and checks the queued epoch in a fresh READ COMMITTED snapshot before writing. A mismatch returns
+`stale_deletion_epoch` as the static detail (`rejected` for `infer`, `precondition_failed` for `verify` and `refute`).
+For procedures the operation also returns outcome
 statistics. Item **content** is never returned. Each identifier is limited to rows visible to the caller through the
 same RLS boundary used by the public read path. **`cost(ctx, window) → CostReport`** returns per-stage latency
 (`latency_ms`), candidate counts

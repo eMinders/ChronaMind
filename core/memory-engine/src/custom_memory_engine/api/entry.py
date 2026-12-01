@@ -43,6 +43,7 @@ from custom_memory_engine.api.contract import (
     authorize,
 )
 from custom_memory_engine.api.refine import ResultSnapshot, ResultStore
+from custom_memory_engine.deletion.closure import DeletionPolicyError
 from custom_memory_engine.engine.channels import opens_contradiction
 from custom_memory_engine.engine.cost import CostStore
 from custom_memory_engine.model.association import ASSOCIATION_TYPES
@@ -124,6 +125,12 @@ class CallerContext:
     admin: bool
     write_scope: str
     read_set: ReadSet
+    expected_deletion_epoch: int | None = None
+
+    def __post_init__(self) -> None:
+        epoch = self.expected_deletion_epoch
+        if epoch is not None and (type(epoch) is not int or not 0 <= epoch <= 2**63 - 1):
+            raise EntryError("validation_error", "invalid_expected_deletion_epoch")
 
     @classmethod
     def from_credential(cls, credential: Credential, *, write_scope: str, read_set: ReadSet) -> CallerContext:
@@ -592,6 +599,16 @@ class Engine:
     @staticmethod
     def _map(spec: Operation, error: Exception) -> EntryError:
         """Translate any other exception to a static code. The exception's message is never carried."""
+        if (
+            isinstance(error, DeletionPolicyError)
+            and spec.name in {"infer", "verify", "refute"}
+            and error.code
+            in {
+                "stale_deletion_epoch",
+                "epoch_fence_read_committed_required",
+            }
+        ):
+            return EntryError("rejected" if spec.name == "infer" else "precondition_failed", error.code)
         if isinstance(error, InsufficientPrivilege | ContractError):
             return EntryError("forbidden")
         if isinstance(error, SerializationFailure | DeadlockDetected) and "retryable_conflict" in spec.errors:

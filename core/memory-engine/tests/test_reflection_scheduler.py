@@ -20,7 +20,7 @@ from chronamind_cognition.scheduler import (
     Trigger,
     run_reflection,
 )
-from custom_memory_engine.api.entry import Call, CallerContext, Engine
+from custom_memory_engine.api.entry import Call, CallerContext, Engine, EntryError
 from evaluation.stats.scheduler import lifetime_failure_upper
 from tests.test_api_entry import KNOWN, Methods, Resolver, ctx
 
@@ -90,6 +90,13 @@ async def test_unavailable_queue_cannot_dispatch_a_job(tmp_path: Path) -> None:
     assert await run_reflection(queue, engine, ALICE, clock=lambda: 0, dispatch=dispatch) == "queue_failure"
 
 
+@pytest.mark.parametrize("invalid", [-1, True, 0.5, "1", 2**63])
+def test_a_fence_requires_a_nonnegative_bigint(invalid: object) -> None:
+    with pytest.raises(EntryError) as exc:
+        replace(ALICE, expected_deletion_epoch=invalid)  # type: ignore[arg-type]
+    assert (exc.value.code, exc.value.detail) == ("validation_error", "invalid_expected_deletion_epoch")
+
+
 @pytest.mark.parametrize("n", [1, 5, 128])
 def test_every_block_count_uses_the_declared_lifetime_limit(n: int) -> None:
     for failed in range(n + 1):
@@ -119,6 +126,8 @@ def test_every_block_count_uses_the_declared_lifetime_limit(n: int) -> None:
         ("explicit", "malformed", "invalid"),
         ("explicit", "underpowered", "suppressed"),
         ("explicit", "enough_blocks", "completed"),
+        ("explicit", "infer", "completed"),
+        ("explicit", "refute", "completed"),
         ("explicit", "call_budget", "suppressed"),
         ("explicit", "wrong_caller", "suppressed"),
         ("explicit", "bad_dispatch", "invalid"),
@@ -137,7 +146,10 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
 
     async def handler(call: Call) -> object:
         calls.append(call.operation.name)
-        assert call.ctx is ALICE
+        if call.operation.name in {"infer", "verify", "refute"}:
+            assert call.ctx == replace(ALICE, expected_deletion_epoch=target.deletion_epoch)
+        else:
+            assert call.ctx is ALICE
         if call.operation.name == "constraints":
             assert call.arguments == {"include_lifted": False}
             binding = dict(
@@ -169,7 +181,7 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
     engine = Engine(
         resolver=Resolver(KNOWN),
         methods=Methods(),
-        handlers={op: handler for op in ("constraints", "get", "stats", "verify")},
+        handlers={op: handler for op in ("constraints", "get", "stats", "infer", "verify", "refute")},
     )
 
     async def dispatch(
@@ -179,6 +191,23 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
         if scenario in {"underpowered", "enough_blocks"}:
             await public.call(
                 caller, "verify", {"artifact_id": target.artifact_id, "verification": {"outcome": "verified"}}
+            )
+        if scenario == "infer":
+            await public.call(
+                caller,
+                "infer",
+                {
+                    "scope": caller.write_scope,
+                    "idempotency_key": look.idempotency_key,
+                    "sources": [target.artifact_id],
+                    "method": {"id": "m", "version": "1", "params_hash": "hash"},
+                },
+            )
+        if scenario == "refute":
+            await public.call(
+                replace(caller, expected_deletion_epoch=target.deletion_epoch),
+                "refute",
+                {"artifact_id": target.artifact_id, "counter_evidence": [{"type": "turn", "ref": "t"}]},
             )
         if scenario == "call_budget":
             for _ in range(LIMITS.calls_per_attempt):

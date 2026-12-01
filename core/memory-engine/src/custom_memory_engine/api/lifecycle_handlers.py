@@ -37,7 +37,7 @@ from custom_memory_engine.api.entry import Call, Engine, EntryError
 from custom_memory_engine.api.handlers import Handlers
 from custom_memory_engine.api.runtime import Receipt, new_id, now
 from custom_memory_engine.clock import allocate_clock
-from custom_memory_engine.deletion.closure import current_deletion_epoch
+from custom_memory_engine.deletion.closure import current_deletion_epoch, guard_verification_commit
 from custom_memory_engine.engine.artifact_provenance import record_artifact_provenance
 from custom_memory_engine.engine.transactions import archive_version
 from custom_memory_engine.engine.verification import (
@@ -128,6 +128,10 @@ class LifecycleHandlers:
         reason = _reason(call)
         refs = _counter_evidence(call)
         async with self.runtime.session(user) as connection:
+            if call.ctx.expected_deletion_epoch is not None:
+                await guard_verification_commit(
+                    connection, user, call.ctx.expected_deletion_epoch, schema_name=self.runtime.schema_name
+                )
             _, lifecycle, _ = await self.own_version(connection, user, artifact_id)
             if lifecycle == "retired":
                 raise EntryError("precondition_failed", "already_retired")
@@ -286,7 +290,9 @@ class LifecycleHandlers:
             _, lifecycle, _ = await self.own_version(connection, user, artifact_id)
             if lifecycle != "inferred":
                 raise EntryError("precondition_failed", "artifact_not_inferable")
-            epoch = await current_deletion_epoch(connection, user, schema_name=self.runtime.schema_name)
+            epoch = call.ctx.expected_deletion_epoch
+            if epoch is None:
+                epoch = await current_deletion_epoch(connection, user, schema_name=self.runtime.schema_name)
             try:
                 await record_verification(
                     connection,

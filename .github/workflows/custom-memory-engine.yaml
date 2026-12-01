@@ -164,6 +164,7 @@ jobs:
           tests/integration/test_cognition_candidates_db.py
           tests/integration/test_facet_ledger_db.py
           tests/integration/test_reflection_scheduler_db.py
+          tests/integration/test_scheduled_deletion_fence_db.py
           tests/integration/test_slow_lane_concurrency_db.py
           tests/integration/test_concurrency_and_hnsw.py
           tests/integration/test_lifecycle_transitions.py

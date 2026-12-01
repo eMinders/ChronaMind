@@ -41,6 +41,7 @@ from psycopg.types.json import Jsonb
 
 from custom_memory_engine.api.entry import Call, Engine, EntryError, Handler
 from custom_memory_engine.api.runtime import Receipt, Rejected, Runtime, new_id, now, remember, replayed
+from custom_memory_engine.deletion.closure import guard_verification_commit
 from custom_memory_engine.engine.abstraction_ledger import LedgerError, derive_ledger
 from custom_memory_engine.engine.admission import (
     AdmissionError,
@@ -157,6 +158,10 @@ class InferHandlers:
             _sources(call.arguments.get("sources")),
         )
         async with self.runtime.session(user) as connection:
+            if call.ctx.expected_deletion_epoch is not None:
+                await guard_verification_commit(
+                    connection, user, call.ctx.expected_deletion_epoch, schema_name=self.runtime.schema_name
+                )
             if (found := await replayed(self.runtime, connection, user, "infer", key)) is not None:
                 return await self._receipt(connection, user, found)
             if not await self._all_own(connection, user, sources, read_set=call.ctx.read_set):

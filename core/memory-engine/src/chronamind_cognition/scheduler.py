@@ -15,7 +15,7 @@ import re
 import sqlite3
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -85,12 +85,16 @@ class _AttemptEngine:
         self.ctx = ctx
         self.remaining = budget
         self.look = look
+        self.effect_ctx = replace(ctx, expected_deletion_epoch=look.target.deletion_epoch)
 
     async def call(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> object:
         if self.closed or self.clock() >= self.deadline:
             raise EntryError("precondition_failed")
-        if ctx != self.ctx:
+        effect = operation in {"infer", "verify", "refute"}
+        if ctx != self.ctx and not (effect and ctx == self.effect_ctx):
             raise EntryError("forbidden")
+        if effect and self.ctx.expected_deletion_epoch not in (None, self.look.target.deletion_epoch):
+            raise EntryError("precondition_failed")
         if self.remaining == 0:
             raise EntryError("resource_limit")
         self.remaining -= 1
@@ -119,8 +123,10 @@ class _AttemptEngine:
                 record.get("outcome") == "verified" and self.look.confidence_lower < DEFAULT_TAU_CONFIDENCE
             ):
                 raise EntryError("precondition_failed")
-        if operation in {"infer", "verify", "refute"} and await _preflight(self, ctx, self.look) != "dispatch":
-            raise EntryError("precondition_failed")
+        if effect:
+            if await _preflight(self, self.ctx, self.look) != "dispatch":
+                raise EntryError("precondition_failed")
+            ctx = self.effect_ctx
         if self.closed or self.clock() >= self.deadline:
             raise EntryError("precondition_failed")
         return await self._engine.call(ctx, operation, arguments)
@@ -140,7 +146,7 @@ class ReflectionTarget:
             for v in (self.artifact_id, self.method_family, self.predicate_key)
         ):
             raise ValueError("invalid_reflection_target")
-        if any(type(v) is not int or v < 0 for v in (self.deletion_epoch, self.evidence_generation)):
+        if any(type(v) is not int or not 0 <= v <= 2**63 - 1 for v in (self.deletion_epoch, self.evidence_generation)):
             raise ValueError("invalid_reflection_generation")
 
 
