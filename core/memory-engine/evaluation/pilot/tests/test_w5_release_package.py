@@ -46,7 +46,7 @@ def _sign(data: bytes, private: str, destination: Path) -> None:
     source.unlink()
 
 
-def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
+def _package(root: Path, *, wrong_blob: bool = False, expired: bool = False) -> tuple[Path, Path, ReleasePayload]:
     now = datetime.now(UTC).replace(microsecond=0)
     repository = root / "repo"
     repository.mkdir()
@@ -68,7 +68,12 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
     for artifact in artifacts.values():
         git("tag", artifact["tag"])
     (trust_root / "artifact_paths.json").write_bytes(canonical_json(paths))
+    if wrong_blob:
+        replacement = b"invented replacement"
+        (repository / paths["protocol"]).write_bytes(replacement)
+        artifacts["protocol"]["sha256"] = sha256(replacement).hexdigest()
     custodian, custody_key = _key(trust_root, "custodian")
+    opens = now - timedelta(days=1) if expired else now
 
     def evidence(suite: str) -> dict:
         public = sha256(f"invented public partition {suite}".encode()).hexdigest()
@@ -101,6 +106,7 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
             {
                 **artifacts,
                 "immutable_revision": git("rev-parse", "HEAD"),
+                "artifact_paths_sha256": sha256(canonical_json(paths)).hexdigest(),
                 "provider": "pinned-provider",
                 "endpoints": ["https://provider.example/v1"],
                 "custody_authority": "https://custody.example/",
@@ -113,7 +119,10 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
                         "grid_sha256": "7" * 64,
                         "publisher_login": "publisher_p",
                         "scorer_login": "scorer_p",
-                        "window": {"opens_at": now.isoformat(), "closes_at": (now + timedelta(hours=2)).isoformat()},
+                        "window": {
+                            "opens_at": opens.isoformat(),
+                            "closes_at": (opens + timedelta(hours=2)).isoformat(),
+                        },
                     },
                     {
                         "suite": "U",
@@ -123,7 +132,10 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
                         "grid_sha256": "a" * 64,
                         "publisher_login": "publisher_u",
                         "scorer_login": "scorer_u",
-                        "window": {"opens_at": now.isoformat(), "closes_at": (now + timedelta(hours=2)).isoformat()},
+                        "window": {
+                            "opens_at": opens.isoformat(),
+                            "closes_at": (opens + timedelta(hours=2)).isoformat(),
+                        },
                     },
                 ],
             }
@@ -265,14 +277,25 @@ def test_rejects_substituted_evidence(tmp_path: Path, evidence: str) -> None:
         verify_release_package(metadata, trust_root, tmp_path / "repo")
 
 
+def test_rejects_owner_authorization_after_execution_window(tmp_path: Path) -> None:
+    metadata, trust, _ = _package(tmp_path, expired=True)
+    with pytest.raises(ValueError, match="authorization_outside_execution_window"):
+        verify_release_package(metadata, trust, tmp_path / "repo")
+
+
 def test_checks_committed_blob_even_if_working_file_matches(tmp_path: Path) -> None:
+    metadata, trust, _ = _package(tmp_path, wrong_blob=True)
+    with pytest.raises(ValueError, match="release_artifact_digest_mismatch"):
+        verify_release_package(metadata, trust, tmp_path / "repo")
+
+
+def test_rejects_unsigned_change_to_artifact_paths(tmp_path: Path) -> None:
     metadata, trust, _ = _package(tmp_path)
     repo = tmp_path / "repo"
     paths = json.loads((trust / "artifact_paths.json").read_text())
     paths["protocol"], paths["freeze"] = paths["freeze"], paths["protocol"]
     (trust / "artifact_paths.json").write_bytes(canonical_json(paths))
-    (repo / "freeze.txt").write_bytes((repo / "protocol.txt").read_bytes())
-    with pytest.raises(ValueError, match="release_artifact_digest_mismatch"):
+    with pytest.raises(ValueError, match="release_artifact_paths_digest_mismatch"):
         verify_release_package(metadata, trust, repo)
 
 

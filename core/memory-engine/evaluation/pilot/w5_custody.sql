@@ -117,7 +117,8 @@ BEGIN
     SELECT t, s.ordinal, g.decision FROM jsonb_array_elements(rows_json) WITH ORDINALITY g(decision, idx)
     JOIN w5_pilot.slot s ON s.suite = a.suite AND s.edition = a.edition AND s.ordinal = first_slot + g.idx - 1
     WHERE s.ordinal BETWEEN first_slot AND first_slot + jsonb_array_length(rows_json) - 1
-      AND jsonb_typeof(g.decision->'id') = 'string' AND s.decision_id = g.decision->>'id' AND g.decision ? 'decision';
+      AND jsonb_typeof(g.decision->'id') = 'string' AND s.decision_id = g.decision->>'id' AND g.decision ? 'decision'
+      AND g.decision = jsonb_build_object('id', g.decision->'id', 'decision', g.decision->'decision');
     GET DIAGNOSTICS inserted = ROW_COUNT;
     IF inserted <> jsonb_array_length(rows_json) THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
 END $$;

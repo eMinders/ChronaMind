@@ -72,6 +72,11 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                             )
                         with pytest.raises(ValueError, match="unavailable"):
                             scoring_inputs(reader, binding, "0" * 64)
+                        with pytest.raises(RaiseException, match="grid_mismatch"):
+                            writer.execute(
+                                "SELECT w5_pilot.append_rows(%s,1,%s::jsonb)",
+                                (*token, '[{"id":"first","decision":null,"extra":true}]'),
+                            )
                         return [{"id": "first", "decision": None}]
 
                     digest = run_publisher(writer, binding, predict)

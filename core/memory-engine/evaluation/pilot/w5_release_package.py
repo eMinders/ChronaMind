@@ -121,6 +121,7 @@ class ReleasePayload(Record):
     freeze: TaggedArtifact
     config: TaggedArtifact
     scorer: TaggedArtifact
+    artifact_paths_sha256: str = Field(pattern=_SHA256)
     immutable_revision: str = Field(pattern=_REVISION)
     provider: str = Field(min_length=1)
     endpoints: tuple[str, ...] = Field(min_length=1)
@@ -315,7 +316,10 @@ def _git(repository: Path, *args: str) -> bytes:
 
 
 def _verify_artifacts(payload: ReleasePayload, repository: Path, trust_root: Path) -> None:
-    paths = ArtifactPaths.model_validate_json(_safe_path(trust_root, "artifact_paths.json").read_bytes())
+    raw_paths = _safe_path(trust_root, "artifact_paths.json").read_bytes()
+    if _hash(raw_paths) != payload.artifact_paths_sha256:
+        raise ValueError("release_artifact_paths_digest_mismatch")
+    paths = ArtifactPaths.model_validate_json(raw_paths)
     if Path(_git(repository, "rev-parse", "--show-toplevel").decode().rstrip("\n")) != repository.resolve():
         raise ValueError("release_repository_root_required")
     revision = payload.immutable_revision
@@ -412,6 +416,8 @@ def verify_release_package(metadata_path: Path, trust_root: Path, repository: Pa
         if authorization.authorized_at <= reviewer_time or authorization.authorized_at > datetime.now(UTC):
             raise ValueError("owner_authorization_must_be_later")
         suite = next(item for item in metadata.payload.suites if item.suite == authorization.suite)
+        if authorization.authorized_at >= suite.window.closes_at:
+            raise ValueError("authorization_outside_execution_window")
         if authorization.operator_login != suite.publisher_login:
             raise ValueError("operator_must_match_publisher_login")
         trust = _safe_path(trust_root, authorization.trust_path)
