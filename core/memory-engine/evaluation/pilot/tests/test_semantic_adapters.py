@@ -92,3 +92,5 @@ def test_missing_execution_or_incomplete_sealed_rubric_blocks_scoring() -> None:
         score_user_trace(trace, gold.model_copy(update={"stale_options": {}}))
     with pytest.raises(ValueError, match="identity"):
         score_user_trace(trace, gold.model_copy(update={"user_id": "other"}))
+    with pytest.raises(ValueError, match="snapshot_horizon"):
+        score_user_trace(trace.model_copy(update={"snapshots": ()}), gold)

@@ -163,8 +163,12 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
     if set(gold.stale_options) != set(range(20, 80)) or any(not v for v in gold.required_precedents.values()):
         raise ValueError("incomplete_gold")
     times = [s.time_point for s in trace.snapshots]
+    truth_times = [s.time_point for s in gold.preferences.snapshots]
     if (
-        times != sorted(set(times))
+        not times
+        or times[0] > truth_times[0]
+        or truth_times != sorted(set(truth_times))
+        or times != sorted(set(times))
         or any(t > 87 for t in times)
         or any(s.time_point > 87 for s in gold.preferences.snapshots)
     ):
