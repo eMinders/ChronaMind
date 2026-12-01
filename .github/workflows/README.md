@@ -13,15 +13,11 @@
 
 | Job | Gates |
 |---|---|
-| `static` | Ruff on engine code and selected evaluation packages, Pyright on `src`, engine source identity, frozen document checks, statistics, unsigned historical development review and plan references/coverage. |
-| `verify` | Channel integrity and explicitly named PostgreSQL integration tests on invented inputs, followed by the bitemporal SQL assertions. |
-| `default-install` | Selected unit tests and synthetic release preflight on the default install. |
-| `deploy-smoke` | Systemd unit verification, an invented Docker context inclusion/exclusion test, worker image build and runtime checks against disposable PostgreSQL, and Compose healthcheck. |
-| `dual-profile` | Both profiles on one migrated database, including cross-profile and restricted-role isolation on invented rows. |
-
-From `core/memory-engine` run `uv run --no-sync bash scripts/check_pre_w6.sh` in the synced engine environment. The script stages named Python source files in a temporary directory, runs the in-memory W5 design arithmetic and exercises the durable claim, crash, partition and scoring controls on temporary invented editions. It prints the design JSON digest and pytest results. It accepts no dataset or execution arguments. Both safe engine workflows run this command.
-
-The manual `custom-memory-engine-restricted.yaml` workflow holds the full-suite jobs behind a constant false output. Its historical split, cohort, and whole-tree verification remain withheld. Passing the synthetic preflight supplies engineering evidence only. The independent eligibility, freeze and execution decisions for each suite remain open.
+| `static` | `ruff check`, `ruff format --check`, `pyright` (including `apps/api/scripts/`); frozen research record (`md5sum -c validation/document_hashes.txt`), mechanical checks, Clopper–Pearson bounds, `apps/api/scripts/check_statistics.py`, G-TS split gate (`apps/api/scripts/check_test_split_gate.py`), plan references (`check_plan_refs.py`), status registry (`audit_status.py --check`), architecture ownership (`plan_coverage.py --check`) |
+| `verify` | Full CI-scope `pytest -n auto` with work stealing: one disposable database per xdist worker (`conftest.py`, #167) and a private clone of a runner-migrated template per database test (`apps/api/tests/integration/schema.py`), on a PostgreSQL service with durability switched off (throwaway data) plus FalkorDB and prepared model assets: PostgreSQL integration, restricted-role RLS, cross-tenant, migration, bitemporal, deletion and API-contract tests; `validation/bitemporal_checks.sql` |
+| `default-install` | `pytest` on the default install with no optional extras |
+| `deploy-smoke` | Executes `deploy/` (`deploy/ci_smoke.sh`): `systemd-analyze verify` on every unit and timer, the worker image built and run against a migrated database, its healthcheck, exit 2 on missing variables, the compose file to `healthy`, image inspection |
+| `dual-profile` | One PostgreSQL service, migrated **once** through `schema.migrate` with the applied state gated, then both profiles on that one database: the conversational adapter suite, the coding-profile suite, the cross-profile parity and isolation module (`apps/api/tests/integration/test_dual_profile_db.py`: forbidden both ways, RLS-indistinguishable, both orders, exposure 0 with its one-sided 97.5% Clopper–Pearson bound) and the restricted-role Suite I bound. Each suite clones the migrated database (`CME_TEST_PREMIGRATED_DATABASE`), so one migration invocation appears in the log |
 
 All four required engine gates (`static`, `verify`, `default-install`, `deploy-smoke`) must be green (or skipped by `changes` when no engine path changed). `dual-profile` is advisory: it reports but does not block a merge until it is added to the required checks (`core/memory-engine/PLAN/CONTRIBUTING.md` §1.2). A PR is not "CI green" because `verify` alone passed.
 

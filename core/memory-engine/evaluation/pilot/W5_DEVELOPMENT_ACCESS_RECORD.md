@@ -10,4 +10,6 @@ During accounting-recovery work a separate agent reported that a directory listi
 
 During pre-W6 feasibility preparation on 2026-12-01, the budget implementation agent reported a repository-wide search of source and Markdown that traversed benchmark directories. It read a Suite D development summary and attempted two P/U summary reads for which no files were found. The full search exposure is unknown. The agent reported excluding the results from its implementation and tests. Record that session as exposed for prospective custody and eligibility review.
 
+The pre-W6 CI agent separately reported that an initial unit run imported benchmark generator source through a type annotation. It reported no protected-input read or confirmatory execution. It moved the import behind `TYPE_CHECKING` and repeated local verification with imports from the research package blocked. Include that initial source access in the custodian's review.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.

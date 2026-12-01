@@ -25,18 +25,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.github/actions/setup-cme/
-            /core/memory-engine/.python-version
-            /core/memory-engine/pyproject.toml
-            /core/memory-engine/uv.lock
-            /core/memory-engine/src/
-            /core/memory-engine/scripts/check_pre_w6.sh
-            /core/memory-engine/evaluation/**/*.py
       - uses: ./.github/actions/setup-cme
-      - name: Run synthetic preflight
-        run: uv run --no-sync bash scripts/check_pre_w6.sh
+        with:
+          extras: baselines
+      - name: ruff check
+        run: uv run --no-sync ruff check src tests research/benchmarks evaluation scripts
+      - name: ruff format --check
+        run: uv run --no-sync ruff format --check src tests research/benchmarks evaluation scripts
+      - name: pyright
+        run: uv run --no-sync pyright
+      - name: engine source identity
+        run: uv run --no-sync python -m tests.engine_source_identity
+      - name: statistics and plan consistency
+        run: |
+          uv run --no-sync python scripts/check_statistics.py
+          python3 scripts/check_plan_refs.py
+          python3 scripts/audit_status.py --check
+          uv run --no-sync python scripts/plan_coverage.py --check
+      - name: provider-free pilot and guard tests
+        run: >-
+          uv run --no-sync pytest -q
+          evaluation/pilot
+          evaluation/harness/tests/test_guard.py
+          evaluation/harness/tests/test_guard_extended.py
+          evaluation/stats/tests
+          tests/test_ci_workflow.py
+          tests/test_pilot_measurement.py
+          tests/test_pilot_rules.py
+          tests/test_unsigned_pilot_review.py
+          tests/test_boundaries.py
 
   safe-api-and-studio:
     runs-on: ubuntu-24.04
@@ -45,14 +62,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/core/memory-engine/research/
-            !/core/memory-engine/w5-prospective/
-            !/core/memory-engine/w5-runs/
-            !/w5-prospective/
-            !/w5-runs/
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.7"

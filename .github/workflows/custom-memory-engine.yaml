@@ -42,14 +42,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: &safe-tree |
-            /*
-            !/core/memory-engine/research/
-            !/core/memory-engine/w5-prospective/
-            !/core/memory-engine/w5-runs/
-            !/w5-prospective/
-            !/w5-runs/
           fetch-depth: 0
       - id: diff
         name: Engine paths changed?
@@ -60,11 +52,14 @@ jobs:
         run: |
           # Fail open: anything other than a pull request with a computable diff runs the full gates.
           if [ "$EVENT" != "pull_request" ]; then echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if git diff --quiet --no-renames "$BASE...$HEAD" -- core/memory-engine .github; then
-            echo "engine=false" >> "$GITHUB_OUTPUT"
-          else
+          if ! changed="$(git diff --name-only "$BASE...$HEAD")"; then echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Any .github/ change counts: the engine suite also tests the CI configuration (tests/test_ci_workflow.py).
+          if grep -qE '^(core/memory-engine/|\.github/)' <<< "$changed"; then
             echo "engine=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "engine=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "changed files:"; printf '%s\n' "$changed"
 
   static:
     needs: changes
@@ -78,15 +73,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: *safe-tree
       - uses: ./.github/actions/setup-cme
+        with:
+          extras: baselines
       - name: ruff check
-        run: uv run --no-sync ruff check src tests scripts evaluation/{harness,pilot,stats,user_model} --extend-exclude "*.md"
+        run: uv run --no-sync ruff check src tests research/benchmarks evaluation scripts
       - name: ruff format --check
-        run: uv run --no-sync ruff format --check src tests scripts evaluation/{harness,pilot,stats,user_model} --extend-exclude "*.md"
+        run: uv run --no-sync ruff format --check src tests research/benchmarks evaluation scripts
       - name: pyright
-        run: uv run --no-sync pyright src
+        run: uv run --no-sync pyright
       - name: Engine source identity
         run: uv run --no-sync python -m tests.engine_source_identity
       - name: Research reference consistency
@@ -97,7 +92,10 @@ jobs:
           uv run --no-sync python scripts/check_statistics.py
           uv run --no-sync python -m evaluation.pilot.review
           python3 scripts/check_plan_refs.py
+          python3 scripts/audit_status.py --check
           uv run --no-sync python scripts/plan_coverage.py --check
+      - name: Closure evidence references
+        run: uv run --no-sync python scripts/check_evidence.py --plan-document PLAN/V2/*.md
 
   verify:
     needs: changes
@@ -105,6 +103,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12  # about 2 minutes since per-test clones (#178); a hang should fail fast
     services:
+      falkor:
+        image: falkordb/falkordb:6.0.3@sha256:a3f7f58482504f49bc1c0d703c472f73e6eb0fc421d0c31a391cc26e21753c33
+        ports: ["16389:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
       postgres:
         image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
         env:
@@ -117,6 +121,9 @@ jobs:
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       CME_TEST_DATABASE_URL: postgresql://cme_test:isolated_ci_only@localhost:5433/cme_compatibility  # pragma: allowlist secret
+      CME_BASELINE_TEST_DATABASE_URL: postgresql://cme_test:isolated_ci_only@localhost:5433/cme_compatibility  # pragma: allowlist secret
+      CME_BASELINE_TEST_FALKOR_PORT: "16389"
+      CME_BASELINE_TEST_ASSETS: /tmp/chronamind-rl031-assets
       PGPASSWORD: isolated_ci_only  # pragma: allowlist secret
     defaults:
       run:
@@ -125,9 +132,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: *safe-tree
       - uses: ./.github/actions/setup-cme
+        with:
+          extras: baselines
+      - name: Prepare immutable local model assets
+        run: uv run --no-sync python -m evaluation.baselines.assets prepare --directory "$CME_BASELINE_TEST_ASSETS"
       - name: Prepare disposable database (extensions; durability off)
         # The service container holds throwaway data only. fsync, synchronous_commit and full_page_writes are reloadable
         # settings; switching them off halves a commit- and DDL-bound suite and changes no query result.
@@ -145,10 +154,15 @@ jobs:
         # The public query cases require migrated PostgreSQL. An unset URL must fail here, not skip the cases.
         timeout-minutes: 2
         run: test -n "$CME_TEST_DATABASE_URL" && uv run --no-sync pytest -q tests/integration/test_change_channel_integrity_db.py --durations=5
-      - name: PostgreSQL tests on invented inputs
+      - name: pytest (full CI scope, PostgreSQL integration and RLS)
+        # One xdist worker per core, each with its own copy of the disposable database (conftest.py, #167). Each DB
+        # test gets a private clone of a template the production migration runner built once per worker
+        # (tests/integration/schema.py), so tests share nothing and work-stealing (pyproject addopts) balances them.
         run: >-
           uv run --no-sync pytest -q
           tests/integration/test_full_schema.py
+          evaluation/pilot/tests/test_custody.py
+          tests/integration/test_w5_public_runtime_db.py
           tests/integration/test_cognition_candidates_db.py
           tests/integration/test_cognition_pipeline_db.py
           tests/integration/test_facet_ledger_db.py
@@ -158,19 +172,19 @@ jobs:
           tests/integration/test_migration_m37_negative_control_pins_db.py
           tests/integration/test_heldout_admission_db.py
           tests/integration/test_personalization_db.py
-          --deselect=tests/integration/test_personalization_db.py::test_the_evolving_dev_choices_remain_form_only_on_both_sides_of_the_change
+          tests/integration/test_own_u_public_facet_replay_db.py
           tests/integration/test_refine_db.py
           tests/integration/test_reflection_scheduler_db.py
           tests/integration/test_scheduled_deletion_fence_db.py
           tests/integration/test_slow_lane_concurrency_db.py
           tests/integration/test_concurrency_and_hnsw.py
           tests/integration/test_lifecycle_transitions.py
+          tests/integration/test_deletion_suite_db.py
           tests/integration/test_deletion_through_cognition_db.py
           tests/test_contradiction_watcher.py
           tests/integration/test_contradiction_watcher_db.py
           tests/integration/test_tenant_integrity_db.py
           tests/integration/test_rls_isolation.py
-          --deselect=tests/integration/test_rls_isolation.py::test_suite_i_dev_probes_report_zero_cross_user_exposure_under_the_restricted_role
           tests/integration/test_api_wiring_lifecycle_db.py
           tests/integration/test_api_wiring_ingest.py
           tests/integration/test_retrieval_deletion_db.py
@@ -191,30 +205,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: *safe-tree
       - uses: ./.github/actions/setup-cme
       - name: pytest on the default install (no optional vendor/model packages)
         run: >-
           uv run --no-sync pytest -q
-          evaluation/pilot/tests/test_replacement_measurement.py
-          evaluation/stats/tests/test_arithmetic.py
-          evaluation/stats/tests/test_bootstrap.py
-          evaluation/stats/tests/test_clopper_pearson.py
-          evaluation/stats/tests/test_decisions.py
-          evaluation/stats/tests/test_evidence_integrity.py
-          evaluation/stats/tests/test_family.py
-          evaluation/stats/tests/test_h3_defined.py
-          evaluation/stats/tests/test_multiplicity.py
-          evaluation/stats/tests/test_permutation.py
-          evaluation/stats/tests/test_pooling.py
-          evaluation/stats/tests/test_rounding.py
-          evaluation/stats/tests/test_scheduler.py
-          evaluation/stats/tests/test_sparse_calibration.py
-          evaluation/stats/tests/test_temporal.py
+          evaluation/pilot
+          evaluation/harness/tests/test_guard.py
+          evaluation/harness/tests/test_guard_extended.py
+          evaluation/stats/tests
           tests/test_pilot_rules.py
           tests/test_pilot_measurement.py
           tests/test_unsigned_pilot_review.py
+          tests/test_boundaries.py
           tests/test_admission_and_dependence.py
           tests/test_cognition_candidates.py
           tests/test_relation_predicate.py
@@ -225,9 +227,9 @@ jobs:
           tests/test_facet_inference.py
           tests/test_reflection_scheduler.py
           tests/test_user_model_policies.py
+          tests/test_benchmarks_public.py
           tests/test_ci_workflow.py
-          tests/test_deploy_ci_job.py
-      - name: Pre-W6 synthetic release preflight
+      - name: Isolated pre-W6 synthetic release preflight
         run: uv run --no-sync bash scripts/check_pre_w6.sh
 
   dual-profile:
@@ -264,8 +266,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: *safe-tree
       - uses: ./.github/actions/setup-cme
       - name: Prepare disposable database (extensions; durability off)
         # Same throwaway-service preparation as `verify`: the data is disposable, so durability settings are off.
@@ -296,10 +296,9 @@ jobs:
         run: uv run --no-sync pytest -q tests/integration/test_engine_adapter_db.py
       - name: Coding suite (six fixtures through Engine.call)
         run: uv run --no-sync pytest -q tests/integration/test_coding_profile_db.py
-      - name: Restricted-role isolation on invented rows
-        run: >-
-          uv run --no-sync pytest -q -rP tests/integration/test_rls_isolation.py
-          --deselect=tests/integration/test_rls_isolation.py::test_suite_i_dev_probes_report_zero_cross_user_exposure_under_the_restricted_role
+      - name: Restricted-role isolation and Suite I exposure bound
+        # -rP prints the Suite I line: 0 exposures and its one-sided 97.5% Clopper-Pearson upper bound.
+        run: uv run --no-sync pytest -q -rP tests/integration/test_rls_isolation.py
 
   deploy-smoke:
     # #253: run the deployment artefacts instead of only reading them. The logic is deploy/ci_smoke.sh, so a local run
@@ -329,8 +328,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: *safe-tree
       - uses: ./.github/actions/setup-cme
       - name: Deploy smoke (systemd units, worker image, compose healthcheck)
         run: bash deploy/ci_smoke.sh
