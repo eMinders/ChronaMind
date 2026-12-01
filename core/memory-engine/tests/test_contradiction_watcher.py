@@ -1,15 +1,18 @@
 """Synthetic tests for the bounded contradiction watcher."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 import pytest
 
+from custom_memory_engine.api.entry import CallerContext
 from custom_memory_engine.engine.contradiction_watcher import (
     Contradiction,
     decide_contradiction,
     plan_contradictions,
     watch_contradictions,
 )
+from custom_memory_engine.scope.access import ReadSet
 
 STAMP = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -63,11 +66,14 @@ def test_planning_is_stable_bounded_and_idempotent() -> None:
 async def test_public_workflow_uses_engine_call_for_refutation_only() -> None:
     calls: list[tuple[str, dict[str, object]]] = []
 
-    async def public_call(_ctx: object, operation: str, arguments: dict[str, object]) -> object:
-        calls.append((operation, arguments))
+    caller = CallerContext("alice", "B", False, "/u/alice/", ReadSet((), ()))
+
+    async def public_call(ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> object:
+        assert ctx == caller
+        calls.append((operation, dict(arguments)))
         return "receipt"
 
-    result = await watch_contradictions(public_call, object(), (item(), item(artifact_lifecycle="asserted")))
+    result = await watch_contradictions(public_call, caller, (item(), item(artifact_lifecycle="asserted")))
     assert result.applied == ("receipt",)
     assert calls == [
         (

@@ -13,7 +13,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol, cast
 
 if TYPE_CHECKING:
-    from custom_memory_engine.api.entry import CallerContext, Engine
+    from chronamind_cognition.candidates import PublicAPI
+    from custom_memory_engine.api.entry import CallerContext
 from custom_memory_engine.engine.channels import Bound
 from custom_memory_engine.scope.provenance import ProvenanceReference
 
@@ -126,7 +127,7 @@ def relation_from_artifact(artifact: object) -> VerifiedRelation:
 
 
 async def render_statement(
-    engine: Engine,
+    engine: PublicAPI[CallerContext],
     ctx: CallerContext,
     artifact_id: str,
     language_model: StatementLanguageModel,

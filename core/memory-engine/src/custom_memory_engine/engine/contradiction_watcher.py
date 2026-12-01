@@ -19,9 +19,7 @@ WatcherAction = Literal["refute", "confirm", "reverify", "refuse", "duplicate"]
 
 
 class PublicCall(Protocol):
-    def __call__(
-        self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]
-    ) -> Awaitable[object]: ...
+    def __call__(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> Awaitable[object]: ...
 
 
 @dataclass(frozen=True, slots=True)
