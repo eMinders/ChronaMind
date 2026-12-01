@@ -31,6 +31,22 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER w5_audit_endpoint
 
 Confirm the test receipt pair appears under the transport login on a synthetic enrollment, including when the caller rolls back. Check the receipt's study login against the tested publisher or scorer. Retain external server logs and independent ledger backups across restoration.
 
+## Backup and restore rehearsal
+
+Run this rehearsal only against a newly created disposable database with invented rows. It uses PostgreSQL custom-format tools and never reads an existing study database.
+
+```sh
+export CME_TEST_DATABASE_URL='postgresql://cme_test:password@127.0.0.1:5432/cme_compatibility'
+cd core/memory-engine
+uv run --no-sync pytest -q evaluation/pilot/tests/test_w5_backup_restore.py
+```
+
+The test installs `w5_custody.sql`, creates one invented committed edition with one prediction and commitment, and one invented edition with a consumed claim and partial attempt. It records a terminal access-ledger row, retains its sequence and digest, runs `pg_dump --format=custom --data-only --schema=w5_pilot`, creates a fresh database, installs the schema, and runs `pg_restore`. It then verifies the restored terminal checkpoint, every ledger row, the consumed claim, partial attempt, prediction bytes and commitment bytes. A duplicate claim is rejected by the restored primary key. Verification against a lower sequence with the retained terminal digest fails, which is the synthetic rollback-to-old-checkpoint control.
+
+For a deployment, retain the exact dump object digest, `pg_dump` version and command, source database identity and checkpoint taken in one repeatable-read transaction. Restore into a new isolated database, run the ledger verifier with the independently retained terminal sequence and digest, compare edition, attempt, prediction and commitment counts and byte digests, and record the restore database identity and completion time. Restore checks cannot prove that the backup was complete at the time it was taken, that protected storage was independent, or that an attacker could not replace both the dump and checkpoint. Keep the checkpoint in an independent append-only location. A dump taken before the terminal checkpoint must fail verification against that newer checkpoint.
+
+The rehearsal requires `pg_dump` and `pg_restore` on `PATH`. Environments without those client tools skip the test and must install the matching PostgreSQL client package before treating backup evidence as complete. The local disposable Compose setup uses temporary storage and does not establish production durability, backup isolation, host independence or recovery-point guarantees.
+
 ## Publisher and scorer
 
 Before enrollment, include `observer_allowed_signers_sha256` in each sealed rubric. Provision the independent observer's pinned OpenSSH allowed-signers file outside the publisher environment. After commitment, the observer deposits the signed transcript and detached signature (`<prediction-sha256>.json` and `.json.sig`) in the independent archive. Configure the scorer's `W5_OBSERVER_ARCHIVE` and `W5_OBSERVER_ALLOWED_SIGNERS` to those reviewed locations. Enable host or storage audit logging for successful and denied reads of the transcript, detached signature and trust file. Reconcile those records under the authenticated scorer identity. These filesystem reads precede the database scoring read and require their own deployment evidence.
