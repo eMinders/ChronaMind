@@ -1,0 +1,46 @@
+"""Synthetic link receipts through the deployment's public API under PostgreSQL RLS."""
+
+from typing import cast
+
+import pytest
+
+from chronamind_cognition.contradiction_watcher import WatchJournal, watch_contradictions
+from tests.integration.test_api_wiring_lifecycle_db import grounded, inferred, world
+from tests.integration.test_api_wiring_structure import caller, database  # noqa: F401
+from tests.integration.test_migration_m1 import rows
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.mark.parametrize(
+    ("scenario", "action"),
+    [("inference", "refute"), ("claim", "confirm"), ("tier_b", "refuse"), ("protected", "refuse")],
+)
+async def test_watcher_receipts(database, tmp_path, scenario, action):  # noqa: F811
+    ctx = caller("alice", "B")
+    journal = WatchJournal(tmp_path / "watch")
+    async with world(database) as (conn, engine, _):
+        if scenario == "claim":
+            await grounded(conn, "target")
+        else:
+            await inferred(conn, "target")
+        await grounded(
+            conn, "evidence", content="medical diagnosis" if scenario == "protected" else "A later observation"
+        )
+        edge = cast(
+            str,
+            await engine.call(
+                ctx if scenario == "tier_b" else caller("alice"),
+                "link",
+                {"from": "evidence", "to": "target", "type": "contradicts"},
+            ),
+        )
+        assert await watch_contradictions(engine, caller("bob", "B"), [edge], journal=journal) == ()
+        result = await watch_contradictions(engine, ctx, [edge], journal=journal)
+        assert [(x.action, x.artifact_id, x.evidence_id) for x in result] == [(action, "target", "evidence")]
+        assert await watch_contradictions(engine, ctx, [edge], journal=WatchJournal(tmp_path / "watch")) == ()
+        effects = await rows(conn, "SELECT lifecycle FROM memory_version WHERE id='target'")
+        assert effects == [("retired" if action == "refute" else "asserted" if scenario == "claim" else "inferred",)]
+        assert await rows(conn, "SELECT count(*) FROM audit_event WHERE event_type='lifecycle_refuted'") == [
+            (int(action == "refute"),)
+        ]

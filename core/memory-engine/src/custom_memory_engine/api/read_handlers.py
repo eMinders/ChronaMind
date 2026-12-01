@@ -64,6 +64,7 @@ from psycopg import AsyncConnection, sql
 from psycopg.errors import InsufficientPrivilege
 from psycopg.rows import tuple_row
 
+from custom_memory_engine.api.association_stats import AssociationStats, association_stats
 from custom_memory_engine.api.entry import Call, Engine, EntryError, Handler
 from custom_memory_engine.api.refine import (
     MAX_REFINE_DEPTH,
@@ -1808,7 +1809,7 @@ class ReadHandlers:
             depth=snapshot.depth + 1,
         )
 
-    async def stats(self, call: Call) -> ArtifactStats:
+    async def stats(self, call: Call) -> ArtifactStats | AssociationStats:
         """One artifact's counts, coverage, verification and lineage ids — never its content (§4.11).
 
         ``targets_readable`` has already proved the caller may read ``artifact_id``; this reads under the caller's own
@@ -1821,6 +1822,8 @@ class ReadHandlers:
             raise EntryError("validation_error", "artifact_id_required")
         user = call.ctx.principal
         async with self.runtime.session(user) as connection:
+            if call.targets[artifact_id].lifecycle is None:
+                return await association_stats(self.runtime, connection, call.ctx, artifact_id)
             try:
                 return await read_stats(
                     connection,

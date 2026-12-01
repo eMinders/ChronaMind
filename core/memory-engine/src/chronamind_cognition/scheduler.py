@@ -111,6 +111,19 @@ class _AttemptEngine:
             "refute",
         }:
             raise EntryError("forbidden")
+        if self.look.trigger == "contradiction" and self.look.target.association_id is not None:
+            if operation in {"infer", "verify"}:
+                raise EntryError("forbidden")
+            if operation == "refute":
+                refs = arguments.get("counter_evidence")
+                if not (
+                    arguments.get("reason") == "contradiction_watcher"
+                    and isinstance(refs, (list, tuple))
+                    and len(refs) == 1
+                    and isinstance(refs[0], Mapping)
+                    and refs[0].get("association_id") == self.look.target.association_id
+                ):
+                    raise EntryError("forbidden")
         if operation == "infer" and (
             arguments.get("idempotency_key") != self.look.idempotency_key or arguments.get("scope") != ctx.write_scope
         ):
@@ -139,6 +152,7 @@ class ReflectionTarget:
     predicate_key: str
     deletion_epoch: int
     evidence_generation: int
+    association_id: str | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -146,6 +160,10 @@ class ReflectionTarget:
             for v in (self.artifact_id, self.method_family, self.predicate_key)
         ):
             raise ValueError("invalid_reflection_target")
+        if self.association_id is not None and (
+            not isinstance(self.association_id, str) or not 0 < len(self.association_id.strip()) <= 256
+        ):
+            raise ValueError("invalid_association_id")
         if any(type(v) is not int or not 0 <= v <= 2**63 - 1 for v in (self.deletion_epoch, self.evidence_generation)):
             raise ValueError("invalid_reflection_generation")
 
@@ -399,7 +417,8 @@ async def _preflight(engine: PublicEngine, ctx: CallerContext, look: ReflectionL
         return "obsolete"
     if stats.deletion_epoch != target.deletion_epoch or stats.evidence_generation != target.evidence_generation:
         return "obsolete"
-    if stats.lifecycle == "retired" or stats.staleness.expired:
+    notified_edge = look.trigger == "contradiction" and target.association_id is not None
+    if stats.lifecycle == "retired" or (stats.staleness.expired and not notified_edge):
         return "obsolete"
     flags = stats.staleness
     stale = any((flags.closure_changed, flags.support_below_threshold, flags.source_retired, flags.method_changed))
@@ -407,7 +426,15 @@ async def _preflight(engine: PublicEngine, ctx: CallerContext, look: ReflectionL
         return "obsolete"
     if look.trigger == "staleness" and not stale:
         return "obsolete"
-    if look.trigger == "contradiction" and artifact.channel != "conflicts":
+    if notified_edge:
+        edge = await engine.call(ctx, "stats", {"artifact_id": target.association_id})
+        if not (
+            getattr(edge, "association_id", None) == target.association_id
+            and getattr(edge, "target_id", None) == target.artifact_id
+            and getattr(edge, "eligible", False) is True
+        ):
+            return "obsolete"
+    elif look.trigger == "contradiction" and artifact.channel != "conflicts":
         return "obsolete"
     return "dispatch"
 

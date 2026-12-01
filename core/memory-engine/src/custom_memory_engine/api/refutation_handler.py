@@ -11,6 +11,7 @@ from psycopg import AsyncCursor, sql
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
+from custom_memory_engine.api.association_stats import association_stats
 from custom_memory_engine.api.entry import Call, EntryError
 from custom_memory_engine.api.runtime import Receipt, Runtime, new_id
 from custom_memory_engine.clock import allocate_clock
@@ -87,14 +88,26 @@ async def refute(runtime: Runtime, call: Call) -> Receipt:
     reason = call.arguments.get("reason")
     if not isinstance(reason, str) or not re.fullmatch(r"[a-z0-9_]{1,64}", reason):
         raise EntryError("validation_error", "reason_must_be_a_code")
-    citations = _citations(call.arguments.get("counter_evidence"))
-    request = json.dumps([user, artifact, reason, citations], separators=(",", ":")).encode()
+    raw = call.arguments.get("counter_evidence")
+    citations = _citations(raw)
+    coordinates: list[object] = [user, artifact, reason, citations]
+    association_id = None
+    if reason == "contradiction_watcher":
+        if not isinstance(raw, Sequence) or len(raw) != 1 or not isinstance(raw[0], Mapping):
+            raise EntryError("validation_error", "association_required")
+        association_id = raw[0].get("association_id")
+        if not isinstance(association_id, str) or not 0 < len(association_id) <= 256:
+            raise EntryError("validation_error", "association_required")
+        coordinates.append(association_id)
+    request = json.dumps(coordinates, separators=(",", ":")).encode()
     attempt = "refute_" + hmac.digest(runtime.deletion_key, request, "sha256").hex()
     async with runtime.session(user) as conn, conn.cursor(row_factory=tuple_row) as cursor:
         if call.ctx.expected_deletion_epoch is None:
             await cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (user,))
         else:
-            await guard_verification_commit(conn, user, call.ctx.expected_deletion_epoch, schema_name=runtime.schema_name)
+            await guard_verification_commit(
+                conn, user, call.ctx.expected_deletion_epoch, schema_name=runtime.schema_name
+            )
         await cursor.execute(
             sql.SQL(
                 "SELECT event_at FROM {} WHERE id=%s AND user_id=%s AND memory_ref=%s "
@@ -104,6 +117,16 @@ async def refute(runtime: Runtime, call: Call) -> Receipt:
         )
         if prior := await cursor.fetchone():
             return Receipt(artifact, "retired", prior[0])
+        if association_id is not None:
+            edge = await association_stats(runtime, conn, call.ctx, association_id, lock=True)
+            if not (
+                edge.eligible
+                and not edge.stale
+                and edge.lifecycle == "inferred"
+                and edge.target_id == artifact
+                and edge.evidence_id == citations[0][1]
+            ):
+                raise EntryError("precondition_failed", "contradiction_changed")
         tick = await allocate_clock(conn, user, schema_name=runtime.schema_name)
         await cursor.execute(
             sql.SQL(

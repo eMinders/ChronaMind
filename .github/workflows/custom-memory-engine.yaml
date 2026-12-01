@@ -170,6 +170,8 @@ jobs:
           tests/integration/test_lifecycle_transitions.py
           tests/integration/test_deletion_suite_db.py
           tests/integration/test_deletion_through_cognition_db.py
+          tests/test_contradiction_watcher.py
+          tests/integration/test_contradiction_watcher_db.py
           tests/integration/test_tenant_integrity_db.py
           tests/integration/test_rls_isolation.py
           tests/integration/test_api_wiring_lifecycle_db.py
