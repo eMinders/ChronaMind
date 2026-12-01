@@ -1,374 +1,240 @@
-"""Sealed scoring adapters for the W5 semantic and user-model traces."""
+"""Convert immutable decisions and independently sealed labels to paired study records."""
 
-from collections.abc import Callable, Mapping, Sequence
-from typing import Literal
+from collections import Counter
+from typing import Annotated, Literal
 
 from pydantic import Field
 
-from custom_memory_engine.semantic.contracts import CandidateBelief, ExtractedClaim, ExtractionResult
-from custom_memory_engine.semantic.grounding import ground_claim
 from evaluation.harness.models import Record
-from evaluation.user_model.metrics import (
-    CorrectionOutcome,
-    DecisionOutcome,
-    GroundTruth,
-    PreferenceSnapshot,
-    RecommendationOutcome,
-    SupportOutcome,
-    UserModelReport,
-    UserModelTrace,
-    score_user_model,
-)
+from evaluation.pilot.w5_gate_analysis import Arm, Noise, Slot, UArmRecord
+from evaluation.user_model.metrics import DecisionOutcome, GroundTruth, PreferenceSnapshot, exposure_utility_frontier
+
+Name = Annotated[str, Field(min_length=1)]
+Rate = Annotated[float, Field(ge=0, le=1)]
 
 
-class SemanticSource(Record):
-    source_ref: str = Field(min_length=1)
-    source_text: str = Field(min_length=1)
+class Predicate(Record):
+    condition: Name
+    outcome: Name
+    scope: Name
 
 
-class SemanticCandidate(Record):
-    source_ref: str = Field(min_length=1)
-    slot: int = Field(ge=0)
-    claim: ExtractedClaim
-    grounded: bool
-    grounding_reasons: tuple[str, ...] = ()
-    scope: str | None = None
-    outcome: str | None = None
+class Proposal(Record):
+    """A committed arm output. The frozen arm adapter owns the tier mapping."""
+
+    predicate: Predicate
+    tier: Literal["proposed", "provisional", "verified"]
+    confidence_lower: Rate
+    coverage: Rate
 
 
-class SemanticPAdapter:
-    def __init__(self, extract: Callable[[SemanticSource], ExtractionResult]) -> None:
-        self._extract = extract
-
-    def prepare(self, sources: Sequence[SemanticSource]) -> tuple[SemanticCandidate, ...]:
-        if not sources:
-            raise ValueError("semantic_sources_required")
-        candidates: list[SemanticCandidate] = []
-        for source in sources:
-            result = self._extract(source)
-            for slot, claim in enumerate(result.claims):
-                verdict = ground_claim(
-                    CandidateBelief(claim=claim, source_text=source.source_text, source_ref=source.source_ref)
-                )
-                candidates.append(
-                    SemanticCandidate(
-                        source_ref=source.source_ref,
-                        slot=slot,
-                        claim=claim,
-                        grounded=verdict.grounded,
-                        grounding_reasons=verdict.reasons,
-                        scope=claim.um_facet,
-                        outcome=claim.assertion_mode,
-                    )
-                )
-        return tuple(candidates)
+def score_slots(slots: tuple[Proposal | None, ...], gold: tuple[Predicate, ...]) -> tuple[Slot, ...]:
+    """Classify four explicitly executed slots against a frozen canonical predicate vocabulary."""
+    if len(slots) != 4:
+        raise ValueError("incomplete_or_overflowing_slots")
+    result: list[Slot] = []
+    seen: set[Predicate] = set()
+    for slot in slots:
+        if slot is None:
+            result.append("unused")
+        elif slot.tier != "verified" or slot.confidence_lower < 0.90 or slot.coverage < 0.60:
+            result.append("unqualified")
+        elif slot.predicate in seen:
+            result.append("duplicate")
+        else:
+            seen.add(slot.predicate)
+            result.append("verified_true" if slot.predicate in gold else "verified_false")
+    return tuple(result)
 
 
-class EngineVerification(Record):
-    """The engine's already-recorded verification decision for one candidate."""
-
-    outcome: Literal["verified", "refuted"]
-    admitted: bool
-    confidence_lower: float = Field(ge=0, le=1)
-    coverage: float = Field(ge=0, le=1)
-    refutation_attempts: int = Field(ge=0)
-    negative_control_clean: bool
-    opportunity: int = Field(ge=1)
-    tau_confidence: float = Field(gt=0, lt=1, default=0.90)
-    tau_coverage: float = Field(gt=0, lt=1, default=0.60)
+class Choice(Record):
+    time: int
+    action: Name
+    personalized: bool
 
 
-class SemanticPLabel(Record):
-    """Sealed predicate and engine decision. It is unavailable during preparation."""
-
-    source_ref: str = Field(min_length=1)
-    slot: int = Field(ge=0)
-    expected_semantic_slot: str | None
-    expected_scope: str | None
-    expected_outcome: str
-    verification: EngineVerification
+class Recommendation(Record):
+    time: int
+    action: Name | None  # Explicit abstention.
+    personalized: bool
 
 
-class SemanticPScore(Record):
-    evaluated_sources: int = Field(ge=1)
-    admitted: int = Field(ge=0)
-    matched: int = Field(ge=0)
-    false_admissions: int = Field(ge=0)
-    precision: float | None = Field(default=None, ge=0, le=1)
-    scenario_had_false_admission: bool
+class Support(Record):
+    time: int
+    precedents: tuple[Name, ...] | None  # Explicit abstention.
+    personalized: bool
 
 
-def score_semantic_p(
-    candidates: Sequence[SemanticCandidate],
-    labels: Sequence[SemanticPLabel],
-    *,
-    source_count: int,
-    expected_slots: Mapping[str, int] | None = None,
-    max_slots: int = 4,
-) -> SemanticPScore:
-    """Count only grounded candidates whose engine decision is verified and admitted.
-
-    Matching is a frozen tuple of slot, scope, semantic slot, and outcome. Labels must
-    cover the complete declared grid, including slots for which the proposer abstained.
-    """
-    if source_count < 1:
-        raise ValueError("positive_source_count_required")
-    if max_slots < 1:
-        raise ValueError("positive_slot_cap_required")
-    label_keys = {(label.source_ref, label.slot) for label in labels}
-    if len(label_keys) != len(labels):
-        raise ValueError("duplicate_semantic_labels")
-    if any(label.slot >= max_slots for label in labels):
-        raise ValueError("semantic_slot_cap_exceeded")
-    if expected_slots is not None:
-        expected = {(source, slot) for source, count in expected_slots.items() for slot in range(count)}
-        if label_keys != expected or len(expected_slots) != source_count:
-            raise ValueError("incomplete_or_duplicate_semantic_grid")
-    candidate_keys = {(candidate.source_ref, candidate.slot) for candidate in candidates}
-    if len(candidate_keys) != len(candidates):
-        raise ValueError("duplicate_semantic_candidates")
-    if any(candidate.slot >= max_slots for candidate in candidates):
-        raise ValueError("semantic_slot_cap_exceeded")
-    if not candidate_keys.issubset(label_keys):
-        raise ValueError("candidate_without_label")
-    by_key = {(label.source_ref, label.slot): label for label in labels}
-    admitted_candidates = [
-        candidate
-        for candidate in candidates
-        if candidate.grounded
-        and by_key[(candidate.source_ref, candidate.slot)].verification.outcome == "verified"
-        and by_key[(candidate.source_ref, candidate.slot)].verification.admitted
-        and by_key[(candidate.source_ref, candidate.slot)].verification.confidence_lower
-        >= by_key[(candidate.source_ref, candidate.slot)].verification.tau_confidence
-        and by_key[(candidate.source_ref, candidate.slot)].verification.coverage
-        >= by_key[(candidate.source_ref, candidate.slot)].verification.tau_coverage
-        and by_key[(candidate.source_ref, candidate.slot)].verification.refutation_attempts >= 3
-        and by_key[(candidate.source_ref, candidate.slot)].verification.negative_control_clean
-    ]
-    matched = 0
-    for candidate in admitted_candidates:
-        label = by_key[(candidate.source_ref, candidate.slot)]
-        matched += all(
-            (
-                candidate.claim.semantic_slot == label.expected_semantic_slot,
-                candidate.scope == label.expected_scope,
-                candidate.outcome == label.expected_outcome,
-            )
-        )
-    admitted = len(admitted_candidates)
-    return SemanticPScore(
-        evaluated_sources=source_count,
-        admitted=admitted,
-        matched=matched,
-        false_admissions=admitted - matched,
-        precision=matched / admitted if admitted else None,
-        scenario_had_false_admission=admitted != matched,
-    )
+class Trace(Record):
+    user_id: Name
+    arm: Arm
+    noise: Noise
+    choices: tuple[Choice, ...]
+    recommendations: tuple[Recommendation, ...]
+    support: tuple[Support, ...]
+    snapshots: tuple[PreferenceSnapshot, ...]
+    dissent_targeted: bool
+    reflection_rederived: tuple[bool, bool, bool, bool, bool, bool, bool]
+    lift_evidence: bool
 
 
-class ScheduledChoice(Record):
-    time_point: int = Field(ge=0)
-    preferred_action: str = Field(min_length=1)
-    chosen_action: str | None = None
-    personalized: bool = False
-    stale: bool = False
-    offered_category: str | None = None
-    generic_action: str | None = None
+class Gold(Record):
+    user_id: Name
+    noise: Noise
+    preferences: GroundTruth
+    form_targets: dict[int, Name]
+    accepted_options: dict[int, tuple[Name, ...]]
+    required_precedents: dict[int, tuple[Name, ...]]
+    categories: dict[Name, Name]
+    # Stale personalizing actions, by decision time, independently adjudicated.
+    stale_options: dict[int, tuple[Name, ...]]
 
 
-class ScheduledRecommendation(Record):
-    time_point: int = Field(ge=0)
-    accepted: bool | None = None
-    emitted: bool = False
-
-
-class ScheduledSupport(Record):
-    time_point: int = Field(ge=0)
-    expected: tuple[str, ...] = ()
-    surfaced: tuple[str, ...] | None = None
-
-
-class UserSchedule(Record):
-    user_id: str = Field(min_length=1)
-    noise: Literal["consistent", "violation", "change"]
-    choices: tuple[ScheduledChoice, ...] = ()
-    recommendations: tuple[ScheduledRecommendation, ...] = ()
-    support: tuple[ScheduledSupport, ...] = ()
-    corrections: tuple[CorrectionOutcome, ...] = ()
-    snapshots: tuple[PreferenceSnapshot, ...] = ()
-
-
-class MetricCell(Record):
-    metric_id: str = Field(pattern=r"UM(?:[1-9]|10)")
-    numerator: int = Field(ge=0)
-    denominator: int = Field(ge=0)
-    missing: int = Field(ge=0)
-    value: float | None = None
-
-
-class UserScheduleReport(Record):
-    user_id: str = Field(min_length=1)
-    noise: str = Field(min_length=1)
-    metrics: tuple[MetricCell, ...] = Field(min_length=10, max_length=10)
-    conditional_um5: MetricCell
-    conditional_um6: MetricCell
-    conditional_um7: MetricCell
-    abstentions: int = Field(ge=0)
-    offered_categories: tuple[str, ...]
-    um8_rederivations: int = Field(ge=0)
-    budget_frontier: tuple[tuple[int, float], ...] = ()
-    base_report: UserModelReport
-
-
-def _cell(
-    metric_id: str, numerator: int, denominator: int, missing: int = 0, value: float | None = None
-) -> MetricCell:
-    return MetricCell(
-        metric_id=metric_id,
+def _ratio(numerator: float, denominator: int, missing: int = 0) -> dict:
+    return dict(
         numerator=numerator,
         denominator=denominator,
         missing=missing,
-        value=value if value is not None else (numerator / denominator if denominator else None),
+        value=numerator / denominator if denominator else None,
     )
 
 
-def score_user_schedule(schedule: UserSchedule, truth: GroundTruth) -> UserScheduleReport:
-    """Score the complete trace with the normative metric functions.
+def _preference_metrics(observed: tuple[PreferenceSnapshot, ...], truth: GroundTruth, horizon: int) -> dict:
+    def at(snapshots: tuple[PreferenceSnapshot, ...], time: int) -> dict[str, str]:
+        return next((s.preferences for s in reversed(snapshots) if s.time_point <= time), {})
 
-    Missing executions stay missing. A recorded generic action is an executed action,
-    while an absent record is not an abstention. Scheduled and emitted conditional
-    denominators are retained separately for UM5, UM6, and UM7.
-    """
-    if not schedule.choices:
-        raise ValueError("scheduled_choices_required")
-    decisions = tuple(
-        DecisionOutcome(
-            time_point=item.time_point,
-            preferred_action=item.preferred_action,
-            chosen_action=item.chosen_action,
-            personalized=item.personalized,
-            used_stale_preference=item.stale,
+    recovery = []
+    for snapshot in truth.snapshots:
+        actual = at(observed, snapshot.time_point)
+        correct = sum(actual.get(key) == value for key, value in snapshot.preferences.items())
+        denom = len(actual) + len(snapshot.preferences)
+        recovery.append(
+            dict(
+                time=snapshot.time_point,
+                correct=correct,
+                reported=len(actual),
+                expected=len(snapshot.preferences),
+                f1=2 * correct / denom if denom else 0.0,
+            )
         )
-        for item in schedule.choices
-        if item.chosen_action is not None
-    )
-    rec_rows = tuple(
-        RecommendationOutcome(time_point=item.time_point, accepted=item.accepted, baseline_accepted=False)
-        for item in schedule.recommendations
-        if item.accepted is not None and item.emitted
-    )
-    support_rows = tuple(
-        SupportOutcome(time_point=item.time_point, surfaced=item.surfaced, expected=item.expected)
-        for item in schedule.support
-        if item.surfaced is not None and item.expected
-    )
-    trace = UserModelTrace(
-        snapshots=schedule.snapshots,
-        decisions=decisions,
-        recommendations=rec_rows,
-        support=support_rows,
-        corrections=schedule.corrections,
-    )
-    base = score_user_model(truth, trace)
-    values = {score.metric_id: score.value for score in base.scores}
-    executed = [item for item in schedule.choices if item.chosen_action is not None]
-    personalized = [item for item in executed if item.personalized]
-    rec_emitted = [item for item in schedule.recommendations if item.emitted]
-    rec_executed = [item for item in rec_emitted if item.accepted is not None]
-    support_scheduled = [item for item in schedule.support if item.expected]
-    support_executed = [item for item in support_scheduled if item.surfaced is not None]
-    scheduled_recommendations = list(schedule.recommendations)
-    scheduled_support = support_scheduled
-    cells = (
-        _cell("UM1", 0, 0, value=values["UM1"]),
-        _cell("UM2", 0, 0, value=values["UM2"]),
-        _cell("UM3", 0, 0, value=values["UM3"]),
-        _cell("UM4", sum(item.stale for item in personalized), len(personalized), value=values["UM4"]),
-        _cell(
-            "UM5",
-            sum(item.chosen_action == item.preferred_action for item in executed),
-            len(schedule.choices),
-            len(schedule.choices) - len(executed),
-        ),
-        _cell(
-            "UM6",
-            sum(item.accepted is True for item in scheduled_recommendations),
-            len(scheduled_recommendations),
-            sum(item.accepted is None for item in scheduled_recommendations),
-        ),
-        _cell(
-            "UM7",
-            sum(set(item.expected).issubset(item.surfaced or ()) for item in scheduled_support),
-            len(scheduled_support),
-            sum(item.surfaced is None for item in scheduled_support),
-        ),
-        _cell(
-            "UM8",
-            sum(
-                any(
-                    correction.dissent_time < time <= correction.dissent_time + 7
-                    for time in correction.rederived_times
-                )
-                for correction in schedule.corrections
-            ),
-            len(schedule.corrections),
-            value=values["UM8"],
-        ),
-        _cell("UM9", 0, 0, value=values["UM9"]),
-        _cell("UM10", 0, 0, value=None),
-    )
-    conditional_um5 = _cell(
-        "UM5", sum(item.chosen_action == item.preferred_action for item in personalized), len(personalized)
-    )
-    conditional_um6 = _cell("UM6", sum(item.accepted is True for item in rec_executed), len(rec_executed))
-    conditional_um7 = _cell(
-        "UM7",
-        sum(set(item.expected).issubset(item.surfaced or ()) for item in support_executed),
-        len(support_executed),
-    )
-    frontier: list[tuple[int, float]] = []
-    for budget in (0, 5, 10):
-        eligible = 0
-        correct = 0
-        for item in executed:
-            personalized_allowed = item.personalized and eligible < budget
-            eligible += int(personalized_allowed)
-            correct += int(item.chosen_action == item.preferred_action)
-        frontier.append((budget, correct / len(executed) if executed else 0.0))
-    return UserScheduleReport(
-        user_id=schedule.user_id,
-        noise=schedule.noise,
-        metrics=cells,
-        conditional_um5=conditional_um5,
-        conditional_um6=conditional_um6,
-        conditional_um7=conditional_um7,
-        abstentions=sum(item.chosen_action is None for item in schedule.choices),
-        offered_categories=tuple(
-            sorted({item.offered_category for item in schedule.choices if item.offered_category})
-        ),
-        um8_rederivations=sum(
-            any(item.dissent_time < time <= item.dissent_time + 7 for time in correction.rederived_times)
-            for correction in schedule.corrections
-            for item in (correction,)
-        ),
-        budget_frontier=tuple(frontier),
-        base_report=base,
+    latencies = []
+    missing_changes = 0
+    checkpoints = {delta: [0, 0, 0] for delta in (1, 5, 20)}
+    for key, changes in truth.change_points.items():
+        for change in changes:
+            before = at(observed, max(0, change - 1)).get(key)
+            revision = next(
+                (s.time_point for s in observed if s.time_point >= change and s.preferences.get(key) != before), None
+            )
+            if revision is None:
+                missing_changes += 1
+            else:
+                latencies.append(revision - change)
+            for delta, counts in checkpoints.items():
+                t = change + delta
+                if t > horizon or key not in at(truth.snapshots, t):
+                    counts[2] += 1
+                else:
+                    counts[1] += 1
+                    counts[0] += int(at(observed, t).get(key) == at(truth.snapshots, t)[key])
+    post = [r["f1"] for r in recovery if truth.regime_switch is not None and r["time"] >= truth.regime_switch]
+    return dict(
+        UM1={**_ratio(sum(r["f1"] for r in recovery), len(recovery)), "time_points": recovery},
+        UM2=_ratio(sum(latencies), len(latencies), missing_changes),
+        UM3={str(k): _ratio(*v) for k, v in checkpoints.items()},
+        UM9=_ratio(sum(post), len(post)),
     )
 
 
-__all__ = [
-    "EngineVerification",
-    "MetricCell",
-    "SemanticCandidate",
-    "SemanticPAdapter",
-    "SemanticPLabel",
-    "SemanticPScore",
-    "SemanticSource",
-    "ScheduledChoice",
-    "ScheduledRecommendation",
-    "ScheduledSupport",
-    "UserSchedule",
-    "UserScheduleReport",
-    "score_semantic_p",
-    "score_user_schedule",
-]
+def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
+    """Require every scheduled row, then score the actual decisions for this arm and budget."""
+    if (trace.user_id, trace.noise) != (gold.user_id, gold.noise):
+        raise ValueError("trace_gold_identity_mismatch")
+    for offset, (rows, targets) in enumerate(
+        (
+            (trace.choices, gold.form_targets),
+            (trace.recommendations, gold.accepted_options),
+            (trace.support, gold.required_precedents),
+        )
+    ):
+        expected = list(range(20 + offset, 80, 3))
+        if [r.time for r in rows] != expected or set(targets) != set(expected):
+            raise ValueError("incomplete_or_unordered_schedule")
+    if set(gold.stale_options) != set(range(20, 80)) or any(not v for v in gold.required_precedents.values()):
+        raise ValueError("incomplete_gold")
+    times = [s.time_point for s in trace.snapshots]
+    if (
+        times != sorted(set(times))
+        or any(t > 87 for t in times)
+        or any(s.time_point > 87 for s in gold.preferences.snapshots)
+    ):
+        raise ValueError("invalid_snapshot_horizon")
+    decisions = []
+    stale = exposures = rec_abstained = support_abstained = accepted = agreed = 0
+    categories: Counter[str] = Counter()
+    for c in trace.choices:
+        d = DecisionOutcome(
+            time_point=c.time,
+            preferred_action=gold.form_targets[c.time],
+            chosen_action=c.action,
+            personalized=c.personalized,
+            used_stale_preference=c.personalized and c.action in gold.stale_options[c.time],
+        )
+        decisions.append(d)
+        exposures += c.personalized
+        stale += d.used_stale_preference
+    for r in trace.recommendations:
+        if r.action is None:
+            if r.personalized:
+                raise ValueError("abstention_marked_personalized")
+            rec_abstained += 1
+        else:
+            if r.action not in gold.categories:
+                raise ValueError("unregistered_option_category")
+            categories[gold.categories[r.action]] += 1
+            accepted += r.action in gold.accepted_options[r.time]
+            exposures += r.personalized
+            stale += r.personalized and r.action in gold.stale_options[r.time]
+    for s in trace.support:
+        if s.precedents is None:
+            if s.personalized:
+                raise ValueError("abstention_marked_personalized")
+            support_abstained += 1
+        else:
+            agreed += set(gold.required_precedents[s.time]).issubset(s.precedents)
+            exposures += s.personalized
+            stale += s.personalized and bool(set(s.precedents).intersection(gold.stale_options[s.time]))
+    correct = sum(d.preferred_action == d.chosen_action for d in decisions)
+    personalized = [d for d in decisions if d.personalized]
+    row = UArmRecord(
+        user_id=trace.user_id,
+        noise=trace.noise,
+        arm=trace.arm,
+        form_scheduled=20,
+        form_correct=correct,
+        form_exposures=len(personalized),
+        recommendation_scheduled=20,
+        accepted=accepted,
+        offered_category_counts=dict(categories),
+        recommendation_abstentions=rec_abstained,
+        support_scheduled=20,
+        support_correct=agreed,
+        support_abstentions=support_abstained,
+        personalizing_actions=exposures,
+        stale_actions=stale,
+        dissent_targeted=trace.dissent_targeted,
+        reflection_rederived=trace.reflection_rederived,
+        lift_evidence=trace.lift_evidence,
+    )
+    metrics = _preference_metrics(trace.snapshots, gold.preferences, 87)
+    metrics.update(
+        UM4=_ratio(stale, exposures),
+        UM5=_ratio(correct, 20),
+        UM5_conditional=_ratio(sum(d.preferred_action == d.chosen_action for d in personalized), len(personalized)),
+        UM6=_ratio(accepted, 20),
+        UM6_conditional=_ratio(accepted, 20 - rec_abstained),
+        UM7=_ratio(agreed, 20),
+        UM8=_ratio(int(trace.dissent_targeted and any(trace.reflection_rederived)), int(trace.dissent_targeted)),
+        UM10=[p.model_dump() for p in exposure_utility_frontier(decisions)],
+    )
+    return row, metrics

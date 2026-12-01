@@ -83,24 +83,25 @@ BEGIN
     INSERT INTO w5_pilot.prediction(token, ordinal, decision)
     SELECT t, s.ordinal, g.decision FROM jsonb_array_elements(rows_json) WITH ORDINALITY g(decision, idx)
     JOIN w5_pilot.slot s ON s.suite = a.suite AND s.edition = a.edition AND s.ordinal = first_slot + g.idx - 1
-    WHERE jsonb_typeof(g.decision->'id') = 'string' AND s.decision_id = g.decision->>'id' AND g.decision ? 'decision';
+    WHERE s.ordinal BETWEEN first_slot AND first_slot + jsonb_array_length(rows_json) - 1
+      AND jsonb_typeof(g.decision->'id') = 'string' AND s.decision_id = g.decision->>'id' AND g.decision ? 'decision';
     GET DIAGNOSTICS inserted = ROW_COUNT;
     IF inserted <> jsonb_array_length(rows_json) THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
 END $$;
 
 CREATE FUNCTION w5_pilot.commit_grid(t uuid) RETURNS bytea
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE s text; e text; predictions bytea; result bytea;
+DECLARE s text; e text; predictions bytea; result bytea; expected_count bigint; observed_count bigint;
 BEGIN
     SELECT a.suite, a.edition INTO STRICT s, e FROM w5_pilot.attempt a JOIN w5_pilot.edition ed USING (suite, edition)
     WHERE a.token = t AND a.claim_xid <> pg_current_xact_id() AND ed.publisher = session_user
       AND clock_timestamp() BETWEEN ed.opens_at AND ed.closes_at;
-    IF EXISTS (SELECT 1 FROM w5_pilot.slot expected WHERE expected.suite = s AND expected.edition = e
-               AND NOT EXISTS (SELECT 1 FROM w5_pilot.prediction p WHERE p.token = t AND p.ordinal = expected.ordinal))
-    THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
-    SELECT convert_to(jsonb_agg(decision ORDER BY ordinal)::text, 'UTF8') INTO predictions
+    -- append_rows accepts only enrolled ordinals, and the journal key makes
+    -- each ordinal unique. Equal cardinality therefore proves full coverage.
+    SELECT count(*) INTO expected_count FROM w5_pilot.slot WHERE suite = s AND edition = e;
+    SELECT count(*), convert_to(jsonb_agg(decision ORDER BY ordinal)::text, 'UTF8') INTO observed_count, predictions
     FROM w5_pilot.prediction WHERE token = t;
-    IF predictions IS NULL THEN RAISE EXCEPTION 'empty_prediction_grid'; END IF;
+    IF observed_count = 0 OR observed_count <> expected_count THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
     INSERT INTO w5_pilot.commitment(token, payload) VALUES (t, predictions) RETURNING digest INTO result;
     RETURN result;
 END $$;

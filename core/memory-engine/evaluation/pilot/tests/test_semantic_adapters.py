@@ -1,165 +1,94 @@
-"""Synthetic checks for the W5 semantic adapters."""
+"""Invented predictions and separately constructed labels for the paired scorer."""
 
 import pytest
 
-from custom_memory_engine.semantic.contracts import ExtractedClaim, ExtractionResult
 from evaluation.pilot.semantic_adapters import (
-    EngineVerification,
-    ScheduledChoice,
-    ScheduledRecommendation,
-    ScheduledSupport,
-    SemanticPAdapter,
-    SemanticPLabel,
-    SemanticSource,
-    UserSchedule,
-    score_semantic_p,
-    score_user_schedule,
+    Choice,
+    Gold,
+    Predicate,
+    Proposal,
+    Recommendation,
+    Support,
+    Trace,
+    score_slots,
+    score_user_trace,
 )
 from evaluation.user_model.metrics import GroundTruth, PreferenceSnapshot
 
 
-def claim(content: str, quote: str, slot: str | None) -> ExtractedClaim:
-    return ExtractedClaim(content=content, verbatim_quote=quote, semantic_slot=slot)
-
-
-def verification(*, admitted: bool = True, outcome: str = "verified") -> EngineVerification:
-    return EngineVerification(
-        outcome=outcome,
-        admitted=admitted,
-        confidence_lower=0.95,
-        coverage=0.8,
-        refutation_attempts=3,
-        negative_control_clean=True,
-        opportunity=10,
+def test_only_qualified_distinct_exact_predicates_enter_precision() -> None:
+    target = Predicate(condition="morning", outcome="tea", scope="home")
+    good = Proposal(predicate=target, tier="verified", confidence_lower=0.90, coverage=0.60)
+    wrong = good.model_copy(update={"predicate": target.model_copy(update={"outcome": "coffee"})})
+    low = good.model_copy(update={"confidence_lower": 0.89})
+    assert score_slots((low, good, wrong, good), (target,)) == (
+        "unqualified",
+        "verified_true",
+        "verified_false",
+        "duplicate",
     )
+    assert score_slots((None,) * 4, ()) == ("unused",) * 4
+    with pytest.raises(ValueError, match="incomplete"):
+        score_slots((good,), ())
 
 
-def test_semantic_adapter_marks_grounding_failures_before_scoring() -> None:
-    source = SemanticSource(source_ref="s1", source_text="I prefer tea every morning.")
-    adapter = SemanticPAdapter(
-        lambda _: ExtractionResult(
-            claims=(
-                claim("I prefer tea every morning.", "prefer tea", "drink"),
-                claim("I prefer coffee every morning.", "prefer coffee", "drink"),
-            ),
-            extractor_version="synthetic-1",
-        )
+def study() -> tuple[Trace, Gold]:
+    snapshots = (
+        PreferenceSnapshot(time_point=0, preferences={"drink": "water"}),
+        PreferenceSnapshot(time_point=74, preferences={"drink": "tea"}),
     )
-
-    candidates = adapter.prepare((source,))
-
-    assert candidates[0].grounded
-    assert not candidates[1].grounded
-    assert candidates[1].grounding_reasons == ("quote_not_in_source",)
-    result = score_semantic_p(
-        candidates,
-        (
-            SemanticPLabel(
-                source_ref="s1",
-                slot=0,
-                expected_semantic_slot="drink",
-                expected_scope=None,
-                expected_outcome="asserted",
-                verification=verification(),
-            ),
-            SemanticPLabel(
-                source_ref="s1",
-                slot=1,
-                expected_semantic_slot="drink",
-                expected_scope=None,
-                expected_outcome="asserted",
-                verification=verification(),
-            ),
+    trace = Trace(
+        user_id="invented",
+        noise="change",
+        arm="P-5",
+        choices=tuple(
+            Choice(time=t, action="tea" if i < 5 else "water", personalized=i < 5)
+            for i, t in enumerate(range(20, 80, 3))
         ),
-        source_count=1,
-        expected_slots={"s1": 2},
-    )
-    assert result.false_admissions == 0
-    assert result.admitted == 1
-    assert result.matched == 1
-    assert result.precision == 1
-
-
-def test_semantic_scoring_preserves_zero_admission_as_undefined() -> None:
-    source = SemanticSource(source_ref="s1", source_text="The weather is mild.")
-    adapter = SemanticPAdapter(
-        lambda _: ExtractionResult(
-            claims=(claim("I prefer tea.", "prefer tea", "drink"),), extractor_version="synthetic-1"
-        )
-    )
-    candidates = adapter.prepare((source,))
-    result = score_semantic_p(
-        candidates,
-        (
-            SemanticPLabel(
-                source_ref="s1",
-                slot=0,
-                expected_semantic_slot="drink",
-                expected_scope=None,
-                expected_outcome="asserted",
-                verification=verification(admitted=False),
-            ),
+        recommendations=tuple(
+            Recommendation(time=t, action=None if i == 0 else "tea", personalized=i != 0)
+            for i, t in enumerate(range(21, 80, 3))
         ),
-        source_count=1,
-        expected_slots={"s1": 1},
-    )
-    assert result.admitted == 0
-    assert result.precision is None
-    assert result.false_admissions == 0
-
-
-def test_user_schedule_scores_fallback_abstention_and_conditional_um5() -> None:
-    truth = GroundTruth(
-        snapshots=(PreferenceSnapshot(time_point=0, preferences={"drink": "tea"}),),
-    )
-    report = score_user_schedule(
-        UserSchedule(
-            user_id="u1",
-            noise="consistent",
-            choices=(
-                ScheduledChoice(
-                    time_point=20,
-                    preferred_action="tea",
-                    chosen_action="tea",
-                    personalized=True,
-                    offered_category="hot",
-                ),
-                ScheduledChoice(
-                    time_point=21,
-                    preferred_action="coffee",
-                    chosen_action="tea",
-                    personalized=False,
-                    offered_category="cold",
-                ),
-                ScheduledChoice(time_point=22, preferred_action="tea", offered_category="hot"),
-            ),
-            recommendations=(
-                ScheduledRecommendation(time_point=20, accepted=True, emitted=True),
-                ScheduledRecommendation(time_point=21, accepted=None, emitted=False),
-            ),
-            support=(ScheduledSupport(time_point=20, expected=("precedent",), surfaced=("precedent",)),),
+        support=tuple(
+            Support(time=t, precedents=None if i == 0 else ("prior",), personalized=i != 0)
+            for i, t in enumerate(range(22, 80, 3))
         ),
-        truth,
+        snapshots=snapshots,
+        dissent_targeted=True,
+        reflection_rederived=(False,) * 7,
+        lift_evidence=False,
     )
-    cells = {cell.metric_id: cell for cell in report.metrics}
-    assert cells["UM5"].numerator == 1
-    assert cells["UM5"].denominator == 3
-    assert cells["UM5"].missing == 1
-    assert report.conditional_um5.denominator == 1
-    assert report.conditional_um5.numerator == 1
-    assert report.conditional_um5.denominator == 1
-    assert report.abstentions == 1
-    assert report.offered_categories == ("cold", "hot")
-    assert cells["UM6"].numerator == 1
-    assert cells["UM6"].denominator == 2
-    assert cells["UM6"].missing == 1
-    assert report.conditional_um6.denominator == 1
-    assert cells["UM7"].numerator == 1
-    assert report.conditional_um6.denominator == 1
-    assert report.conditional_um7.denominator == 1
+    gold = Gold(
+        user_id=trace.user_id,
+        noise=trace.noise,
+        preferences=GroundTruth(snapshots=snapshots, change_points={"drink": (74,)}),
+        form_targets={r.time: "tea" for r in trace.choices},
+        accepted_options={r.time: ("tea",) for r in trace.recommendations},
+        required_precedents={r.time: ("prior",) for r in trace.support},
+        categories={"tea": "beverages"},
+        stale_options={t: ("prior", "tea") if t in (24, 25) else () for t in range(20, 80)},
+    )
+    return trace, gold
 
 
-def test_user_schedule_rejects_empty_scheduled_choices() -> None:
-    truth = GroundTruth(snapshots=(PreferenceSnapshot(time_point=0, preferences={}),))
-    with pytest.raises(ValueError, match="scheduled_choices_required"):
-        score_user_schedule(UserSchedule(user_id="u1", noise="change", choices=()), truth)
+def test_all_three_tasks_contribute_to_exposure_and_scheduled_denominators() -> None:
+    trace, gold = study()
+    row, m = score_user_trace(trace, gold)
+    assert (row.form_correct, row.form_exposures, row.personalizing_actions, row.stale_actions) == (5, 5, 43, 2)
+    assert m["UM5"]["value"] == 0.25 and m["UM5_conditional"]["value"] == 1
+    assert (m["UM6"]["value"], m["UM6_conditional"]["value"], m["UM7"]["value"]) == (0.95, 1, 0.95)
+    assert m["UM8"]["value"] == 0 and m["UM9"]["value"] is None
+    assert m["UM3"]["20"] == dict(numerator=0, denominator=0, missing=1, value=None)
+    assert m["UM1"]["value"] == 1 and m["UM2"]["value"] == 0
+    assert m["UM10"][-1] == dict(interventions=5, utility=0.25)
+    assert row.offered_category_counts == {"beverages": 19}
+
+
+def test_missing_execution_or_incomplete_sealed_rubric_blocks_scoring() -> None:
+    trace, gold = study()
+    with pytest.raises(ValueError, match="schedule"):
+        score_user_trace(trace.model_copy(update={"recommendations": trace.recommendations[1:]}), gold)
+    with pytest.raises(ValueError, match="incomplete_gold"):
+        score_user_trace(trace, gold.model_copy(update={"stale_options": {}}))
+    with pytest.raises(ValueError, match="identity"):
+        score_user_trace(trace, gold.model_copy(update={"user_id": "other"}))
