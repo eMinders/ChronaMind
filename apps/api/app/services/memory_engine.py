@@ -244,9 +244,11 @@ class MemoryEngineClient:
             return
         scope = f"/u/{user_id}/"
         del metadata  # carried by the turn in a later protocol revision; nothing is silently dropped today
-        # Two turns of one session run as two background tasks. Without this lock the second can assert its claim
-        # while the first is still waiting on its classifier, and the first's single-valued claim then lands last and
-        # supersedes the newer one (Paris replaced by Berlin). Holding the lock keeps a session's writes in turn order.
+        # Two turns of one session run as two background tasks. Without this lock the second can write while the first
+        # is still waiting on its classifier: it replays the first turn's message as ``multi`` (it is not the newest),
+        # and the first turn's own ``single`` assert then replays that claim by its idempotency key, so the earlier
+        # value is never superseded (Berlin stays next to Paris, #348). Holding the lock keeps a session's writes in
+        # turn order. The lock is per process: with several app workers, one session's turns could still interleave.
         key = (user_id, session_id)
         lock, users = self._turn_locks.get(key, (asyncio.Lock(), 0))
         self._turn_locks[key] = (lock, users + 1)

@@ -61,6 +61,27 @@ interface CallOptions {
   form?: Record<string, string>;
 }
 
+/** A network failure (not an HTTP error) is retried once, then reported in one readable line. */
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      if (attempt >= 2) {
+        const cause = (error as { cause?: { code?: string } }).cause?.code;
+        throw new Error(
+          `request to ${init.method} ${new URL(url).pathname} failed: ${cause ?? String(error)}`,
+          { cause: error },
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+}
+
 /** One API call; with `step`, its scrubbed response is written as `<step>.json`. */
 async function call(
   path: string,
@@ -78,7 +99,11 @@ async function call(
     body = new URLSearchParams(options.form).toString();
   }
   const method = options.method ?? (body ? "POST" : "GET");
-  const response = await fetch(APP_URL + path, { method, headers, body });
+  const response = await fetchWithRetry(APP_URL + path, {
+    method,
+    headers,
+    body,
+  });
   if (!response.ok) {
     throw new Error(
       `${method} ${path.split("?")[0]} answered HTTP ${response.status}`,
