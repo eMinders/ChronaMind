@@ -528,7 +528,9 @@ collision). The association degree cap returns `resource_limit`. A concurrent tr
 
 **`stats(ctx, artifact_id) → Stats`** returns the complete abstraction ledger, including the three-state counts,
 coverage, evidence generation, counter-search basis, refutation attempts, CP-bound confidence and method, expiry,
-verification split metadata, derived staleness, and readable lineage ids. For procedures it also returns outcome
+verification split metadata, derived staleness, and readable lineage ids. `deletion_epoch` is the caller's committed
+deletion watermark read in the same SQL statement as the ledger counts. It starts at zero. Reflection workers compare
+it with their queued observation before acting. For procedures the operation also returns outcome
 statistics. Item **content** is never returned. Each identifier is limited to rows visible to the caller through the
 same RLS boundary used by the public read path. **`cost(ctx, window) → CostReport`** returns per-stage latency
 (`latency_ms`), candidate counts
