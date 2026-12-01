@@ -271,6 +271,27 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order(
                             ("commit_grid", "denied"),
                         ]
                     )
+                    # Simulate retained commitments outside their signed scoring windows.
+                    for edition, days in (("expired", -1), ("future", 1)):
+                        owner.execute(
+                            "INSERT INTO w5_pilot.edition SELECT suite,%s,package_sha256,publisher,scorer,"
+                            "opens_at + make_interval(days => %s),closes_at + make_interval(days => %s),"
+                            "public_partition,sealed_partition,grid_count,grid_sha256 FROM w5_pilot.edition "
+                            "WHERE edition='synthetic'",
+                            (edition, days, days),
+                        )
+                        retained = owner.execute(
+                            "INSERT INTO w5_pilot.attempt (suite,edition) VALUES ('U',%s) RETURNING token", (edition,)
+                        ).fetchone()
+                        assert retained
+                        owner.execute(
+                            "INSERT INTO w5_pilot.commitment(token,payload) VALUES (%s,%s)", (*retained, predictions)
+                        )
+                        with pytest.raises(ValueError, match="committed_edition_unavailable"):
+                            scoring_inputs(reader, replace(binding, edition=edition), digest)
+                        assert owner.execute(
+                            "SELECT outcome FROM w5_pilot.access_ledger WHERE edition=%s ORDER BY sequence", (edition,)
+                        ).fetchall() == [("attempted",), ("denied",)]
                     # Fault after the attempt is committed and the sealed bytes are located.
                     owner.execute("ALTER TABLE w5_pilot.access_ledger ADD CHECK (outcome <> 'success') NOT VALID")
                     with pytest.raises(psycopg.errors.CheckViolation):

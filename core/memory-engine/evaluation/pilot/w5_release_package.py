@@ -487,6 +487,8 @@ def verify_release_package(metadata_path: Path, trust_root: Path, repository: Pa
                 immutable_revision=metadata.payload.immutable_revision,
             )
         )
+    if datetime.now(UTC) >= min(item.closes_at for item in result):
+        raise ValueError("enrollment_window_expired")
     return tuple(sorted(result, key=lambda item: item.suite))
 
 

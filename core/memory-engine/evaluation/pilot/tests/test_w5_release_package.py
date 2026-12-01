@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from hashlib import sha256
 from pathlib import Path
 
@@ -297,6 +297,22 @@ def test_rejects_owner_authorization_after_execution_window(tmp_path: Path) -> N
     metadata, trust, _ = _package(tmp_path, expired=True)
     with pytest.raises(ValueError, match="authorization_outside_execution_window"):
         verify_release_package(metadata, trust, tmp_path / "repo")
+
+
+def test_enrollment_refuses_a_valid_signature_once_the_window_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metadata, trust, payload = _package(tmp_path)
+
+    class AtClose(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return payload.suites[0].window.closes_at
+
+    monkeypatch.setattr("evaluation.pilot.w5_release_package.datetime", AtClose)
+    with pytest.raises(ValueError, match="enrollment_window_expired"):
+        main([str(metadata), "--trust-root", str(trust), "--repository", str(tmp_path / "repo")])
+    assert capsys.readouterr().out == ""
 
 
 def test_checks_committed_blob_even_if_working_file_matches(tmp_path: Path) -> None:
