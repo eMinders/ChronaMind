@@ -12,7 +12,7 @@
 
 ## Performance and verification
 
-On the development PostgreSQL instance the custody publisher committed **18,432 G5 slots in 6.109 s** and **365,568 G5b slots in 13.520 s**. Both used ordinal IDs, null decisions, 128-row chunks and independent scoring sessions that verified the final byte hash and row count. Committed JSON occupied 634,014 and 13,049,343 bytes. The database was local and disposable. These timings measure journal and commitment overhead only.
+On the development PostgreSQL instance the custody publisher committed **18,432 G5 slots in 3.535 s** and **365,568 G5b slots in 11.718 s**. Both used ordinal IDs, null decisions, 128-row chunks and independent scoring sessions that verified the final byte hash and row count. Committed JSON occupied 634,014 and 13,049,343 bytes. The database was local and disposable. These timings measure journal and commitment overhead only.
 
 For the whole-cluster bootstrap, five local runs with PCG64 seed 5001, 10,000 replicates and synthetic effects `(i % 5 - 2) / 4` produced identical reports before and after native integer reduction. Median time at 256 clusters went from 97.15 ms to 24.47 ms. At 1,024 clusters it went from 408.35 ms to 89.62 ms. Large integer lattices retain exact Python integer arithmetic.
 
