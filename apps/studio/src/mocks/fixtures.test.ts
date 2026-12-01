@@ -42,6 +42,17 @@ describe("recorded fixtures", () => {
     ).toEqual([]);
   });
 
+  it("labels synthesized and recorded provenance distinctly", () => {
+    expect(["synthesized", "recorded"]).toContain(fixtureManifest.source);
+    if (fixtureManifest.source === "synthesized") {
+      expect(fixtureManifest.model_source).toBeUndefined();
+    } else {
+      expect(["local_stub", "unspecified"]).toContain(
+        fixtureManifest.model_source,
+      );
+    }
+  });
+
   it("lists every fixture file in the manifest, and nothing else", () => {
     const listed = fixtureManifest.steps.map((entry) => `${entry.step}.json`);
     expect([...listed].sort()).toEqual(

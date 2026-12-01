@@ -1,16 +1,16 @@
 {
-  "id": "v_demo_paris",
+  "request_id": "15410a71-f88f-4ee9-95d4-a9aa516e1728",
+  "id": "v_ed1e7bc96d554c18a048e66debc85248",
   "depth": 1,
   "depth_limited": false,
-  "request_id": "00000000-0000-4000-8000-000000000001",
   "edges": [
     {
       "depth": 1,
       "source": {
-        "derivation_type": "evidence",
         "readable": true,
-        "ref": "app://session/demo-session",
-        "source_type": "turn"
+        "source_type": "external",
+        "derivation_type": "primary",
+        "ref": "app://session/demo-session"
       }
     }
   ]

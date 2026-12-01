@@ -1,21 +1,21 @@
 {
-  "bound": null,
-  "channel": "facts",
-  "conflict_sides": [],
-  "content": "I moved to Paris last week",
-  "id": "v_demo_paris",
+  "id": "v_ed1e7bc96d554c18a048e66debc85248",
   "kind": "claim",
-  "label": null,
   "lifecycle": "asserted",
+  "channel": "facts",
+  "content": "I moved to Paris last week",
+  "verification": "none",
+  "label": null,
+  "support_summary": "",
+  "bound": null,
+  "conflict_sides": [],
   "sources": [
     {
-      "derivation_type": "evidence",
       "readable": true,
-      "ref": "app://session/demo-session",
-      "source_type": "turn"
+      "source_type": "external",
+      "derivation_type": "primary",
+      "ref": "app://session/demo-session"
     }
   ],
-  "support_summary": "",
-  "verification": "none",
-  "request_id": "00000000-0000-4000-8000-000000000001"
+  "request_id": "7c78482f-1d82-4618-8a45-ce1012760384"
 }

@@ -242,6 +242,10 @@ async function main(): Promise<void> {
     JSON.stringify(
       {
         source: "recorded",
+        model_source:
+          process.env.DEMO_MODEL_SOURCE === "local_stub"
+            ? "local_stub"
+            : "unspecified",
         note: `Recorded from the live stack by npm run record-fixtures.`,
         steps: manifest,
       },

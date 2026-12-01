@@ -6,7 +6,21 @@
  * then checks memory, the record, Time Travel, the erasure receipt and the confirmed claim.
  */
 import { expect, type Page, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+const manifest = JSON.parse(
+  readFileSync(
+    new URL("../src/mocks/fixtures/manifest.json", import.meta.url),
+    "utf8",
+  ),
+);
 import { readLayla } from "./demoStack.ts";
+
+const expectedMockBadge =
+  manifest.source === "synthesized"
+    ? "DEMO DATA — synthesized fixtures"
+    : "model_source" in manifest && manifest.model_source === "local_stub"
+      ? "DEMO DATA — recorded with local model stub"
+      : "DEMO DATA — recorded rehearsal";
 
 const email = `demo-${Date.now()}@example.com`;
 const password = "Demo-Pass-2026!";
@@ -43,12 +57,21 @@ function knownFacts() {
 
 test("J1 remember and update: one current fact, both sentences in the record", async () => {
   await page.goto("/login");
+  const mock = test.info().project.metadata.mock === true;
+  if (mock) {
+    await expect(
+      page.getByText(expectedMockBadge, { exact: true }),
+    ).toBeVisible();
+  }
   await page.getByRole("tab", { name: "Register" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL(/\/chat$/);
 
+  await expect(page.locator("[data-demo-mode]")).toHaveText(
+    mock ? expectedMockBadge : "LIVE",
+  );
   await sendChip("I live in Berlin");
   await sendChip("I moved to Paris last week");
 

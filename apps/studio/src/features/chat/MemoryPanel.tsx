@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { messageFor } from "@/api/errors";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
 import { MemorySections } from "@/components/MemorySections";
 import { Button } from "@/components/ui/button";
 import { useMemoryAfterReply } from "./useMemoryAfterReply";
@@ -43,6 +44,7 @@ export function MemoryPanel({ userKey, replyCount }: MemoryPanelProps) {
         </div>
       ) : null}
 
+      {memory.isFetching && <SlowMemoryNotice />}
       {memory.error ? (
         <ErrorBanner
           title="Memory unavailable"

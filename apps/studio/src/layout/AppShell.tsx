@@ -30,6 +30,12 @@ export interface ModeBadgeProps {
 
 export function ModeBadge({ mode, className }: ModeBadgeProps) {
   const isMock = mode === "mock";
+  const label =
+    import.meta.env.VITE_FIXTURE_SOURCE === "recorded"
+      ? import.meta.env.VITE_FIXTURE_MODEL === "local_stub"
+        ? "recorded with local model stub"
+        : "recorded rehearsal"
+      : "synthesized fixtures";
   return (
     <Badge
       variant="outline"
@@ -41,7 +47,7 @@ export function ModeBadge({ mode, className }: ModeBadgeProps) {
         className,
       )}
     >
-      {isMock ? "DEMO DATA — recorded rehearsal" : "LIVE"}
+      {isMock ? `DEMO DATA — ${label}` : "LIVE"}
     </Badge>
   );
 }

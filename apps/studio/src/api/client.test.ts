@@ -6,10 +6,14 @@ import {
   setUnauthorizedHandler,
 } from "./client";
 
-function jsonResponse(status: number, body: unknown): Response {
+function jsonResponse(
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 }
 
@@ -136,6 +140,18 @@ describe("request: error shapes", () => {
 });
 
 describe("request: who is signed out by a 401", () => {
+  it("a malformed-token 422 with a bearer challenge ends the session", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        422,
+        { detail: "Invalid token format" },
+        { "WWW-Authenticate": "Bearer" },
+      ),
+    );
+    await expect(request("/protected")).rejects.toMatchObject({ status: 422 });
+    expect(unauthorized).toHaveBeenCalledOnce();
+  });
+
   it("a 401 on a signed-in call ends the session", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(401, { detail: "Invalid authentication credentials" }),

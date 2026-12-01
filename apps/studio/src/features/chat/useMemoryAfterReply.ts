@@ -59,6 +59,7 @@ export function useMemoryAfterReply(userKey: string, replyCount: number) {
     view: query.data,
     error: query.error,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     refetch: query.refetch,
     updating: polling,
     noNewMemory: poll ? !poll.polling && poll.noChange : false,

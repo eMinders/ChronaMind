@@ -1,7 +1,7 @@
 /**
- * Mock mode (`VITE_DEMO_MODE=mock`, WEB-13): the recorded API responses of journeys J1–J5, replayed as a small state
+ * Mock mode (`VITE_DEMO_MODE=mock`, WEB-13): the fixture responses of journeys J1–J5, replayed as a small state
  * machine so the demo runs with no backend and no LLM. It is the on-stage fallback and the backend-free target of the
- * CI end-to-end run; the badge says "DEMO DATA — recorded rehearsal" on every page while it is active.
+ * CI end-to-end run; the badge shows the fixture source on every page while it is active.
  *
  * **State machine.** Each account is one of two personas:
  *
@@ -38,7 +38,7 @@ interface MockState {
 }
 
 export const MOCK_STATE_KEY = "chronamind.mock.state";
-export const MOCK_REPLY = "Recorded reply (demo data).";
+export const MOCK_REPLY = "Demo reply.";
 const USER_TOKEN = "mock-user:";
 const SESSION_TOKEN = "mock-session:";
 

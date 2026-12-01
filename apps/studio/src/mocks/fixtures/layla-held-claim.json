@@ -1,21 +1,27 @@
 {
-  "bound": null,
-  "channel": "conflicts",
-  "conflict_sides": [],
-  "content": "I might switch to a vegetarian diet",
-  "id": "v_layla_held",
+  "id": "v_fc080e9498784f21aca89f1a9c7c8d00",
   "kind": "claim",
-  "label": null,
   "lifecycle": "contested",
-  "sources": [
+  "channel": "conflicts",
+  "content": "I might switch to a vegetarian diet",
+  "verification": "none",
+  "label": null,
+  "support_summary": "",
+  "bound": null,
+  "conflict_sides": [
     {
-      "derivation_type": "evidence",
-      "readable": true,
-      "ref": "app://session/demo-session",
-      "source_type": "turn"
+      "id": "v_fc080e9498784f21aca89f1a9c7c8d00",
+      "lifecycle": "contested",
+      "text": "I might switch to a vegetarian diet"
     }
   ],
-  "support_summary": "",
-  "verification": "none",
-  "request_id": "00000000-0000-4000-8000-000000000001"
+  "sources": [
+    {
+      "readable": true,
+      "source_type": "external",
+      "derivation_type": "primary",
+      "ref": "app://session/demo-session"
+    }
+  ],
+  "request_id": "c13891a5-e6fd-4259-bdf2-e2773131be3a"
 }

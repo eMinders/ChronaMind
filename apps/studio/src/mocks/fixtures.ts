@@ -85,11 +85,12 @@ export interface ManifestEntry {
   recorded_at: string | null;
 }
 
-export const fixtureManifest = manifest satisfies {
+export const fixtureManifest: {
   source: string;
+  model_source?: string;
   note: string;
   steps: readonly ManifestEntry[];
-};
+} = manifest;
 
 /** Layla's seeded account (`tools/demo/layla.py`) and the id of her held claim in the fixtures. */
 export const LAYLA_EMAIL = "layla.demo@example.com";

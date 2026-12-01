@@ -102,7 +102,7 @@ describe("App", () => {
     expect(within(main).getByText("Engine status unknown")).toBeInTheDocument();
     expect(within(main).getByText("LIVE")).toBeInTheDocument();
     expect(
-      within(main).getByText("DEMO DATA — recorded rehearsal"),
+      within(main).getByText("DEMO DATA — synthesized fixtures"),
     ).toBeInTheDocument();
   });
 

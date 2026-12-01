@@ -9,6 +9,7 @@ const PORT = 4174;
 
 export default defineConfig({
   ...baseConfig,
+  metadata: { mock: true },
   globalSetup: "./e2e/global-setup.mock.ts",
   use: { ...baseConfig.use, baseURL: `http://localhost:${PORT}` },
   webServer: {

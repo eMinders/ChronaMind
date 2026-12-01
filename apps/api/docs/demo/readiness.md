@@ -11,28 +11,34 @@ pending instead of presenting local mock results as live evidence.
 
 ## Laptop checklist
 
-| Item | Checked on | By |
-| ---- | ---------- | -- |
-| Docker images pulled; `uv sync` done for root and engine; `npm ci` done in `apps/studio` | 2026-12-01 | Codex, local checkout |
+| Item                                                                                             | Checked on | By                                                                                    |
+| ------------------------------------------------------------------------------------------------ | ---------- | ------------------------------------------------------------------------------------- |
+| Docker images pulled; `uv sync` done for root and engine; `npm ci` done in `apps/studio`         | 2026-12-01 | Codex, local checkout                                                                 |
 | `tools/demo/up.py` cold start under 3 min; `tools/demo/check.py` PASS; `tools/demo/seed.py` done | 2026-12-01 | Codex, local checkout: stack health passed; chat check blocked by placeholder LLM key |
-| `npm run e2e:live` green on the demo day | pending | Demo-laptop operator: live LLM credential required |
-| Mock build served in a second tab (`npm run build:mock && npx serve -s dist-mock`) | 2026-12-01 | Codex, local checkout: build passed and `dist-mock` served successfully |
-| LLM key valid and its quota checked | pending | Demo-laptop operator: credential and provider account required |
-| Browser zoom between 110 and 125 %, notifications off, other tabs closed | pending | Demo-laptop operator: interactive display check required |
+| `npm run e2e:live` green on the demo day                                                         | pending    | Demo-laptop operator: live LLM credential required                                    |
+| Mock build served in a second tab (`npm run build:mock && npx serve -s dist-mock`)               | 2026-12-01 | Codex, local checkout: build passed and `dist-mock` served successfully               |
+| LLM key valid and its quota checked                                                              | pending    | Demo-laptop operator: credential and provider account required                        |
+| Browser zoom between 110 and 125 %, notifications off, other tabs closed                         | pending    | Demo-laptop operator: interactive display check required                              |
 
 ## Rehearsals
 
 Both rehearsals must be under 9 minutes. The switch to the mock build must take under 30 seconds.
 
-In the mock build every chat reply reads "Recorded reply (demo data).", and the J4 question does not appear in
+In the mock build every chat reply reads "Recorded reply (demo data).". The badge identifies fixture provenance. The J4 question does not appear in
 Conversation record. Rehearsal 1's forced switch should expect both.
 
-| # | Date | Duration | Forced fallback | Switch time | Problems found | Fixed in / accepted because |
-| - | ---- | -------- | --------------- | ----------- | -------------- | --------------------------- |
-| 1 | pending | pending | Switch to the mock build mid-demo | pending | Not run on a demo laptop | Acceptance decision: keep this row pending until the timed live rehearsal is performed |
-| 2 | pending | pending | LLM down: run J5 with the seeded Layla only | pending | Not run on a demo laptop | Acceptance decision: keep this row pending until the timed live rehearsal is recorded |
+| #   | Date    | Duration | Forced fallback                             | Switch time | Problems found           | Fixed in / accepted because                                                            |
+| --- | ------- | -------- | ------------------------------------------- | ----------- | ------------------------ | -------------------------------------------------------------------------------------- |
+| 1   | pending | pending  | Switch to the mock build mid-demo           | pending     | Not run on a demo laptop | Acceptance decision: keep this row pending until the timed live rehearsal is performed |
+| 2   | pending | pending  | LLM down: run J5 with the seeded Layla only | pending     | Not run on a demo laptop | Acceptance decision: keep this row pending until the timed live rehearsal is recorded  |
 
 Recording of rehearsal 2 stored at: pending; no recording was created in this environment
+
+The isolated application-engineering drills are recorded in `apps/studio/README.md`. They used temporary Docker Compose
+project `chronamind-drill-5d3-scabnx`, loopback ports 38441–38445, and a deterministic local model endpoint. They did not
+read or modify the existing demo state. D4 and the 15 captured fixture responses are controlled-stub evidence and do not
+satisfy the designated live-LLM credential acceptance. D2 remains open because static route navigation did not exercise an
+API call on every page. No screenshots or temporary logs were committed.
 
 ## How to run it
 

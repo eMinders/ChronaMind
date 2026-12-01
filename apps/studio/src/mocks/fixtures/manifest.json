@@ -1,111 +1,113 @@
 {
-  "source": "synthesized",
-  "note": "Synthesized from the API schema, not recorded. Replace with `npm run record-fixtures` on the live stack.",
+  "source": "recorded",
+  "model_source": "local_stub",
+  "model_source": "local_stub",
+  "note": "Captured by npm run record-fixtures against an isolated real FastAPI app, engine and PostgreSQL stack using a deterministic loopback model stub. Not designated live-LLM evidence.",
   "steps": [
     {
       "step": "health",
       "method": "GET",
       "path": "/api/v1/memory/health",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:17.438Z"
     },
     {
       "step": "auth-register",
       "method": "POST",
       "path": "/api/v1/auth/register",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:17.675Z"
     },
     {
       "step": "auth-login",
       "method": "POST",
       "path": "/api/v1/auth/login",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:17.908Z"
     },
     {
       "step": "auth-session",
       "method": "POST",
       "path": "/api/v1/auth/session",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:17.921Z"
     },
     {
       "step": "memory-empty",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:17.949Z"
     },
     {
       "step": "memory-after-berlin",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:19.574Z"
     },
     {
       "step": "memory-after-paris",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:21.190Z"
     },
     {
       "step": "item-paris",
       "method": "GET",
-      "path": "/api/v1/memory/v_demo_paris",
+      "path": "/api/v1/memory/v_ed1e7bc96d554c18a048e66debc85248",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:21.208Z"
     },
     {
       "step": "provenance-paris",
       "method": "GET",
-      "path": "/api/v1/memory/v_demo_paris/provenance",
+      "path": "/api/v1/memory/v_ed1e7bc96d554c18a048e66debc85248/provenance",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:21.223Z"
     },
     {
       "step": "changes-berlin-paris",
       "method": "GET",
       "path": "/api/v1/memory/changes",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:21.242Z"
     },
     {
       "step": "forget",
       "method": "POST",
       "path": "/api/v1/memory/forget",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:21.360Z"
     },
     {
       "step": "layla-memory",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:22.945Z"
     },
     {
       "step": "layla-held-claim",
       "method": "GET",
-      "path": "/api/v1/memory/v_layla_held",
+      "path": "/api/v1/memory/v_fc080e9498784f21aca89f1a9c7c8d00",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:22.963Z"
     },
     {
       "step": "layla-adjudicate",
       "method": "POST",
-      "path": "/api/v1/memory/v_layla_held/adjudicate",
+      "path": "/api/v1/memory/v_fc080e9498784f21aca89f1a9c7c8d00/adjudicate",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:22.996Z"
     },
     {
       "step": "layla-memory-confirmed",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": null
+      "recorded_at": "2026-12-01T22:35:23.016Z"
     }
   ]
 }
