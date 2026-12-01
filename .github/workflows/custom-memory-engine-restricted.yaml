@@ -30,6 +30,9 @@ concurrency:
 
 jobs:
   changes:
+    # Existing own_P is quarantined (#343). A prospective protocol and enforced reviewer
+    # protection must land before a reviewed change can enable restricted verification.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

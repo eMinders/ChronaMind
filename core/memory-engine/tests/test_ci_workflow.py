@@ -84,6 +84,7 @@ def test_verify_runs_the_safe_postgres_subset_on_pinned_services(engine: str) ->
 
 def test_restricted_workflow_is_manual_only() -> None:
     restricted = (WORKFLOWS / "custom-memory-engine-restricted.yaml").read_text(encoding="utf-8")
+    assert "if: ${{ false }}" in _job(restricted, "changes")
     assert "workflow_dispatch:" in restricted
     assert "pull_request:" not in restricted
     assert "scripts/check_test_split_gate.py" in restricted

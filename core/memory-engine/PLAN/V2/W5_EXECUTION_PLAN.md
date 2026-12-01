@@ -15,7 +15,7 @@ Runtime implementation and development verification follow the issue contracts b
 | W4 merged to `main` | PR #322, merge commit `faf723cf95753527b255e3da6ac29c7a4c14800f` | Pass |
 | G4 null-suite floor | `reports/w4/g4_dev.json`, final replay at `2cdd0b7`, 0/100 threshold-qualified false admissions, scenario CP upper `0.0362166926` | Pass on development split |
 | G4b instrument validity | `reports/w4/check_g4b.py`, public-event own_U recovery 20/20 | Pass |
-| G-TS frozen-split integrity | `scripts/check_test_split_gate.py`, all nine frozen split files and coverage | Pass, confirmatory authorization still absent |
+| G-TS frozen-split integrity | `scripts/check_test_split_gate.py`, all nine frozen split files and coverage | Historical integrity pass before quarantine |
 | Tier-A deletion substrate | `ROADMAP_V2.md` E-037, merged implementation and integration evidence | Pass |
 | W4 statistical parameters | `V2-D30`, `V2-D31`, `V2-D34` | Resolved |
 | W5 retention decision | `V2-D14` | Resolved |
@@ -73,7 +73,7 @@ C-027 cognition cost accounting is wired with every cognition-producing path and
 
 ## Development verification
 
-Use the required pull-request workflows for engine static checks, PostgreSQL integration, application boundaries, API and Studio. The separate `app-engine-boundary` job exercises live API routes with the engine interpreter and disposable PostgreSQL/pgvector and requires zero skips. Run the safe engine selections in `.github/workflows/custom-memory-engine.yaml`. Full split and benchmark checks require the manual restricted workflow and its environment approval.
+Use the required pull-request workflows for engine static checks, PostgreSQL integration, application boundaries, API and Studio. The separate `app-engine-boundary` job exercises live API routes with the engine interpreter and disposable PostgreSQL/pgvector and requires zero skips. Run the safe engine selections in `.github/workflows/custom-memory-engine.yaml`. Restricted verification is disabled pending a prospective protocol and enforced reviewer protection.
 
 ## W5 lane closure checks after authorization
 
@@ -82,9 +82,8 @@ ruff check and format check
 pyright
 engine source identity
 plan references, status audit, and plan coverage
-statistics checker and G-TS
-non-integration engine tests
-full PostgreSQL integration suite
+statistics checker and development-only pilot guards
+non-integration and PostgreSQL cases with synthetic or eligible development inputs
 API and Studio suites
 public API import-boundary and role checks
 ```
