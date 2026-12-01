@@ -8,4 +8,6 @@
 | 4. Safe abstention | `tests/test_cognition_candidates.py::test_a_provider_failure_discards_the_entire_attempt` | Four failures covering malformed proposals, model unavailability, ungrounded quotation and invalid score returned zero candidates. A separate malformed-vector control recorded zero provider calls. |
 | 5. Role and channel isolation | `tests/test_cognition_candidates.py::test_a_tier_c_context_is_refused_before_the_provider_sees_anything` | Tier C was refused before the first provider call. The implementation makes read-only public queries and returns provisional candidates with evidence. |
 
+`tests/integration/test_cognition_pipeline_db.py::test_public_discovery_submits_an_inference_only_when_the_turns_ground_the_relation` exercises the complete production write with a synthetic provider. English inverted phrasing, Arabic clauses in Arabic frames, and English clauses in an Arabic frame each produced an inferred hypothesis with two supports out of two opportunities. An indirect statement suppressed the same write despite the provider labeling both passages as support. The source language therefore remains inspectable at the engine ledger boundary.
+
 The development provider and embedder are deterministic fixtures. These checks establish the candidate contract and isolation. Live-model recall and held-out precision require separate measurement.
