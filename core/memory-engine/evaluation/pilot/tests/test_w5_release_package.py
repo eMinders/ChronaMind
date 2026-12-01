@@ -16,6 +16,7 @@ from evaluation.pilot.w5_release_package import (
     _canonical_payload,
     _owner_bytes,
     _review_bytes,
+    main,
     verify_release_package,
 )
 
@@ -47,14 +48,59 @@ def _sign(data: bytes, private: str, destination: Path) -> None:
 
 def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
     now = datetime.now(UTC).replace(microsecond=0)
+    repository = root / "repo"
+    repository.mkdir()
+    trust_root = root / "trust"
+    trust_root.mkdir()
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
+    git("init", "-q")
+    paths = {name: f"{name}.txt" for name in ("protocol", "freeze", "config", "scorer")}
+    artifacts = {}
+    for name, relative in paths.items():
+        content = f"invented {name}\n".encode()
+        (repository / relative).write_bytes(content)
+        artifacts[name] = {"tag": f"w5-{name}-1", "sha256": sha256(content).hexdigest()}
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "invented release")
+    for artifact in artifacts.values():
+        git("tag", artifact["tag"])
+    (trust_root / "artifact_paths.json").write_bytes(canonical_json(paths))
+    custodian, custody_key = _key(trust_root, "custodian")
+
+    def evidence(suite: str) -> dict:
+        public = sha256(f"invented public partition {suite}".encode()).hexdigest()
+        sealed = sha256(f"invented sealed partition {suite}".encode()).hexdigest()
+        values = {}
+        for label in ("acl_snapshot", "access_ledger"):
+            content = f"invented {suite} {label}".encode()
+            (trust_root / f"{suite}.{label}").write_bytes(content)
+            values[f"{label}_sha256"] = sha256(content).hexdigest()
+        return {
+            "public_sha256": public,
+            "sealed_sha256": sealed,
+            "methodology_owner_decision": "eligible",
+            "supervisor_decision": "eligible",
+            "custody": {
+                **values,
+                "observed_public_sha256": public,
+                "observed_sealed_sha256": sealed,
+                "identity": custodian,
+                "reconciled_at": (now - timedelta(hours=3)).isoformat(),
+                "disjoint_lineage_verified": True,
+                "acl_separation_verified": True,
+                "access_logs_reconciled": True,
+                "unresolved_gaps": 0,
+            },
+        }
+
     payload = ReleasePayload.model_validate_json(
         canonical_json(
             {
-                "protocol": {"tag": "w5-protocol-1", "sha256": "1" * 64},
-                "freeze": {"tag": "w5-freeze-1", "sha256": "2" * 64},
-                "config": {"tag": "w5-config-1", "sha256": "3" * 64},
-                "scorer": {"tag": "w5-scorer-1", "sha256": "4" * 64},
-                "immutable_revision": "a" * 40,
+                **artifacts,
+                "immutable_revision": git("rev-parse", "HEAD"),
                 "provider": "pinned-provider",
                 "endpoints": ["https://provider.example/v1"],
                 "custody_authority": "https://custody.example/",
@@ -62,8 +108,7 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
                     {
                         "suite": "P",
                         "edition": "own_P-1",
-                        "public_sha256": "5" * 64,
-                        "sealed_sha256": "6" * 64,
+                        **evidence("P"),
                         "grid_count": 4,
                         "grid_sha256": "7" * 64,
                         "publisher_login": "publisher_p",
@@ -73,8 +118,7 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
                     {
                         "suite": "U",
                         "edition": "own_U-1",
-                        "public_sha256": "8" * 64,
-                        "sealed_sha256": "9" * 64,
+                        **evidence("U"),
                         "grid_count": 4,
                         "grid_sha256": "a" * 64,
                         "publisher_login": "publisher_u",
@@ -85,8 +129,14 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
             }
         )
     )
-    trust_root = root / "trust"
-    trust_root.mkdir()
+    for suite in payload.suites:
+        statement = {
+            "role": "custodian",
+            "suite": suite.suite,
+            "edition": suite.edition,
+            "package_sha256": sha256(_canonical_payload(payload)).hexdigest(),
+        }
+        _sign(canonical_json(statement), custody_key, root / f"{suite.suite}.custodian.sig")
     reviewer_rows = []
     reviewers = []
     roles = ("methodology_owner", "project_lead", "supervisor")
@@ -136,7 +186,7 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
     metadata.write_bytes(
         canonical_json(
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "package_sha256": package_digest,
                 "payload": payload.model_dump(mode="json"),
                 "reviewers": reviewer_rows,
@@ -147,9 +197,109 @@ def _package(root: Path) -> tuple[Path, Path, ReleasePayload]:
     return metadata, trust_root, payload
 
 
+def test_release_cli_emits_only_verified_rows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    metadata, trust_root, payload = _package(tmp_path)
+    args = [str(metadata), "--trust-root", str(trust_root), "--repository", str(tmp_path / "repo")]
+    assert main(args) == 0
+    assert [(row["suite"], row["immutable_revision"]) for row in json.loads(capsys.readouterr().out)] == [
+        (suite, payload.immutable_revision) for suite in ("P", "U")
+    ]
+    (trust_root / "U.access_ledger").write_bytes(b"")
+    with pytest.raises(ValueError, match="custody_evidence_missing_or_mismatched"):
+        main(args)
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("name", ["protocol", "freeze", "config", "scorer"])
+def test_rejects_changed_working_file_with_valid_signatures(tmp_path: Path, name: str) -> None:
+    metadata, trust_root, _ = _package(tmp_path)
+    (tmp_path / "repo" / f"{name}.txt").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="release_artifact_digest_mismatch"):
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
+
+
+@pytest.mark.parametrize("failure", ["revision", "tag", "missing-tag"])
+def test_rejects_wrong_checkout_or_tag(tmp_path: Path, failure: str) -> None:
+    metadata, trust_root, payload = _package(tmp_path)
+    repo = tmp_path / "repo"
+    git = ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    if failure == "missing-tag":
+        subprocess.run([*git, "tag", "-d", payload.freeze.tag], check=True)
+    else:
+        subprocess.run([*git, "commit", "--allow-empty", "-qm", "other"], check=True)
+        if failure == "tag":
+            subprocess.run([*git, "tag", "-f", payload.freeze.tag], check=True)
+            subprocess.run([*git, "checkout", "-q", payload.immutable_revision], check=True)
+    with pytest.raises(ValueError, match="release_(revision_mismatch|tag_revision_mismatch|git_object_unavailable)"):
+        verify_release_package(metadata, trust_root, repo)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("methodology_owner_decision", "under_review"),
+        ("supervisor_decision", "unenrolled"),
+        ("observed_public_sha256", "f" * 64),
+        ("observed_sealed_sha256", "f" * 64),
+        ("access_logs_reconciled", False),
+        ("unresolved_gaps", 1),
+        ("disjoint_lineage_verified", False),
+        ("acl_separation_verified", False),
+    ],
+)
+def test_rejects_inadequate_suite_evidence(tmp_path: Path, field: str, value: object) -> None:
+    metadata, trust_root, _ = _package(tmp_path)
+    document = json.loads(metadata.read_text())
+    suite = document["payload"]["suites"][1]
+    (suite if field.endswith("decision") else suite["custody"])[field] = value
+    metadata.write_bytes(canonical_json(document))
+    with pytest.raises(ValueError, match="literal_error|partition_reconciliation_mismatch"):
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
+
+
+@pytest.mark.parametrize("evidence", ["acl_snapshot", "access_ledger"])
+def test_rejects_substituted_evidence(tmp_path: Path, evidence: str) -> None:
+    metadata, trust_root, _ = _package(tmp_path)
+    (trust_root / f"P.{evidence}").write_bytes((trust_root / f"U.{evidence}").read_bytes())
+    with pytest.raises(ValueError, match="custody_evidence_missing_or_mismatched"):
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
+
+
+def test_checks_committed_blob_even_if_working_file_matches(tmp_path: Path) -> None:
+    metadata, trust, _ = _package(tmp_path)
+    repo = tmp_path / "repo"
+    paths = json.loads((trust / "artifact_paths.json").read_text())
+    paths["protocol"], paths["freeze"] = paths["freeze"], paths["protocol"]
+    (trust / "artifact_paths.json").write_bytes(canonical_json(paths))
+    (repo / "freeze.txt").write_bytes((repo / "protocol.txt").read_bytes())
+    with pytest.raises(ValueError, match="release_artifact_digest_mismatch"):
+        verify_release_package(metadata, trust, repo)
+
+
+@pytest.mark.parametrize(
+    "first_role,second_role,error",
+    [("custodian", "methodology_owner", "independent_reviewer"), ("supervisor", "project_owner", "independent_owner")],
+)
+def test_rejects_shared_keys_across_roles(tmp_path: Path, first_role: str, second_role: str, error: str) -> None:
+    metadata, trust, _ = _package(tmp_path)
+    second = trust / f"{second_role}.trust"
+    identity = second.read_text().split()[0]
+    key = (trust / f"{first_role}.trust").read_text().split(maxsplit=1)[1]
+    second.write_text(f"{identity} {key}")
+    with pytest.raises(ValueError, match=error):
+        verify_release_package(metadata, trust, tmp_path / "repo")
+
+
+def test_rejects_replayed_custodian_signature(tmp_path: Path) -> None:
+    metadata, trust_root, _ = _package(tmp_path)
+    (tmp_path / "P.custodian.sig").write_bytes((tmp_path / "U.custodian.sig").read_bytes())
+    with pytest.raises(ValueError, match="release_signature_invalid"):
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
+
+
 def test_w5_release_package_accepts_three_reviewers_and_two_later_owner_authorizations(tmp_path: Path) -> None:
     metadata, trust_root, _ = _package(tmp_path)
-    result = verify_release_package(metadata, trust_root)
+    result = verify_release_package(metadata, trust_root, tmp_path / "repo")
     assert [item.suite for item in result] == ["P", "U"]
     assert all(item.package_sha256 for item in result)
 
@@ -162,7 +312,7 @@ def test_dates_are_authenticated(tmp_path: Path, section: str, field: str) -> No
     row[field] = (datetime.fromisoformat(row[field]) - timedelta(seconds=15)).isoformat()
     metadata.write_bytes(canonical_json(value))
     with pytest.raises(ValueError, match="signature_invalid"):
-        verify_release_package(metadata, trust_root)
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
 
 
 def test_distinct_review_roles_require_distinct_public_keys(tmp_path: Path) -> None:
@@ -170,7 +320,7 @@ def test_distinct_review_roles_require_distinct_public_keys(tmp_path: Path) -> N
     line = (trust_root / "methodology_owner.trust").read_text().split(maxsplit=1)[1]
     (trust_root / "project_lead.trust").write_text("review-b " + line)
     with pytest.raises(ValueError, match="independent_reviewer_keys_required"):
-        verify_release_package(metadata, trust_root)
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
 
 
 def test_w5_release_package_rejects_tampered_metadata(tmp_path: Path) -> None:
@@ -179,7 +329,7 @@ def test_w5_release_package_rejects_tampered_metadata(tmp_path: Path) -> None:
     value["payload"]["provider"] = "tampered"
     metadata.write_bytes(canonical_json(value))
     with pytest.raises(ValueError, match="digest_mismatch"):
-        verify_release_package(metadata, trust_root)
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
 
 
 def test_w5_release_package_rejects_duplicate_reviewer_identity(tmp_path: Path) -> None:
@@ -188,4 +338,4 @@ def test_w5_release_package_rejects_duplicate_reviewer_identity(tmp_path: Path) 
     value["reviewers"][1]["identity"] = value["reviewers"][0]["identity"]
     metadata.write_bytes(canonical_json(value))
     with pytest.raises(ValueError, match="duplicate_reviewer_identity"):
-        verify_release_package(metadata, trust_root)
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
