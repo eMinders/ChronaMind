@@ -573,6 +573,7 @@ def _verification_record(raw: object) -> VerificationRecord:
     support_ids = _artifact_pin_ids(raw.get("support_artifact_ids"), "support_artifact_ids")
     held_out_ids = _artifact_pin_ids(raw.get("held_out_artifact_ids"), "held_out_artifact_ids")
     negative_control_clean = raw.get("negative_control_clean", True)
+    effective_opportunity = raw.get("effective_opportunity")
     try:
         support, held_out = windows_from(raw.get("support_window"), raw.get("held_out_window"))
         record = VerificationRecord(
@@ -586,6 +587,7 @@ def _verification_record(raw: object) -> VerificationRecord:
             support_artifact_ids=support_ids,
             held_out_artifact_ids=held_out_ids,
             negative_control_clean=negative_control_clean,  # type: ignore[arg-type]
+            effective_opportunity=effective_opportunity,  # type: ignore[arg-type]
         )
     except VerificationError as exc:
         raise EntryError("validation_error", exc.code) from exc

@@ -51,6 +51,7 @@ from custom_memory_engine.soundness.admission import (
     DEFAULT_TAU_COVERAGE,
     AdmissionError,
     Ledger,
+    cp_upper,
 )
 from custom_memory_engine.soundness.admission import (
     assess as assess_soundness_admission,
@@ -116,6 +117,7 @@ class VerificationRecord:
     support_artifact_ids: tuple[str, ...] = ()
     held_out_artifact_ids: tuple[str, ...] = ()
     negative_control_clean: bool = True
+    effective_opportunity: int | None = None
     tau_confidence: float = DEFAULT_TAU_CONFIDENCE
     tau_coverage: float = DEFAULT_TAU_COVERAGE
 
@@ -136,6 +138,12 @@ class VerificationRecord:
         )
         if not isinstance(self.negative_control_clean, bool):
             raise VerificationError("negative_control_clean_invalid")
+        if self.effective_opportunity is not None and (
+            isinstance(self.effective_opportunity, bool)
+            or not isinstance(self.effective_opportunity, int)
+            or self.effective_opportunity < 1
+        ):
+            raise VerificationError("effective_opportunity_invalid")
         for threshold in (self.tau_confidence, self.tau_coverage):
             if isinstance(threshold, bool) or not isinstance(threshold, int | float) or not isfinite(threshold):
                 raise VerificationError("threshold_invalid")
@@ -259,14 +267,21 @@ async def record_verification(
             refutation_attempts = int(stats_row[4])
             verified_method_id = None if stats_row[5] is None else str(stats_row[5])
             try:
-                ledger = Ledger(support=support, counter=counter, undetermined=undetermined)
                 assessment = assess_soundness_admission(
-                    ledger,
+                    Ledger(support=support, counter=counter, undetermined=undetermined),
                     refutation_attempts=refutation_attempts,
                     negative_control_clean=record.negative_control_clean,
                     tau_confidence=record.tau_confidence,
                     tau_coverage=record.tau_coverage,
                 )
+                if record.effective_opportunity is not None:
+                    if record.effective_opportunity > opportunity:
+                        raise AdmissionError("effective_opportunity_must_not_exceed_opportunity")
+                    effective_upper = cp_upper(
+                        min(record.effective_opportunity, counter + undetermined), record.effective_opportunity
+                    )
+                    if 1.0 - effective_upper < record.tau_confidence:
+                        raise AdmissionError("dependence_conservative_confidence_below_threshold")
             except AdmissionError:
                 raise VerificationError("admission_bound_unmet") from None
             if not assessment.admissible:
