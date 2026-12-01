@@ -92,6 +92,9 @@ AUDIT_DETAIL_KEYS = frozenset(
         # be a path or a URL, and `audit_event` outlives deletion (V2-D54).
         "counter_evidence_supplied",
         "counter_evidence_linked",
+        "refutation_decision",
+        "successor_id",
+        "counter_edge_ids",
         # procedure outcome feedback (E-027): a boolean that an episode was cited, never the episode's id (a locator)
         "episode_referenced",
         # abstraction expiry (V2-D97): two counts. The window itself is not audited -- it is a policy value, and the

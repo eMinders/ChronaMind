@@ -91,10 +91,12 @@ async def run_refutation_probes(
                 " JOIN {mv} AS f ON f.user_id = a.user_id AND f.id = a.from_id"
                 " JOIN {mv} AS t ON t.user_id = a.user_id AND t.id = a.to_id"
                 " WHERE a.user_id = %s AND a.type = 'contradicts'"
-                " AND a.origin::text = ANY(%s)"
+                " AND (a.origin::text = ANY(%s) OR EXISTS (SELECT 1 FROM {audit} event"
+                " WHERE event.user_id=a.user_id AND event.memory_ref=a.to_id AND event.event_type='lifecycle_refuted'"
+                " AND event.details->'counter_edge_ids' ? a.id))"
                 " AND (a.from_id = ANY(%s) OR a.to_id = ANY(%s))"
                 " ORDER BY a.from_id, a.to_id, a.id"
-            ).format(assoc=assoc_table, mv=mv_table),
+            ).format(assoc=assoc_table, mv=mv_table, audit=sql.Identifier(schema_name, "audit_event")),
             (user_id, list(_CONTRADICT_ORIGINS), target_list, target_list),
         )
         for row in await cursor.fetchall():
