@@ -232,7 +232,8 @@ def analyze_g5(
                     scheduled=size,
                     numerator=counts["verified_true"],
                     denominator=denominator,
-                    missing=0,
+                    missing=int(denominator == 0),
+                    executed_scenarios=size,
                     value=counts["verified_true"] / denominator if denominator else None,
                 )
             )

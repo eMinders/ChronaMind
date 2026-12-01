@@ -70,6 +70,9 @@ def test_g5_no_admissions_and_invalid_grid():
     empty = scenario(511).model_copy(update={"cluster_id": "0"})
     r = p_report([empty])
     assert r["paired_precision"] is r["candidate_far"]["ratio_upper"] is None
+    for cell in r["stratum_metrics"]:
+        assert cell["executed_scenarios"] == cell["scheduled"] == 1
+        assert cell["denominator"] == 0 and cell["missing"] == 1 and cell["value"] is None
     assert r["decision"]["status"] == "inconclusive"
     with pytest.raises(ValueError, match="scenario_grid"):
         analyze_g5(["0", "1"], [empty, empty], iid_scenarios=True, sign_exchangeable=True)

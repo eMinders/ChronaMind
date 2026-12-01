@@ -50,7 +50,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import unicodedata
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from typing import Any, Literal
 
 import httpx
@@ -58,6 +58,7 @@ import httpx
 from app.core.config import settings
 from app.core.logging import logger
 from app.services.memory_slots import (
+    CONTEXT_MESSAGES,
     NullSlotClassifier,
     SlotClassification,
     SlotClassifier,
@@ -260,6 +261,7 @@ class MemoryEngineClient:
         self, user_id: str, scope: str, messages: list[dict], *, session_id: str | None, history_epoch: int
     ) -> None:
         """The body of :meth:`add`, run under the session's lock."""
+        context: deque[str] = deque(maxlen=CONTEXT_MESSAGES)
         try:
             for position, message in enumerate(messages):
                 text = str(message.get("content") or "")
@@ -289,14 +291,13 @@ class MemoryEngineClient:
                     key = (user_id, turn_id)
                     classification = self._classifications.get(key)
                     if classification is None:
-                        context = [str(earlier.get("content") or "") for earlier in messages[:position]]
                         classification = await self._slot_classifier.classify(text, context)
                         self._remember_classification(key, classification)
                     else:
                         self._classifications.move_to_end(key)
-                    if not classification.claim:
-                        continue
-                    await self._post(user_id, "assert", _claim_arguments(scope, text, turn_id, classification))
+                    if classification.claim:
+                        await self._post(user_id, "assert", _claim_arguments(scope, text, turn_id, classification))
+                context.append(text)
             logger.info("long_term_memory_updated_successfully", user_id=user_id, messages=len(messages))
         except Exception as error:  # noqa: BLE001 - see `search`
             logger.exception("failed_to_update_long_term_memory", user_id=user_id, error=str(error))
