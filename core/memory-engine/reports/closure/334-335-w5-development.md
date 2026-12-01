@@ -1,4 +1,4 @@
-# Paired dissent and correction persistence, #334 and #335
+# Seven-cycle paired dissent, #334 and #335
 
 Both arms received identical event text, method versions and parameter hashes, three opportunities per cycle, seven cycles, and the same queue and model configuration. The manifest includes the actual scheduler limits. Each arm used its own principal and queue. Both received the same two public Tier-C corrections, and `stats` showed that both initial beliefs retired. Only the isolated control handler omitted the durable negative constraint. The deployed engine has no ablation switch.
 
