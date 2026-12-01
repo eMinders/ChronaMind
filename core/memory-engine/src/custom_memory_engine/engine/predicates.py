@@ -409,8 +409,8 @@ async def fetch_scoped_rows(
         )
         await cursor.execute(
             sql.SQL(
-                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, m.semantic_slot, m.um_facet{identity} "
-                "FROM {table} AS m "
+                "SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, "
+                "m.semantic_slot, m.um_facet{identity} FROM {table} AS m "
                 "WHERE {artifact_filter} "
                 "ORDER BY lower(m.recorded_range) DESC NULLS LAST, m.id LIMIT %(row_limit)s"
             ).format(

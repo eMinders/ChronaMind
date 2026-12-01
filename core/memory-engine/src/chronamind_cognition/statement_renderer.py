@@ -36,12 +36,12 @@ class ProvenanceMetadata(Protocol):
     readable: bool
 
 
-class EngineClient(Protocol):
-    async def call(self, context: object, operation: str, arguments: dict[str, object]) -> object: ...
+class EngineClient[C](Protocol):
+    async def call(self, context: C, operation: str, arguments: dict[str, object], /) -> object: ...
 
 
 class TemplateSelector(Protocol):
-    async def select_template(self, relation: VerifiedRelation) -> str: ...
+    async def select_template(self, relation: VerifiedRelation, /) -> str: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,9 +230,9 @@ def _template(template_id: TemplateId, relation: VerifiedRelation) -> str:
     return templates[template_id].format(**values)
 
 
-async def render_statement(
-    engine: EngineClient,
-    context: object,
+async def render_statement[C](
+    engine: EngineClient[C],
+    context: C,
     artifact_id: str,
     selector: TemplateSelector,
 ) -> RenderedStatement:

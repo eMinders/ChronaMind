@@ -188,8 +188,8 @@ class Artifact:
 
     __slots__ = (
         "artifact_id", "bound", "channel", "conflict_sides", "content", "hop_distance", "kind", "label",
-        "lifecycle", "predicate", "semantic_slot", "preconditions", "provenance", "scope_path", "steps", "support_summary",
-        "verification", "um_facet", "allowed_uses", "salience",
+        "lifecycle", "predicate", "semantic_slot", "preconditions", "provenance", "scope_path", "steps",
+        "support_summary", "verification", "um_facet", "allowed_uses", "salience",
     )  # fmt: skip
 
     def __init__(
@@ -792,8 +792,8 @@ class ReadHandlers:
         async with self.runtime.session(user) as connection, connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
-                    "SELECT id, kind, lifecycle, content, predicate_key, semantic_slot, scope_path, visibility, um_facet, "
-                    "status = 'active' AND event_range @> transaction_timestamp() "
+                    "SELECT id, kind, lifecycle, content, predicate_key, semantic_slot, scope_path, visibility, "
+                    "um_facet, status = 'active' AND event_range @> transaction_timestamp() "
                     "AND recorded_range @> transaction_timestamp() FROM {t} "
                     "WHERE id = %s AND kind IS NOT NULL AND lifecycle IS NOT NULL"
                 ).format(t=self.runtime.table("memory_version")),
