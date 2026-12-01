@@ -184,7 +184,8 @@ class Artifact:
 
     __slots__ = (
         "artifact_id", "bound", "channel", "conflict_sides", "content", "hop_distance", "kind", "label",
-        "lifecycle", "preconditions", "provenance", "scope_path", "steps", "support_summary", "verification",
+        "lifecycle", "predicate", "preconditions", "provenance", "scope_path", "steps", "support_summary",
+        "verification",
     )  # fmt: skip
 
     def __init__(
@@ -197,6 +198,7 @@ class Artifact:
         scope_path: str,
         channel: Channel,
         verification: str,
+        predicate: str = "",
         shape: ProcedureShape | None = None,
         hop_distance: int = 0,
         provenance: tuple[ProvenanceReference, ...] = (),
@@ -210,6 +212,7 @@ class Artifact:
         self.lifecycle = lifecycle
         self.content = content
         self.scope_path = scope_path
+        self.predicate = predicate
         self.channel = channel
         self.verification = verification
         self.hop_distance = hop_distance
@@ -229,6 +232,7 @@ class Artifact:
             self.lifecycle,
             self.content,
             self.scope_path,
+            self.predicate,
             self.channel,
             self.verification,
             self.preconditions,
@@ -760,7 +764,7 @@ class ReadHandlers:
         async with self.runtime.session(user) as connection, connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
-                    "SELECT id, kind, lifecycle, content, scope_path, visibility FROM {t} "
+                    "SELECT id, kind, lifecycle, content, predicate_key, scope_path, visibility FROM {t} "
                     "WHERE id = %s AND kind IS NOT NULL AND lifecycle IS NOT NULL"
                 ).format(t=self.runtime.table("memory_version")),
                 (artifact_id,),
@@ -768,11 +772,12 @@ class ReadHandlers:
             row = await cursor.fetchone()
             if row is None:
                 raise EntryError("forbidden")  # absent and unreadable are the same answer (T-11, T-18)
-            raw_id, raw_kind, raw_lifecycle, raw_content, raw_scope, raw_visibility = row
+            raw_id, raw_kind, raw_lifecycle, raw_content, raw_predicate, raw_scope, raw_visibility = row
             identifier = str(raw_id)
             kind = str(raw_kind)
             lifecycle = str(raw_lifecycle)
             content = str(raw_content)
+            predicate = str(raw_predicate)
             scope_path = str(raw_scope)
             if not row_visible(call.ctx.read_set, scope_path, str(raw_visibility)):
                 raise EntryError("forbidden")
@@ -857,6 +862,7 @@ class ReadHandlers:
                 lifecycle=lifecycle,
                 content=item.text,
                 scope_path=scope_path,
+                predicate=predicate,
                 channel="facts",
                 verification=verification,
                 provenance=item.provenance,
@@ -870,6 +876,7 @@ class ReadHandlers:
                 lifecycle=lifecycle,
                 content=hyp.text,
                 scope_path=scope_path,
+                predicate=predicate,
                 channel="hypotheses",
                 verification=verification,
                 shape=shape,
@@ -886,6 +893,7 @@ class ReadHandlers:
                 lifecycle=lifecycle,
                 content=proc.text,
                 scope_path=scope_path,
+                predicate=predicate,
                 channel="procedures",
                 verification=verification,
                 shape=shape,
@@ -899,6 +907,7 @@ class ReadHandlers:
                 lifecycle=lifecycle,
                 content=content,
                 scope_path=scope_path,
+                predicate=predicate,
                 channel="conflicts",
                 verification=verification,
                 shape=shape,
@@ -1508,6 +1517,7 @@ class ReadHandlers:
                             lifecycle=row.lifecycle,
                             content=row.content,
                             scope_path=row.scope_path,
+                            predicate=row.predicate_key,
                             channel=channel,
                             verification=verification,
                             shape=shapes.get(row.id, NO_SHAPE) if row.kind == "procedure" else None,
@@ -1570,6 +1580,7 @@ class ReadHandlers:
                     lifecycle=row.lifecycle,
                     content=content,
                     scope_path=row.scope_path,
+                    predicate=row.predicate_key,
                     channel=channel,
                     verification=_verification_for(row.lifecycle, verifications.get(artifact_id)),
                     shape=shapes.get(artifact_id, NO_SHAPE) if row.kind == "procedure" else None,

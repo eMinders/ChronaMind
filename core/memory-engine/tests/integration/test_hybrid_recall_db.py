@@ -92,6 +92,15 @@ def fact_ids(result: QueryResult) -> list[str]:
 # ----------------------------------------------------------------------------------------- relevance, not recency
 
 
+async def test_query_and_get_project_the_typed_predicate(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _):
+        await seed(conn, "v-predicate", "I prefer tea", minutes=0)
+        result = await query(engine, {"text": "tea"})
+        assert result.facts[0].predicate == "statement"
+        fetched = await engine.call(caller("alice", "B"), "get", {"artifact_id": "v-predicate"})
+        assert fetched.predicate == "statement"
+
+
 async def test_a_relevance_query_returns_the_matching_memory_rather_than_the_newest_ones(database) -> None:  # noqa: F811
     """The defect this phase fixes: ``query`` used to ignore the text entirely.
 

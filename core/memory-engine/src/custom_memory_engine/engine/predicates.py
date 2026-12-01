@@ -403,7 +403,7 @@ async def fetch_scoped_rows(
             ", m.memory_key, m.subject_key, m.predicate_key, m.single_valued, "
             "lower(m.event_range), upper(m.event_range)"
             if with_identity
-            else ""
+            else ", m.predicate_key"
         )
         await cursor.execute(
             sql.SQL(
@@ -420,8 +420,16 @@ async def fetch_scoped_rows(
         fetched = await cursor.fetchall()
         if not with_identity:
             return tuple(
-                ScopedRow(str(id_), str(kind), str(lifecycle), str(content), str(scope), str(visibility))
-                for id_, kind, lifecycle, content, scope, visibility in fetched
+                ScopedRow(
+                    str(id_),
+                    str(kind),
+                    str(lifecycle),
+                    str(content),
+                    str(scope),
+                    str(visibility),
+                    predicate_key=str(predicate_key),
+                )
+                for id_, kind, lifecycle, content, scope, visibility, predicate_key in fetched
             )
         return tuple(
             ScopedRow(
