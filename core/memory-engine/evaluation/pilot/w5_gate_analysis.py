@@ -221,9 +221,8 @@ def analyze_g5(
     for (register, noise), size in sorted(stratum_sizes.items()):
         for arm in ("P", "X-freeform"):
             counts = Counter()
-            for (r, cell_noise, _status, candidate_arm), cell in strata.items():
-                if (r, cell_noise, candidate_arm) == (register, noise, arm):
-                    counts.update(cell)
+            for status in statuses:
+                counts.update(strata.get((register, noise, status, arm), {}))
             denominator = counts["verified_true"] + counts["verified_false"]
             stratum_metrics.append(
                 dict(
@@ -284,6 +283,8 @@ def analyze_g5b(
         a, b = user_totals(left, metric), user_totals(right, metric)
         return {u: Fraction(a[u] - b[u], 60) for u in users}
 
+    if trace_metrics is not None and trace_metrics.keys() != required:
+        raise ValueError("incomplete_or_unexpected_trace_metric_grid")
     trace_metrics = trace_metrics or {}
 
     def ratio(numerator: int, denominator: int, *, missing: int = 0) -> dict:
@@ -362,6 +363,7 @@ def analyze_g5b(
         frontier[key] = dict(mean_exposure_gain=exposure, utility=utility)
         conditions[f"UM10/{key}"] = exposure > 0 and utility["interval"]["low"] > 0
     unavailable_metric = {"numerator": None, "denominator": None, "missing": 1, "value": None}
+    unavailable = set()
     per_noise = {}
     for noise in NOISE:
         per_noise[noise] = {}
@@ -371,6 +373,9 @@ def analyze_g5b(
                 emitted = 20 - row.recommendation_abstentions
                 key = (u, noise, arm)
                 supplied = trace_metrics.get(key, {})
+                for metric_name in ("UM1", "UM2", "UM3", "UM5_conditional", "UM9", "UM10"):
+                    if metric_name not in supplied:
+                        unavailable.add("UM10_prefix" if metric_name == "UM10" else metric_name)
                 metrics = {
                     "UM1": supplied.get("UM1", unavailable_metric),
                     "UM2": supplied.get("UM2", unavailable_metric),
@@ -443,5 +448,5 @@ def analyze_g5b(
         diversity=diversity,
         per_noise_metrics=per_noise,
         prefix_curves=prefix_curves,
-        unavailable_metrics=[] if trace_metrics else ["UM1", "UM2", "UM3", "UM5_conditional", "UM9", "UM10_prefix"],
+        unavailable_metrics=sorted(unavailable),
     )

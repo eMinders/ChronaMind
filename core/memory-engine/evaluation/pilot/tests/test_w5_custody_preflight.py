@@ -38,9 +38,9 @@ async def test_preflight_reports_measured_settings_grants_and_external_gaps(monk
                                 sql.Identifier(login), sql.Identifier(groups[f"w5_{kind}"])
                             )
                         )
+            assessor = "assessor_" + suffix
             try:
                 # Measure through a credential with only ordinary catalog visibility.
-                assessor = "assessor_" + suffix
                 db.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD 'invented'").format(sql.Identifier(assessor)))
                 with psycopg.connect(dsn, user=assessor, password="invented", autocommit=True) as observer:
                     report = preflight.measure(observer, publishers, scorers)

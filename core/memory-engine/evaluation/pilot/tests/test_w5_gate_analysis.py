@@ -141,6 +141,8 @@ def test_g5b_whole_users_and_controls():
 
 def test_g5b_invalid_grids_undefined_rates_and_intersection():
     users, rows = user_grid()
+    with pytest.raises(ValueError, match="trace_metric_grid"):
+        analyze_g5b(users, rows, sign_exchangeable=True, trace_metrics={})
     with pytest.raises(ValueError, match="user_noise_arm_grid"):
         analyze_g5b(users, rows[21:], sign_exchangeable=True)
     with pytest.raises(ValueError, match="user_noise_arm_grid"):
