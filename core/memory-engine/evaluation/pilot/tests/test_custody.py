@@ -1,5 +1,7 @@
 """Exercise the custody DDL and both clients on a private PostgreSQL clone."""
 
+from collections.abc import Iterator
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from typing import LiteralString, cast
@@ -59,7 +61,8 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                         assert token
                         with pytest.raises(RaiseException, match="grid_mismatch"):
                             writer.execute(
-                                "SELECT w5_pilot.commit_grid(%s,%s)", (*token, b'[{"id":"wrong","decision":null}]')
+                                "SELECT w5_pilot.append_rows(%s,1,%s::jsonb)",
+                                (*token, '[{"id":"wrong","decision":null}]'),
                             )
                         with pytest.raises(ValueError, match="unavailable"):
                             scoring_inputs(reader, binding, "0" * 64)
@@ -71,7 +74,33 @@ async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> 
                     token = owner.execute("SELECT token FROM w5_pilot.attempt").fetchone()
                     assert token
                     with pytest.raises(UniqueViolation):
-                        writer.execute("SELECT w5_pilot.commit_grid(%s,%s)", (*token, predictions))
+                        writer.execute("SELECT w5_pilot.commit_grid(%s)", token)
+
+                    owner.execute(
+                        "INSERT INTO w5_pilot.edition SELECT suite,'interrupted',package_sha256,publisher,scorer,"
+                        "opens_at,closes_at,public_partition,sealed_partition FROM w5_pilot.edition"
+                    )
+                    owner.execute(
+                        "INSERT INTO w5_pilot.slot SELECT 'U','interrupted',n,n::text FROM generate_series(1,129) n"
+                    )
+                    interrupted = replace(binding, edition="interrupted")
+
+                    def interrupt(_: bytes) -> Iterator[dict]:
+                        for n in range(1, 129):
+                            yield {"id": str(n), "decision": None}
+                        raise RuntimeError("synthetic interruption")
+
+                    with pytest.raises(RuntimeError, match="synthetic interruption"):
+                        run_publisher(writer, interrupted, interrupt)
+                    with pytest.raises(RaiseException, match="claim_unavailable"):
+                        run_publisher(writer, interrupted, interrupt)
+                    assert owner.execute(
+                        "SELECT count(*) FROM w5_pilot.prediction JOIN w5_pilot.attempt USING(token) "
+                        "WHERE edition='interrupted'"
+                    ).fetchone() == (128,)
+                    assert reader.execute(
+                        "SELECT count(*) FROM w5_pilot.scoring_input WHERE edition='interrupted'"
+                    ).fetchone() == (0,)
             finally:
                 owner.execute("DROP SCHEMA w5_pilot CASCADE")
                 for role in (publisher, scorer):

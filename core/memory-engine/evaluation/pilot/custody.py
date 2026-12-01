@@ -5,15 +5,14 @@ committed bytes and gold through a restricted view. Neither client provisions
 studies, creates roles, accepts filesystem inputs, or authorizes an edition.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal
 
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
-
-from evaluation.harness.config import canonical_json
+from psycopg.types.json import Jsonb
 
 
 @dataclass(frozen=True)
@@ -31,7 +30,7 @@ def _verified(payload: bytes | None, expected: str) -> bytes:
     return payload
 
 
-def run_publisher(conn: Connection, binding: PartitionBinding, predict: Callable[[bytes], list[dict]]) -> str:
+def run_publisher(conn: Connection, binding: PartitionBinding, predict: Callable[[bytes], Iterable[dict]]) -> str:
     """Commit the claim before retrieving any public bytes. A failed prediction consumes the edition."""
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise ValueError("idle_custody_connection_required")
@@ -45,12 +44,27 @@ def run_publisher(conn: Connection, binding: PartitionBinding, predict: Callable
     with conn.transaction():
         row = conn.execute("SELECT w5_pilot.public_input(%s)", claim).fetchone()
         public = _verified(row[0] if row else None, binding.public_sha256)
-    payload = canonical_json(predict(public))
+    first_slot = 1
+    chunk: list[dict] = []
+
+    def flush() -> None:
+        with conn.transaction():
+            conn.execute("SET LOCAL synchronous_commit = on")
+            conn.execute("SELECT w5_pilot.append_rows(%s,%s,%s)", (claim[0], first_slot, Jsonb(chunk)))
+
+    for decision in predict(public):
+        chunk.append(decision)
+        if len(chunk) == 128:
+            flush()
+            first_slot += len(chunk)
+            chunk.clear()
+    if chunk:
+        flush()
     with conn.transaction():
         conn.execute("SET LOCAL synchronous_commit = on")
-        committed = conn.execute("SELECT w5_pilot.commit_grid(%s,%s)", (claim[0], payload)).fetchone()
-        if committed is None or committed[0] != sha256(payload).digest():
-            raise ValueError("prediction_digest_mismatch")
+        committed = conn.execute("SELECT w5_pilot.commit_grid(%s)", claim).fetchone()
+        if committed is None:
+            raise ValueError("prediction_commit_unavailable")
     return committed[0].hex()
 
 

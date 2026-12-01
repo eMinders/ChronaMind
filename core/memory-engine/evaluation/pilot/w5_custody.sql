@@ -38,6 +38,13 @@ CREATE TABLE w5_pilot.attempt (
     PRIMARY KEY (suite, edition),
     FOREIGN KEY (suite, edition) REFERENCES w5_pilot.edition
 );
+-- Journal chunks survive publisher failure. Each ordinal can be written once.
+CREATE TABLE w5_pilot.prediction (
+    token uuid NOT NULL REFERENCES w5_pilot.attempt(token),
+    ordinal integer NOT NULL CHECK (ordinal > 0),
+    decision jsonb NOT NULL,
+    PRIMARY KEY (token, ordinal)
+);
 CREATE TABLE w5_pilot.commitment (
     token uuid PRIMARY KEY REFERENCES w5_pilot.attempt(token),
     payload bytea NOT NULL,
@@ -65,23 +72,35 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
       AND clock_timestamp() BETWEEN e.opens_at AND e.closes_at
 $$;
 
-CREATE FUNCTION w5_pilot.commit_grid(t uuid, predictions bytea) RETURNS bytea
+CREATE FUNCTION w5_pilot.append_rows(t uuid, first_slot integer, rows_json jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE s text; e text; grid jsonb; result bytea;
+DECLARE a w5_pilot.attempt; inserted integer;
+BEGIN
+    SELECT attempt.* INTO STRICT a FROM w5_pilot.attempt attempt JOIN w5_pilot.edition ed USING (suite, edition)
+    WHERE attempt.token = t AND attempt.claim_xid <> pg_current_xact_id() AND ed.publisher = session_user
+      AND clock_timestamp() BETWEEN ed.opens_at AND ed.closes_at;
+    IF jsonb_array_length(rows_json) NOT BETWEEN 1 AND 128 THEN RAISE EXCEPTION 'invalid_chunk_size'; END IF;
+    INSERT INTO w5_pilot.prediction(token, ordinal, decision)
+    SELECT t, s.ordinal, g.decision FROM jsonb_array_elements(rows_json) WITH ORDINALITY g(decision, idx)
+    JOIN w5_pilot.slot s ON s.suite = a.suite AND s.edition = a.edition AND s.ordinal = first_slot + g.idx - 1
+    WHERE jsonb_typeof(g.decision->'id') = 'string' AND s.decision_id = g.decision->>'id' AND g.decision ? 'decision';
+    GET DIAGNOSTICS inserted = ROW_COUNT;
+    IF inserted <> jsonb_array_length(rows_json) THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
+END $$;
+
+CREATE FUNCTION w5_pilot.commit_grid(t uuid) RETURNS bytea
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE s text; e text; predictions bytea; result bytea;
 BEGIN
     SELECT a.suite, a.edition INTO STRICT s, e FROM w5_pilot.attempt a JOIN w5_pilot.edition ed USING (suite, edition)
     WHERE a.token = t AND a.claim_xid <> pg_current_xact_id() AND ed.publisher = session_user
       AND clock_timestamp() BETWEEN ed.opens_at AND ed.closes_at;
-    grid := convert_from(predictions, 'UTF8')::jsonb;
-    IF jsonb_typeof(grid) IS DISTINCT FROM 'array' OR jsonb_array_length(grid) = 0 THEN
-        RAISE EXCEPTION 'empty_prediction_grid';
-    END IF;
-    IF EXISTS (
-        SELECT 1 FROM jsonb_array_elements(grid) WITH ORDINALITY AS g(row, ordinal)
-        FULL JOIN (SELECT ordinal, decision_id FROM w5_pilot.slot WHERE suite = s AND edition = e) expected USING (ordinal)
-        WHERE expected.decision_id IS NULL OR jsonb_typeof(g.row->'id') IS DISTINCT FROM 'string'
-           OR expected.decision_id IS DISTINCT FROM g.row->>'id' OR NOT (g.row ? 'decision')
-    ) THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
+    IF EXISTS (SELECT 1 FROM w5_pilot.slot expected WHERE expected.suite = s AND expected.edition = e
+               AND NOT EXISTS (SELECT 1 FROM w5_pilot.prediction p WHERE p.token = t AND p.ordinal = expected.ordinal))
+    THEN RAISE EXCEPTION 'prediction_grid_mismatch'; END IF;
+    SELECT convert_to(jsonb_agg(decision ORDER BY ordinal)::text, 'UTF8') INTO predictions
+    FROM w5_pilot.prediction WHERE token = t;
+    IF predictions IS NULL THEN RAISE EXCEPTION 'empty_prediction_grid'; END IF;
     INSERT INTO w5_pilot.commitment(token, payload) VALUES (t, predictions) RETURNING digest INTO result;
     RETURN result;
 END $$;
@@ -92,5 +111,5 @@ FROM w5_pilot.edition e JOIN w5_pilot.attempt a USING (suite, edition)
 JOIN w5_pilot.commitment c USING (token) WHERE e.scorer = session_user;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA w5_pilot FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA w5_pilot FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION w5_pilot.claim(text,text,text), w5_pilot.public_input(uuid), w5_pilot.commit_grid(uuid,bytea) TO w5_publisher;
+GRANT EXECUTE ON FUNCTION w5_pilot.claim(text,text,text), w5_pilot.public_input(uuid), w5_pilot.append_rows(uuid,integer,jsonb), w5_pilot.commit_grid(uuid) TO w5_publisher;
 GRANT SELECT ON w5_pilot.scoring_input TO w5_scorer;
