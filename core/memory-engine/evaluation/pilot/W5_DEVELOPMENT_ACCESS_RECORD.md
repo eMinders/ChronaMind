@@ -12,4 +12,6 @@ During pre-W6 feasibility preparation on 2026-12-01, the budget implementation a
 
 The pre-W6 CI agent separately reported that an initial unit run imported benchmark generator source through a type annotation. It reported no protected-input read or confirmatory execution. It moved the import behind `TYPE_CHECKING` and repeated local verification with imports from the research package blocked. Include that initial source access in the custodian's review.
 
+The G5b public-trace agent reported an incidental benchmark-generator import through a package initializer during preliminary testing. It reported using no benchmark samples. The gate-analysis agent separately read two neighboring synthetic test modules and the engine package configuration outside its assigned file list, and reported no study data access. Record both deviations for independent review.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.

@@ -131,7 +131,7 @@ def _decision(conditions: dict[str, bool | None]) -> dict:
         conditions=conditions,
         statistical_success=not (missing or adverse),
         release_authorized=False,
-        evidence="synthetic_rehearsal",
+        evidence_provenance="requires_external_custody_record",
     )
 
 
@@ -144,12 +144,17 @@ def analyze_g5(
         raise ValueError("incomplete_or_duplicate_scenario_grid")
     statuses = dict(both=0, P_only=0, X_only=0, neither=0)
     precision = {}
+    stratum_pairs: dict[tuple[str, str], dict[str, Fraction]] = {}
+    stratum_sizes: Counter[tuple[str, str]] = Counter()
     strata: dict[tuple, Counter] = {}
     affected = admitting = admitted = false = 0
     controls: dict[str, bool | None] = {}
     for cluster in ids:
         row = rows[cluster]
         p, x = row.proposed, row.freeform
+        stratum = row.register_id, row.noise
+        stratum_sizes[stratum] += 1
+        paired_stratum = stratum_pairs.setdefault(stratum, {})
         a, b = p.admissions, x.admissions
         status = ("both" if b else "P_only") if a else ("X_only" if b else "neither")
         statuses[status] += 1
@@ -159,6 +164,7 @@ def analyze_g5(
             precision[cluster] = Fraction(p.slots.count("verified_true"), a) - Fraction(
                 x.slots.count("verified_true"), b
             )
+            paired_stratum[cluster] = precision[cluster]
         f = p.slots.count("verified_false")
         admitting += bool(a)
         affected += bool(f)
@@ -207,6 +213,16 @@ def analyze_g5(
         paired_precision=paired,
         joint_admission=statuses,
         undefined_pairs=n - len(precision),
+        stratum_effects=[
+            dict(
+                register=r,
+                noise=noise,
+                scheduled=stratum_sizes[r, noise],
+                defined=len(effects),
+                paired_precision=_contrast(effects, 1) if effects else None,
+            )
+            for (r, noise), effects in sorted(stratum_pairs.items())
+        ],
         slot_counts=[
             dict(register=r, noise=noise, status=s, arm=a, counts=dict(counts))
             for (r, noise, s, a), counts in sorted(strata.items())

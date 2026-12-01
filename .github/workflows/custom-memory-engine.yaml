@@ -163,6 +163,7 @@ jobs:
           tests/integration/test_full_schema.py
           evaluation/pilot/tests/test_custody.py
           tests/integration/test_w5_public_runtime_db.py
+          tests/integration/test_w5_public_personalization_db.py
           tests/integration/test_cognition_candidates_db.py
           tests/integration/test_cognition_pipeline_db.py
           tests/integration/test_facet_ledger_db.py
