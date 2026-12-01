@@ -129,29 +129,30 @@ stack with a working LLM key; it re-seeds Layla and leaves her claim confirmed, 
 `src/mocks/fixtures.test.ts` fails if any slips through. Each fixture is checked against its generated API type, so a
 schema change that is not re-recorded fails `npm run check`. `src/mocks/fixtures/manifest.json` says whether the fixtures were recorded (`"source": "recorded"`, with
 `recorded_at` per step) or are synthesized placeholders (`"source": "synthesized"`). Recorded fixtures may also name
-`"model_source": "local_stub"`. The live build does not import the mock module or fixture files.
+`"model_source": "local_stub"`. The live build does not import the mock module or fixture files. A shared `/health` availability query polls once for the whole app, including Login and static routes. It shows an application outage separately from the engine indicator and refreshes engine health after recovery.
 
 ### Failure drills (WEB-14)
 
 Run on the live stack (`tools/demo/up.py`, then `tools/demo/seed.py`, then `npm run dev`). Cause each failure, record
 PASS or FAIL with a screenshot, and open a linked fix issue for every FAIL.
 
-| #   | Cause                                                   | Expected                                                                                                                                                                         | Result                                                                           |
-| --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| D1  | Stop the engine host process                            | Chat replies; the panel and the Explorer show "The memory engine is unavailable" with Retry; the indicator reads "Engine down"; after a restart, Retry recovers without a reload | PASS, isolated disposable stack, 2026-12-01                                      |
-| D2  | Stop the app process                                    | Every page shows the network message, no blank page; recovers after a restart without a reload                                                                                   | Not accepted: static route navigation did not exercise an API call on every page |
-| D3  | Edit `chronamind.auth` in sessionStorage to a bad token | The next request opens /login with "Session expired"                                                                                                                             | PASS, isolated disposable stack, 2026-12-01                                      |
-| D4  | Restart the app with an invalid LLM key                 | Chat shows its error inline after the app's timeout; memory pages work for the seeded user                                                                                       | PASS with deterministic loopback model refusal, isolated stack, 2026-12-01       |
-| D5  | Restart the app with `MEMORY_ENGINE_USER_TOKEN` empty   | Memory pages show "Memory inspector not configured"; chat works                                                                                                                  | PASS, isolated disposable stack, 2026-12-01                                      |
-| D6  | Pause the engine host for 12 s                          | "The memory engine is slow to answer" after 10 s; clears when the host resumes                                                                                                   | PASS, isolated disposable stack, notice at 10.5 s, 2026-12-01                    |
-| D7  | Double-click Forget and Confirm                         | One request each (network tab)                                                                                                                                                   | PASS, isolated disposable stack, one request each, 2026-12-01                    |
+| #   | Cause                                                   | Expected                                                                                                                                                                         | Result                                                                                                                          |
+| --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Stop the engine host process                            | Chat replies; the panel and the Explorer show "The memory engine is unavailable" with Retry; the indicator reads "Engine down"; after a restart, Retry recovers without a reload | PASS, isolated disposable stack, 2026-12-01                                                                                     |
+| D2  | Stop the app process                                    | Every page shows the network message, no blank page; recovers after a restart without a reload                                                                                   | PASS, isolated disposable stack, Login and all five static routes, screenshots in `apps/api/docs/demo/evidence/d2/`, 2026-12-01 |
+| D3  | Edit `chronamind.auth` in sessionStorage to a bad token | The next request opens /login with "Session expired"                                                                                                                             | PASS, isolated disposable stack, 2026-12-01                                                                                     |
+| D4  | Restart the app with an invalid LLM key                 | Chat shows its error inline after the app's timeout; memory pages work for the seeded user                                                                                       | PASS with deterministic loopback model refusal, isolated stack, 2026-12-01                                                      |
+| D5  | Restart the app with `MEMORY_ENGINE_USER_TOKEN` empty   | Memory pages show "Memory inspector not configured"; chat works                                                                                                                  | PASS, isolated disposable stack, 2026-12-01                                                                                     |
+| D6  | Pause the engine host for 12 s                          | "The memory engine is slow to answer" after 10 s; clears when the host resumes                                                                                                   | PASS, isolated disposable stack, notice at 10.5 s, 2026-12-01                                                                   |
+| D7  | Double-click Forget and Confirm                         | One request each (network tab)                                                                                                                                                   | PASS, isolated disposable stack, one request each, 2026-12-01                                                                   |
 
 The mock suite passed locally with all five journeys green, including the provenance-bound badge assertion. A controlled
 isolated stack also recorded 15 scrubbed responses using a deterministic loopback model endpoint and passed the real-app
 journeys. The isolated evidence used temporary Docker Compose project `chronamind-drill-5d3-scabnx`, loopback ports
-38441–38445, and state under `/tmp/studio-drill-5d3-scabNX`. It did not read or modify the existing demo state. D4 proves
-application handling with a controlled stub and does not satisfy designated live-LLM credential acceptance. The screenshots
-and temporary logs were not committed. D2 remains open. Neither result substitutes for designated live-laptop evidence.
+38441–38445, and state under `/tmp/studio-drill-5d3-scabNX`. D2 used a separate temporary project and ports 38541–38545.
+Neither drill read or modified the existing demo state. D4 proves application handling with a controlled stub and does not
+satisfy designated live-LLM credential acceptance. The D2 screenshots are sanitized local evidence. Neither result
+substitutes for designated live-laptop evidence.
 
 ## Quality Gates
 

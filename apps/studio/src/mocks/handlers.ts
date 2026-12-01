@@ -167,6 +167,7 @@ function changesBetween(acc: Account, start: number, end: number) {
 const MEMORY = "/api/v1/memory";
 
 export const handlers = [
+  http.get("/health", () => json({ status: "up" })),
   http.get(`${MEMORY}/health`, () => json(fixtures.health)),
 
   http.post("/api/v1/auth/register", async ({ request }) => {

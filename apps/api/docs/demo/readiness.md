@@ -37,8 +37,8 @@ Recording of rehearsal 2 stored at: pending; no recording was created in this en
 The isolated application-engineering drills are recorded in `apps/studio/README.md`. They used temporary Docker Compose
 project `chronamind-drill-5d3-scabnx`, loopback ports 38441–38445, and a deterministic local model endpoint. They did not
 read or modify the existing demo state. D4 and the 15 captured fixture responses are controlled-stub evidence and do not
-satisfy the designated live-LLM credential acceptance. D2 remains open because static route navigation did not exercise an
-API call on every page. No screenshots or temporary logs were committed.
+satisfy the designated live-LLM credential acceptance. D2 now passes on Login and all five static routes. The sanitized screenshots are retained in
+`apps/api/docs/demo/evidence/d2/`. No temporary logs or credentials were committed.
 
 ## How to run it
 

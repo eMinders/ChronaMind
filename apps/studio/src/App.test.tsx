@@ -29,7 +29,7 @@ function renderRoute(initialPath: string, devMode: boolean) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[initialPath]}>
-        <AppRoutes devMode={devMode} />
+        <AppRoutes devMode={devMode} availability={false} />
       </MemoryRouter>
     </QueryClientProvider>,
   );

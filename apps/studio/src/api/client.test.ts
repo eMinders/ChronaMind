@@ -140,6 +140,17 @@ describe("request: error shapes", () => {
 });
 
 describe("request: who is signed out by a 401", () => {
+  it("a normal validation 422 does not end a valid session", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(422, {
+        detail: "Validation error",
+        errors: [{ field: "text", message: "Too short" }],
+      }),
+    );
+    await caught(request("/protected"));
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+
   it("a malformed-token 422 with a bearer challenge ends the session", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
