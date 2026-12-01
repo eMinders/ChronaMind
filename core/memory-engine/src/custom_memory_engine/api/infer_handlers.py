@@ -25,21 +25,27 @@ Under a profile with ``retention.promote_to_durable``, each ``session`` source o
 ``durable`` and the promotion is recorded (``V2-D70``): durable knowledge must not rest on sources that expire.
 
 Not here (W5, full ``C-021``): the statistical verifier, dependence correction, ``verify``/``refute``. The optional
-``predicate`` stays deferred (``V2-D43``). ``refutation_attempts`` and ``negative_control_clean`` are never caller
-inputs: on the success path they are what :func:`engine.refutation.run_refutation_probes` measured, and on the refusal
-path (the ledger could not be derived) no probe runs, so the recorded assessment carries ``0`` and ``False``, which
+``predicate`` accepts the bounded UM-010 facet vocabulary. ``refutation_attempts`` and ``negative_control_clean``
+are never caller inputs: on success they are what :func:`engine.refutation.run_refutation_probes` measured. On refusal
+ (the ledger could not be derived) no probe runs, so the recorded assessment carries ``0`` and ``False``, which
 keeps it conservative. ``tau_confidence``/``tau_coverage`` have no defaults (``V2-D30`` is open): whoever wires the
 handler states them.
 """
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
+from decimal import Decimal
+from hashlib import sha256
+from time import monotonic_ns
 from uuid import uuid4
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
 from custom_memory_engine.api.entry import Call, Engine, EntryError, Handler
+from custom_memory_engine.api.facet_predicate import FacetPredicate
 from custom_memory_engine.api.runtime import Receipt, Rejected, Runtime, new_id, now, remember, replayed
 from custom_memory_engine.deletion.closure import guard_verification_commit
 from custom_memory_engine.engine.abstraction_ledger import LedgerError, derive_ledger
@@ -51,6 +57,10 @@ from custom_memory_engine.engine.admission import (
     assess_soundness,
     record_soundness_assessment,
 )
+from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger
+from custom_memory_engine.engine.expiry import expiry_instant
+from custom_memory_engine.engine.facet_ledger import derive_facet_ledger
+from custom_memory_engine.engine.facet_policy import HALF_LIFE_DAYS
 from custom_memory_engine.engine.protected_attributes import ProtectedAttributeError, require_allowed
 from custom_memory_engine.engine.refutation import run_refutation_probes
 from custom_memory_engine.engine.staleness import compute_closure
@@ -135,17 +145,27 @@ class InferHandlers:
         return "durable" if self.profile is None else self.profile.retention.defaults.get("abstraction", "durable")
 
     async def infer(self, call: Call) -> Receipt | Rejected:
+        started_ns = monotonic_ns()
         user = call.ctx.principal
         key = _text(call.arguments.get("idempotency_key"), "idempotency_key", limit=256)
         if self.profile is not None and "abstraction" not in self.profile.kinds:
             raise EntryError("validation_error", "kind_not_enabled_by_profile")
         statement = _text(call.arguments.get("statement"), "statement", limit=_STATEMENT_LIMIT)
         try:
-            require_allowed(statement, call.arguments.get("predicate"))
+            raw = call.arguments.get("predicate")
+            require_allowed(statement, *(raw.values() if isinstance(raw, Mapping) else (raw,)))
         except ProtectedAttributeError:
             return Rejected("protected_attribute_refused")
-        if call.arguments.get("predicate") is not None:
-            raise EntryError("validation_error", "predicate_not_supported")  # the optional predicate is V2-D43
+        facet = None
+        if (raw_predicate := call.arguments.get("predicate")) is not None:
+            try:
+                facet = FacetPredicate.model_validate(raw_predicate)
+            except ValidationError:
+                raise EntryError("validation_error", "predicate_not_supported") from None
+            if self.profile is not None and facet.facet not in self.profile.facets:
+                raise EntryError("validation_error", "facet_not_enabled_by_profile")
+            if statement != facet.statement:
+                raise EntryError("validation_error", "facet_statement_mismatch")
         try:
             scope = parse_scope(call.arguments.get("scope")).text
         except ScopeError:
@@ -164,19 +184,60 @@ class InferHandlers:
                 )
             if (found := await replayed(self.runtime, connection, user, "infer", key)) is not None:
                 return await self._receipt(connection, user, found)
+
+            async def finish(result: Receipt | Rejected) -> Receipt | Rejected:
+                if facet is not None:
+                    succeeded = isinstance(result, Receipt)
+                    digest = sha256(("infer_facet:" + key).encode()).hexdigest()
+                    profile_hash = (
+                        sha256(self.profile.model_dump_json().encode()).hexdigest() if self.profile else "default"
+                    )
+                    policy = "facet_v1:" + profile_hash
+                    await CostLedger(connection, schema_name=self.runtime.schema_name).record(
+                        user,
+                        CostEvent(
+                            operation_id=digest,
+                            idempotency_key=digest + (":success" if succeeded else ":failure"),
+                            operation="infer_facet",
+                            provider="local",
+                            model="deterministic",
+                            configuration_id=policy,
+                            attempt=1,
+                            outcome="success" if succeeded else "failure",
+                            latency_ms=Decimal(monotonic_ns() - started_ns) / 1_000_000,
+                            provenance_ref=result.id if isinstance(result, Receipt) else None,
+                        ),
+                    )
+                return result
+
             if not await self._all_own(connection, user, sources, read_set=call.ctx.read_set):
                 # a derivation is same-tenant (migration 4): a source readable through a grant cannot be derived from
                 raise EntryError("forbidden")
             try:
-                derived = await derive_ledger(
-                    connection,
-                    user,
-                    sources,
-                    statement=statement,
-                    scope_path=scope,
-                    read_set=call.ctx.read_set,
-                    schema_name=self.runtime.schema_name,
-                )
+                if facet is None:
+                    derived = await derive_ledger(
+                        connection,
+                        user,
+                        sources,
+                        statement=statement,
+                        scope_path=scope,
+                        read_set=call.ctx.read_set,
+                        schema_name=self.runtime.schema_name,
+                    )
+                else:
+                    # Serialize the evidence read and dissent check with belief writes and erasure.
+                    await connection.execute(
+                        "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (user,)
+                    )
+                    derived = await derive_facet_ledger(
+                        connection,
+                        user,
+                        sources,
+                        predicate=facet,
+                        scope_path=scope,
+                        read_set=call.ctx.read_set,
+                        schema_name=self.runtime.schema_name,
+                    )
             except LedgerError as exc:
                 failed_counts = caller_ledger if caller_ledger is not None else LedgerCounts(0, 0, 0)
                 failed_candidate = SoundnessCandidate(
@@ -201,7 +262,7 @@ class InferHandlers:
                     tau_coverage=self.tau_coverage,
                     schema_name=self.runtime.schema_name,
                 )
-                return Rejected(exc.code)
+                return await finish(Rejected(exc.code))
 
             probes = await run_refutation_probes(
                 connection,
@@ -242,14 +303,14 @@ class InferHandlers:
                 caller_ledger.counter,
                 caller_ledger.undetermined,
             ) != (derived.support, derived.counter, derived.undetermined):
-                return Rejected("ledger_mismatch")
+                return await finish(Rejected("ledger_mismatch"))
             if not assessment.creation.allowed:
-                return Rejected(assessment.creation.reasons[0])
+                return await finish(Rejected(assessment.creation.reasons[0]))
             # I16, the reader half of `dissent`: a constraint the user recorded is consulted before anything is
             # written, so the same element cannot be silently re-learned. Refused as a recorded `Rejected` rather than
             # an error, exactly like a soundness refusal: the call was well formed, the answer is "no".
-            if await self._blocked(connection, user, scope, method):
-                return Rejected("negative_constraint_active")
+            if await self._blocked(connection, user, scope, method, facet.key if facet else "statement"):
+                return await finish(Rejected("negative_constraint_active"))
             version_id, recorded = new_id("v"), await now(connection)
             await commit_initial_version(
                 connection,
@@ -261,6 +322,8 @@ class InferHandlers:
                     method_id=method.method_id,
                     subject_key="self",
                     predicate_key="statement",
+                    semantic_slot=facet.key if facet else None,
+                    um_facet=facet.facet if facet else None,
                     single_valued=False,
                     content=statement,
                     valid_from=recorded,
@@ -275,6 +338,12 @@ class InferHandlers:
                 schema_name=self.runtime.schema_name,
             )
             closure = await compute_closure(connection, user, version_id, schema_name=self.runtime.schema_name)
+            expires_at = None
+            if facet is not None:
+                days = HALF_LIFE_DAYS[facet.facet]
+                if self.profile is not None:
+                    days = self.profile.abstraction_expiry.days_by_facet.get(facet.facet, days)
+                expires_at = expiry_instant(recorded, days)
             await self._fill_ledger(
                 connection,
                 user,
@@ -282,29 +351,32 @@ class InferHandlers:
                 derived_counts,
                 refutation_attempts=probes.attempts,
                 closed_over_hash=closure.digest,
+                expires_at=expires_at,
+                confidence=assessment.confidence_lower if facet else None,
+                confidence_method_id=method.method_id if facet else None,
             )
             await self._promote_sources(connection, user, sources)
             await self._stamp(connection, call, version_id)
             await remember(self.runtime, connection, user, "infer", key, version_id)
-            return await self._receipt(connection, user, version_id)
+            return await finish(await self._receipt(connection, user, version_id))
 
-    async def _blocked(self, connection: AsyncConnection, user: str, scope: str, method: MethodRef) -> bool:
+    async def _blocked(
+        self, connection: AsyncConnection, user: str, scope: str, method: MethodRef, predicate_key: str
+    ) -> bool:
         """Whether an un-lifted ``negative_constraint`` blocks this element (``I16``).
 
-        The key is ``(scope, predicate, method family)`` and the family is the method's *name*: ``infer`` writes
-        ``predicate_key='statement'`` (``V2-D43`` defers the optional predicate), so a dissent against any version of
-        this method in this scope blocks the next one. Read here, in the same transaction as the write, so a dissent
-        committed a moment earlier is visible to the next inference rather than to the one after it.
+        Legacy untyped statements share the generic key. A typed facet keys the constraint
+        by its canonical facet, slot and choice across versions of the same method family.
         """
         async with connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
                     "SELECT EXISTS (SELECT 1 FROM {c} AS c"
                     " JOIN {m} AS m ON m.id = %s AND m.name = c.method_family"
-                    " WHERE c.user_id = %s AND c.scope_path = %s AND c.predicate_key = 'statement'"
+                    " WHERE c.user_id = %s AND c.scope_path = %s AND c.predicate_key = %s"
                     " AND c.lifted_at IS NULL)"
                 ).format(c=self.runtime.table("negative_constraint"), m=self.runtime.table("method")),
-                (method.method_id, user, scope),
+                (method.method_id, user, scope, predicate_key),
             )
             row = await cursor.fetchone()
         return bool(row is not None and row[0])
@@ -378,13 +450,17 @@ class InferHandlers:
         *,
         refutation_attempts: int,
         closed_over_hash: str,
+        expires_at: datetime | None,
+        confidence: float | None,
+        confidence_method_id: str | None,
     ) -> None:
         """Replace the zero ledger the insert trigger created with the derived ledger and closure hash (``I15``)."""
         async with connection.cursor() as cursor:
             await cursor.execute(
                 sql.SQL(
                     "UPDATE {t} SET support_count = %s, counter_count = %s, undetermined_count = %s, "
-                    "opportunity_count = %s, refutation_attempts = %s, closed_over_hash = %s "
+                    "opportunity_count = %s, refutation_attempts = %s, closed_over_hash = %s, "
+                    "expires_at = %s, confidence = %s, confidence_method_id = %s "
                     "WHERE version_id = %s AND user_id = %s"
                 ).format(t=self.runtime.table("abstraction_stats")),
                 (
@@ -394,6 +470,9 @@ class InferHandlers:
                     ledger.opportunity,
                     refutation_attempts,
                     closed_over_hash,
+                    expires_at,
+                    confidence,
+                    confidence_method_id,
                     version_id,
                     user,
                 ),

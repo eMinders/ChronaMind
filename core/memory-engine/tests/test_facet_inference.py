@@ -102,3 +102,13 @@ async def test_unreadable_or_deleted_sources_refuse_and_hypothesis_sources_canno
             await run(tier, ids)
         assert failure.value.code == "forbidden"
     assert seen == []
+
+
+def test_stable_evidence_can_accumulate_past_the_five_turn_change_detector() -> None:
+    observations = [Observation(str(i), SCOPE, "feedback_format", "bullets") for i in range(40)]
+    candidate = propose_facet(observations, scope=SCOPE, slot="feedback_format")
+    assert candidate is not None and candidate.support == 40
+    changed = [*observations, *(Observation(str(i), SCOPE, "feedback_format", "prose") for i in range(40, 45))]
+    revised = propose_facet(changed, scope=SCOPE, slot="feedback_format")
+    assert revised is not None and revised.predicate.value == "prose" and revised.support == 5
+    assert "0" not in revised.sources

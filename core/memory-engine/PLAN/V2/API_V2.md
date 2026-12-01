@@ -351,6 +351,8 @@ one that differs from the derived counts is `rejected: ledger_mismatch`; it neve
 gate, a ledger that cannot be derived — `insufficient_evidence`, `contradictory_derivation`, `no_supporting_evidence` —
 or `ledger_mismatch`), `validation_error`, `forbidden` (unreadable source or scope).
 
+For a user-model inference, `predicate` carries `{facet, slot, value}` from the bounded `FacetPredicate` vocabulary. The statement must equal the predicate’s canonical rendering. The engine checks the deployment profile, the source scope and both time ranges, and matches each observed choice to a distinct user-authored turn. It records a hypothesis with its three-state counts, conservative confidence bound, derivation edges, and expiry. The expiry duration comes from the profile’s facet override or the facet default. A dissent blocks the same facet, slot, and value in the same scope and method family. `stats` exposes the ledger and expiry. `constraints` exposes the active dissent key.
+
 **`verify(ctx, artifact_id, verification: VerificationRecord) → Receipt`**
 Posts a held-out verification result. Accepted only for an artifact whose method lineage the caller owns, with
 a split disjoint from the support set and pinned `support_artifact_ids` / `held_out_artifact_ids` (`verification_artifact`,

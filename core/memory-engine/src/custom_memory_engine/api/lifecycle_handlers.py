@@ -239,7 +239,9 @@ class LifecycleHandlers:
         async with connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
-                    "SELECT v.scope_path, v.predicate_key, m.name FROM {v} AS v"
+                    "SELECT v.scope_path, CASE WHEN v.um_facet IS NOT NULL"
+                    " THEN COALESCE(v.semantic_slot, v.predicate_key)"
+                    " ELSE v.predicate_key END, m.name FROM {v} AS v"
                     " JOIN {m} AS m ON m.id = v.method_id"
                     " WHERE v.id = %s AND v.user_id = %s"
                 ).format(v=self.runtime.table("memory_version"), m=self.runtime.table("method")),

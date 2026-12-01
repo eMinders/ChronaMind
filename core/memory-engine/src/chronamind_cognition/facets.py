@@ -37,13 +37,25 @@ def propose_facet(observations: Sequence[Observation], *, scope: str, slot: str)
             raise ValueError("source_identity_or_scope_invalid")
         if seen.setdefault(item.source_id, item) != item:
             raise ValueError("source_observation_conflict")
-    recent = [item for item in seen.values() if item.slot == slot][-5:]
+    history = [item for item in seen.values() if item.slot == slot][-256:]
+    start = max(0, len(history) - 5)
+    recent = history[start:]
     facet, allowed = SLOTS[slot]
     counts = Counter(item.value for item in recent if item.value in allowed)
     if not counts:
         return None
     value, support = counts.most_common(1)[0]
     if support < 2 or 2 * support <= len(recent):
+        return None
+    # Retain earlier opportunities while each successive five-turn window supports
+    # the same choice. A stable regime can earn a finite-sample bound; a change
+    # cannot borrow support from a previous regime.
+    while start > 0 and sum(item.value == value for item in history[start - 1 : start + 4]) >= 3:
+        start -= 1
+    recent = history[start:]
+    counts = Counter(item.value for item in recent if item.value in allowed)
+    support = counts[value]
+    if 2 * support <= len(recent):
         return None
     predicate = FacetPredicate.model_validate(dict(facet=facet, slot=slot, value=value))
     return FacetProposal(

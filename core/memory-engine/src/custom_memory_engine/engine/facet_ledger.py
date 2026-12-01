@@ -27,7 +27,7 @@ async def derive_facet_ledger(
     witness. Ambiguous provenance fails closed. The general ledger retains its grounded
     contradiction checks, and its extra lineage must be recorded by the caller.
     """
-    if not 2 <= len(sources) <= 5 or len(set(sources)) != len(sources):
+    if not 2 <= len(sources) <= 256 or len(set(sources)) != len(sources):
         raise LedgerError("insufficient_evidence")
     general = await derive_ledger(
         connection,
