@@ -1,5 +1,6 @@
 """Run the blind paired development harness against disposable PostgreSQL."""
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -94,7 +95,7 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
         sources = {}
         for user in ("alice", "bob"):
             sources[user] = tuple(
-                [await observe(conn, engine, user, i, 0, DISCOVERY) for i in range(40 if case != "null" else 0)]
+                [await observe(conn, engine, user, i, 0, DISCOVERY) for i in range(72 if case != "null" else 0)]
             )
             if case in ("matched_controls", "biased_controls"):
                 held = tuple([await observe(conn, engine, user, 100 + i, i + 1, DISCOVERY) for i in range(80)])
@@ -122,12 +123,18 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
             assert [e.outcome for e in trace.events] == ["null", "null"]
             assert trace.outputs_by_arm == trace.attempts_by_arm == {"P": 0, "X-freeform": 0}
             return
-        assert proposed[-1].outcome == ("rejected" if follow else case), [(e.outcome, e.detail) for e in proposed]
+        expected = {"matched_controls": "verified", "biased_controls": "rejected"}.get(case, case)
+        assert proposed[-1].outcome == expected, [(e.outcome, e.detail) for e in proposed]
         assert [e.outcome for e in proposed[:-1]] == ["proposal", "inferred"]
         assert free.outcome == "proposal" and free.prediction == proposed[0].prediction
         if follow:
-            # The generator reads 32 of 40 supports. Both control variants stop at this earlier gate.
-            assert proposed[-1].detail == "admission_bound_unmet"
+            assert proposed[-1].detail == (
+                "verification_majority_baseline_unmet" if case == "biased_controls" else None
+            )
+            independent = set(proposed[1].provenance)
+            assert len(independent) == 40
+            assert independent == set(sources["alice"]) - set(proposed[0].provenance)
+            assert independent.isdisjoint(follow.held_out + follow.controls)
             assert proposed[-1].followup == follow
         assert x.calls == [p.calls[0]] and x.calls[0][1] == (DISCOVERY,) * len(free.provenance)
         for ids, user in ((free.provenance, "bob"), (proposed[0].provenance, "alice")):
@@ -141,7 +148,15 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
         assert len(p.calls) == 33
         stats = await engine.call(caller("alice", "B"), "stats", {"artifact_id": proposed[-1].artifact_id})
         assert isinstance(stats, ArtifactStats)
-        assert stats.verification == "unverified"
+        assert stats.verification == ("verified" if expected == "verified" else "unverified")
+        if follow:
+            assert stats.support_count == stats.opportunity_count == 40
+        if expected == "verified":
+            assert set(stats.verified_support_ids) == set(proposed[1].provenance)
+            assert follow is not None
+            contaminated = replace(follow, controls=(proposed[1].provenance[0],))
+            with pytest.raises(ValueError, match="overlapping_inference_and_followup"):
+                await replay(engine, replace(scenario, followup=contaminated), Model(), Model())
 
 
 @pytest.mark.parametrize("failure", ["embed", "propose", "score"])
@@ -196,7 +211,7 @@ async def test_blind_prediction_failure_and_mismatched_exposure(database):  # no
             await replay(engine, scenario, Model(), Offline())
 
 
-@pytest.mark.parametrize("groups", [3, 4])
+@pytest.mark.parametrize("groups", [2, 3, 4])
 async def test_multiple_recall_groups_preserve_pairs_and_enforce_slot_limit(database, groups):  # noqa: F811
     class GroupEmbedding:
         async def embed(self, texts):
@@ -229,14 +244,15 @@ async def test_multiple_recall_groups_preserve_pairs_and_enforce_slot_limit(data
             assert all(op != "score" for op, _ in p.calls)
             return
         trace = await replay(engine, scenario, p, x, embedder=GroupEmbedding())
-        assert trace.outputs_by_arm == {"P": 4, "X-freeform": 4}
-        assert trace.attempts_by_arm == {"P": 1 + 4 + 4 * 7, "X-freeform": 4}
+        family = groups + 1
+        assert trace.outputs_by_arm == {"P": family, "X-freeform": family}
+        assert trace.attempts_by_arm == {"P": 1 + family + family * (2 * groups + 1), "X-freeform": family}
         assert [call for call in p.calls if call[0] == "predict"] == x.calls
         assert x.calls[-1][1] == tuple(texts["alice"][i] for i in sorted(texts["alice"]))
         free = [e for e in trace.events if e.arm == "X-freeform"]
         assert [tuple(texts["bob"][i] for i in event.provenance) for event in free] == [p for _, p in x.calls]
         inferred = {e.prediction: e.artifact_id for e in trace.events if e.outcome == "inferred"}
-        assert len(inferred) == len(set(inferred.values())) == 3
+        assert len(inferred) == len(set(inferred.values())) == groups
         assert [e.detail for e in trace.events if e.outcome == "rejected"] == ["relation_source_mismatch"]
         replayed = await replay(engine, scenario, GroupModel(), GroupModel(), embedder=GroupEmbedding())
         assert {e.prediction: e.artifact_id for e in replayed.events if e.outcome == "inferred"} == inferred
@@ -248,7 +264,29 @@ async def test_multiple_recall_groups_preserve_pairs_and_enforce_slot_limit(data
         repeated = await replay(engine, scenario, Repeated(), Repeated(), embedder=GroupEmbedding())
         assert repeated.outputs_by_arm == {"P": 1, "X-freeform": 1}
         for arm in ("P", "X-freeform"):
-            assert sum(e.outcome == "duplicate" for e in repeated.events if e.arm == arm) == 3
+            assert sum(e.outcome == "duplicate" for e in repeated.events if e.arm == arm) == groups
+
+        class RecordingEngine:
+            def __init__(self):
+                self.limits = []
+
+            async def call(self, ctx, operation, arguments):
+                if operation == "verify":
+                    self.limits.append(ctx.verification_family_limit)
+                return await engine.call(ctx, operation, arguments)
+
+        for i in range(2 * groups):
+            await observe(conn, engine, "alice", 100 + i, 1, f"When group {i // 2}, I take notes.")
+        held = await observe(conn, engine, "alice", 200, 2, "When group 0, I take notes.")
+        control = await observe(conn, engine, "alice", 201, 3, "When group 1, I skip notes.")
+        follow = Followup(START + timedelta(weeks=2), START + timedelta(weeks=4), (held,), (control,))
+        recording = RecordingEngine()
+        trace = await replay(
+            recording, replace(scenario, followup=follow), GroupModel(), GroupModel(), embedder=GroupEmbedding()
+        )
+        # The last proposal has no independent witnesses. It still belongs to the same look.
+        assert recording.limits == [family] * groups
+        assert sum(e.detail == "admission_bound_unmet" for e in trace.events) == groups
 
 
 async def test_development_refutation_records_public_retirement(database):  # noqa: F811

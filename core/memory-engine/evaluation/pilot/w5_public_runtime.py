@@ -18,11 +18,12 @@ from chronamind_cognition.candidates import (
     Score,
     generate_candidates,
 )
-from chronamind_cognition.facets import infer_facet
 from custom_memory_engine.api.entry import CallerContext, EntryError
+from custom_memory_engine.api.facet_predicate import SLOTS, FacetPredicate, read_observation
 from custom_memory_engine.api.read_handlers import Artifact, QueryResult
 from custom_memory_engine.api.runtime import Receipt, Rejected
 from custom_memory_engine.engine.statistics import ArtifactStats
+from custom_memory_engine.scope.provenance import VisibleReference
 
 Arm = Literal["P", "X-freeform"]
 Outcome = Literal[
@@ -120,6 +121,7 @@ class _DiscoveryPage:
         self.engine = engine
         self.freeform_ctx = freeform_ctx
         self.paired: dict[str, Artifact] = {}
+        self.witnesses: set[str] = set()
 
     async def call(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> QueryResult:
         request = arguments.get("request")
@@ -129,6 +131,7 @@ class _DiscoveryPage:
         x = await _exposure(self.engine, self.freeform_ctx, request)
         if tuple(r.content for r in p) != tuple(r.content for r in x):
             raise ValueError("unmatched_discovery_exposure")
+        self.witnesses = {ref.source_id for row in p for ref in row.provenance if isinstance(ref, VisibleReference)}
         self.paired = {r.artifact_id: other for r, other in zip(p, x, strict=True)}
         return QueryResult(facts=p)
 
@@ -179,65 +182,70 @@ class _Model:
 
 
 async def _admit(
-    engine: PublicEngine, ctx: CallerContext, s: SyntheticScenario, candidate: Candidate, proposal: TraceEvent
+    engine: PublicEngine,
+    ctx: CallerContext,
+    s: SyntheticScenario,
+    candidate: Candidate,
+    proposal: TraceEvent,
+    independent: tuple[Artifact, ...] | None,
+    family_size: int,
 ) -> list[TraceEvent]:
     base = replace(proposal, attempts=())
     identity = [s.scenario_id, candidate.scope, candidate.predicate.context, candidate.predicate.outcome]
-    key = "g5-P-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-    support, counter, unknown = candidate.counts
-    facet_statement = f"For {candidate.predicate.context}, I went with {candidate.predicate.outcome}."
-    if candidate.evidence and all(
-        item.score.state == "support" and item.score.quote == facet_statement for item in candidate.evidence
-    ):
-        result = await infer_facet(
-            engine,
-            ctx,
-            scope=ctx.write_scope,
-            slot=candidate.predicate.context,
-            source_ids=candidate.proposal_sources,
-            method=asdict(candidate.method),
-            idempotency_key=key,
-        )
+    predicate = candidate.predicate
+    sources = candidate.proposal_sources
+    statement = f"For {predicate.context}, I went with {predicate.outcome}."
+    choice = read_observation("", ctx.write_scope, statement)
+    if choice and choice.value and any(item.score.quote == statement for item in candidate.evidence):
+        typed = FacetPredicate.model_validate(dict(facet=SLOTS[choice.slot][0], slot=choice.slot, value=choice.value))
+        if independent is not None:
+            sources = tuple(
+                row.artifact_id
+                for row in independent
+                if (item := read_observation(row.artifact_id, ctx.write_scope, row.content))
+                and item.slot == choice.slot
+            )
     else:
-        result = await engine.call(
-            ctx,
-            "infer",
-            {
-                "scope": ctx.write_scope,
-                "method": asdict(candidate.method),
-                "sources": list(candidate.proposal_sources),
-                "predicate": candidate.predicate.model_dump(),
-                "statement": candidate.predicate.statement,
-                "ledger": dict(
-                    support=support, counter=counter, undetermined=unknown, opportunity=support + counter + unknown
-                ),
-                "idempotency_key": key,
-            },
-        )
+        typed = predicate
+        if independent is not None:
+            sources = tuple(row.artifact_id for row in independent if predicate.observation(row.content) is not None)
+    key = "g5-P-" + hashlib.sha256(json.dumps([identity, sorted(sources)]).encode()).hexdigest()
+    result = await engine.call(
+        ctx,
+        "infer",
+        {
+            "scope": ctx.write_scope,
+            "method": asdict(candidate.method),
+            "sources": list(sources),
+            "predicate": typed.model_dump(),
+            "statement": typed.statement,
+            "idempotency_key": key,
+        },
+    )
     if isinstance(result, Rejected):
         return [replace(base, outcome="rejected", detail=result.reason_code)]
     if not isinstance(result, Receipt):
         return [replace(base, outcome="inconclusive", detail="missing_inference_receipt")]
-    inferred = replace(base, outcome="inferred", artifact_id=result.id)
+    inferred = replace(base, outcome="inferred", artifact_id=result.id, provenance=sources)
     follow = s.followup
     if not follow or not follow.held_out or not follow.controls:
         return [inferred, replace(inferred, outcome="inconclusive", detail="missing_followup")]
     verdict = replace(inferred, followup=follow)
     try:
         receipt = await engine.call(
-            replace(ctx, verification_family_limit=1),
+            replace(ctx, verification_family_limit=family_size),
             "verify",
             {
                 "artifact_id": result.id,
                 "verification": {
                     "held_out_split_id": f"{s.scenario_id}-followup",
                     "negative_control_slice_id": f"{s.scenario_id}-controls",
-                    "support_context_key": "discovery",
+                    "support_context_key": "inference",
                     "held_out_context_key": "followup",
                     "outcome": "verified",
-                    "support_window": (s.window_start, s.window_end),
+                    "support_window": (s.window_start, follow.start),
                     "held_out_window": (follow.start, follow.end),
-                    "support_artifact_ids": candidate.proposal_sources,
+                    "support_artifact_ids": sources,
                     "held_out_artifact_ids": follow.held_out,
                     "negative_control_artifact_ids": follow.controls,
                 },
@@ -258,7 +266,7 @@ async def _admit(
             and all(
                 set(actual) == set(expected)
                 for actual, expected in (
-                    (stats.verified_support_ids, candidate.proposal_sources),
+                    (stats.verified_support_ids, sources),
                     (stats.verified_held_out_ids, follow.held_out),
                     (stats.verified_negative_control_ids, follow.controls),
                 )
@@ -292,7 +300,9 @@ async def run_g5_trace(
 
     Attempts count model invocations, including failed invocations and the embedding batch.
     By default the deterministic embedding places every observation in one semantic group.
-    Outputs count emitted predictions. Public reads and writes are logged separately in call order.
+    Outputs count emitted predictions. After both predictions, a bounded public query supplies
+    inference witnesses through the start of follow-up, excluding every discovery artifact and source.
+    Public reads and writes are logged separately in call order.
     """
     if not development_only:
         raise ValueError("g5_public_runtime_development_only")
@@ -356,6 +366,30 @@ async def run_g5_trace(
                     provenance=tuple(page.paired),
                 )
             )
+        independent = None
+        if generated.candidates and s.followup:
+            rows = await _exposure(
+                audited,
+                ctx,
+                {
+                    "mode": "historical_window",
+                    "window_start": s.window_start,
+                    "window_end": s.followup.start,
+                    "limit": 256,
+                },
+            )
+            observed = set(page.paired).union(r.artifact_id for r in rows)
+            if observed.intersection(s.followup.held_out + s.followup.controls):
+                raise ValueError("overlapping_inference_and_followup")
+            independent = tuple(
+                row
+                for row in rows
+                if row.artifact_id not in page.paired
+                and page.witnesses.isdisjoint(
+                    ref.source_id for ref in row.provenance if isinstance(ref, VisibleReference)
+                )
+            )
+        family_size = max(len(proposed), ctx.verification_family_limit or 0)
         for candidate in generated.candidates:
             pe = TraceEvent(
                 s.scenario_id, "P", "proposal", attempts, candidate.predicate, provenance=candidate.proposal_sources
@@ -363,7 +397,7 @@ async def run_g5_trace(
             attempts = ()
             events.append(pe)
             try:
-                events.extend(await _admit(audited, ctx, s, candidate, pe))
+                events.extend(await _admit(audited, ctx, s, candidate, pe, independent, family_size))
             except EntryError as exc:
                 events.append(replace(pe, outcome="inconclusive", attempts=(), detail=exc.detail or exc.code))
         if s.target_id and s.counter_evidence:
