@@ -50,6 +50,7 @@ from custom_memory_engine.engine.admission import (
     assess_soundness,
     record_soundness_assessment,
 )
+from custom_memory_engine.engine.protected_attributes import ProtectedAttributeError, require_allowed
 from custom_memory_engine.engine.refutation import run_refutation_probes
 from custom_memory_engine.engine.staleness import compute_closure
 from custom_memory_engine.engine.transactions import CandidateVersionInput, DerivationInput, commit_initial_version
@@ -138,6 +139,10 @@ class InferHandlers:
         if self.profile is not None and "abstraction" not in self.profile.kinds:
             raise EntryError("validation_error", "kind_not_enabled_by_profile")
         statement = _text(call.arguments.get("statement"), "statement", limit=_STATEMENT_LIMIT)
+        try:
+            require_allowed(statement, call.arguments.get("predicate"))
+        except ProtectedAttributeError:
+            return Rejected("protected_attribute_refused")
         if call.arguments.get("predicate") is not None:
             raise EntryError("validation_error", "predicate_not_supported")  # the optional predicate is V2-D43
         try:
