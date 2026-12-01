@@ -13,8 +13,7 @@ naming the field, not a silently ignored setting.
 Serialisation: **JSON** or **TOML** (``load_profile`` chooses by file suffix); ``dump_profile`` writes
 canonical JSON. The v1-equivalent profile is the document ``profiles/conversational.json``.
 
-``V2-D14`` (retention defaults per profile and abstraction expiry) is still an open decision. The schema
-carries the fields; the values for abstraction expiry are marked ``placeholder:V2-D14`` until it closes.
+``V2-D14`` defines the default facet expiry windows. Older profiles retain their explicit placeholder status.
 """
 
 from __future__ import annotations
@@ -33,6 +32,16 @@ from custom_memory_engine.model.axes import FACETS, KINDS, RETENTIONS, SHORT_RET
 from custom_memory_engine.scope.paths import ScopeError, parse_scope
 
 PLACEHOLDER_V2_D14 = "placeholder:V2-D14"
+#: Default per-facet abstraction expiry windows from ``DECISIONS_V2.md`` ``V2-D14``.
+V2_D14_EXPIRY_DAYS: dict[str, int] = {
+    "preference": 180,
+    "goal": 90,
+    "constraint": 365,
+    "context": 14,
+    "decision_pattern": 365,
+    "meta_preference": 180,
+}
+
 SCHEMA_VERSION = 1
 
 # `SourceRef.type` of API_V2.md section 2: what an extractor may read from.
@@ -99,7 +108,7 @@ class RetentionPolicy(_Strict):
 
 
 class ExpiryPolicy(_Strict):
-    """Abstraction expiry in days, per facet. Values are placeholders until V2-D14 is decided."""
+    """Abstraction expiry in days, per facet. Profiles can override the V2-D14 defaults."""
 
     days_by_facet: dict[str, Annotated[int, Field(ge=1, le=3650)]] = Field(default_factory=dict)
     status: Literal["placeholder:V2-D14", "decided"] = PLACEHOLDER_V2_D14
@@ -239,6 +248,11 @@ class Profile(_Strict):
         if self.abstraction_expiry.days_by_facet and "abstraction" not in self.kinds:
             raise ValueError("expiry_requires_the_abstraction_kind")
         return self
+
+
+def facet_expiry_days(profile: Profile | None) -> dict[str, int]:
+    """Approved facet windows with the deployment's explicit overrides."""
+    return {**V2_D14_EXPIRY_DAYS, **(profile.abstraction_expiry.days_by_facet if profile else {})}
 
 
 def parse_profile(document: object) -> Profile:

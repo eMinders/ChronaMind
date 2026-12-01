@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 import pytest
 from psycopg import AsyncConnection
 
+from chronamind_cognition import render_statement
 from custom_memory_engine.api.contract import Tier
 from custom_memory_engine.api.entry import CallerContext, Credential, Engine
 from custom_memory_engine.api.ingest_handlers import register_ingest_handlers
@@ -25,6 +26,7 @@ from custom_memory_engine.api.read_handlers import QueryResult, register_read_ha
 from custom_memory_engine.api.refine import MAX_REFINE_DEPTH, ResultStore
 from custom_memory_engine.api.runtime import DbTargets, Receipt
 from custom_memory_engine.engine.cost import CostReport, CostStore
+from custom_memory_engine.engine.staleness import compute_closure
 from custom_memory_engine.scope.access import ReadSet, Selector, resolve, resolve_read_set
 from tests.integration.test_api_wiring_structure import (
     T0,
@@ -487,6 +489,26 @@ async def test_a_purged_row_is_not_resurrected_by_the_result_that_named_it(datab
 # the owner, exactly as `test_staleness_db.py` does for the staleness inputs.
 
 
+class EnglishTemplateSelector:
+    async def select_template(self, _relation) -> str:
+        return "en.fact"
+
+
+async def test_public_renderer_preserves_a_live_verified_abstraction_bound_and_provenance(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _schema):
+        register_read_handlers(engine, engine.resolver.runtime)  # type: ignore[attr-defined]
+        identifier = await verified_abstraction(engine, conn, "abs-render")
+        rendered = await render_statement(
+            engine, reader("alice", REPO_A, tier="B"), identifier, EnglishTemplateSelector()
+        )
+        assert rendered.relation.artifact_id == identifier
+        assert rendered.relation.predicate == "statement"
+        assert rendered.relation.bound is not None
+        assert rendered.relation.provenance
+        assert "confidence ≥ 0.95" in rendered.text
+        assert STATEMENT in rendered.text
+
+
 async def verified_abstraction(engine: Engine, conn: AsyncConnection, version_id: str) -> str:
     """A verified, fresh abstraction at ``/u/alice/`` carrying a bound through ``Engine.call``."""
     assert isinstance(engine.resolver, DbTargets)
@@ -534,12 +556,14 @@ async def verified_abstraction(engine: Engine, conn: AsyncConnection, version_id
             "VALUES (%s, 'alice', 'support', %s), (%s, 'alice', 'held_out', %s)",
             (ver_id, f"sup-{version_id}", ver_id, f"held-{version_id}"),
         )
+        closure = await compute_closure(conn, "alice", version_id, schema_name=engine.resolver.runtime.schema_name)  # type: ignore[attr-defined]
         await conn.execute(
-            "UPDATE abstraction_stats SET support_count = 40, counter_count = 0, undetermined_count = 0, "
+            "UPDATE abstraction_stats SET closed_over_hash = %s, support_count = 40, counter_count = 0, "
+            "undetermined_count = 0, "
             "opportunity_count = 40, refutation_attempts = 3, confidence = 0.95, confidence_method_id = %s, "
             "verification_status = 'verified', expires_at = clock_now() + interval '365 days' "
             "WHERE version_id = %s AND user_id = 'alice'",
-            (method_id, version_id),
+            (closure.digest, method_id, version_id),
         )
     assert await rows(conn, "SELECT kind FROM memory_version WHERE id = %s", (version_id,)) == [("abstraction",)]
     return version_id

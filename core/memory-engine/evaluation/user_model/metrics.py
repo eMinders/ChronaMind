@@ -185,7 +185,8 @@ def post_change_accuracy(
 
 
 def stale_harm_rate(decisions: Sequence[DecisionOutcome]) -> float:
-    return _safe_ratio(sum(item.used_stale_preference for item in decisions), len(decisions))
+    personalized = [item for item in decisions if item.personalized]
+    return _safe_ratio(sum(item.used_stale_preference for item in personalized), len(personalized))
 
 
 def personalization_utility(decisions: Sequence[DecisionOutcome]) -> float:
@@ -223,15 +224,13 @@ def drift_robustness(truth: GroundTruth, trace: UserModelTrace) -> float:
 
 
 def exposure_utility_frontier(decisions: Sequence[DecisionOutcome]) -> tuple[ExposurePoint, ...]:
-    points: list[ExposurePoint] = []
-    for count in range(len(decisions) + 1):
-        prefix = decisions[:count]
-        points.append(
-            ExposurePoint(
-                interventions=sum(item.personalized for item in prefix),
-                utility=_safe_ratio(sum(item.chosen_action == item.preferred_action for item in prefix), len(prefix)),
-            )
-        )
+    points = [ExposurePoint(interventions=0, utility=_safe_ratio(0, 0))]
+    interventions = 0
+    correct = 0
+    for count, decision in enumerate(decisions, start=1):
+        interventions += int(decision.personalized)
+        correct += int(decision.chosen_action == decision.preferred_action)
+        points.append(ExposurePoint(interventions=interventions, utility=_safe_ratio(correct, count)))
     return tuple(points)
 
 
@@ -266,7 +265,7 @@ REFERENCE_CASES: Mapping[str, float] = {
     "UM1_f1": 0.7,
     "UM2_latency": 2.0,
     "UM3_accuracy": 1.0,
-    "UM4_stale_harm": 1 / 3,
+    "UM4_stale_harm": 1 / 2,  # One stale choice among the two personalized actions.
     "UM5_utility": 0.5,
     "UM6_acceptance": 0.5,
     "UM7_agreement": 0.5,

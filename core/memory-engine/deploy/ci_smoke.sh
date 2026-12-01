@@ -118,7 +118,7 @@ image_findings() {
     find / -xdev \( -name .env -o -name ".env.*" -o -name .model-cache -o -name .git -o -name PLAN \) -print |
       sed "s/^/image_ships_forbidden_path:/"
     [ "$(ls -A /app | tr "\n" " ")" = ".venv scripts src " ] || echo "image_ships_repository:/app=$(ls -A /app | tr "\n" " ")"
-    [ "$(ls -A /app/src | tr "\n" " ")" = "custom_memory_engine " ] || echo "image_ships_repository:/app/src"
+    [ "$(ls -A /app/src | tr "\n" " ")" = "chronamind_cognition custom_memory_engine " ] || echo "image_ships_repository:/app/src"
     [ -z "$(ls -A /models)" ] || echo "image_ships_model_weights:/models"
     find /app/src /app/scripts \( -name __pycache__ -o -name "*.py[cod]" \) -print | head -n 1 |
       sed "s/^/image_ships_host_bytecode:/"

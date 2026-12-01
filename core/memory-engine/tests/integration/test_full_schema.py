@@ -235,6 +235,7 @@ async def test_full_schema_creates_twelve_tables_and_named_constraints(
             "erasure_marker",  # migration 33 (T-46, V2-D125)
             "erased_turn",  # migration 33 (T-46, V2-D125)
             "restore_reconciliation",  # migration 33 (T-46, V2-D125)
+            "cost_event",  # migration 36 (C-027)
         }
         cursor = await conn.execute(
             """

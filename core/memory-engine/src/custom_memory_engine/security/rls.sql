@@ -55,6 +55,7 @@ GRANT SELECT, INSERT ON
 GRANT SELECT, INSERT ON
   {{schema}}.erasure_marker, {{schema}}.erased_turn, {{schema}}.restore_reconciliation
   TO {{role}};
+GRANT SELECT, INSERT, DELETE ON {{schema}}.cost_event TO {{role}};
 
 -- @verify-rls
 -- Returns one row per user-scoped table that lacks ENABLE or FORCE ROW LEVEL SECURITY.

@@ -336,7 +336,14 @@ async def guard_verification_commit(
     if not isinstance(user_id, str) or not user_id.strip():
         raise DeletionPolicyError("nonblank_user_id_required")
     async with connection.cursor() as cursor:
-        await cursor.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (user_id,))
+        # The epoch SELECT after the lock must take a fresh snapshot of the committed deleter.
+        await cursor.execute(
+            "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s)) "
+            "WHERE pg_catalog.current_setting('transaction_isolation') = 'read committed'",
+            (user_id,),
+        )
+        if await cursor.fetchone() is None:
+            raise DeletionPolicyError("epoch_fence_read_committed_required")
     await require_current_deletion_epoch(connection, user_id, epoch_start, schema_name=schema_name)
 
 

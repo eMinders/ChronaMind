@@ -89,7 +89,6 @@ pytestmark = pytest.mark.integration
 
 START = datetime(2026, 6, 1, 9, 0, 0, tzinfo=UTC)
 VERIFIED_AT = datetime(2026, 6, 10, 9, 0, 0, tzinfo=UTC)
-EXPIRES_AT = datetime(2026, 12, 1, 9, 0, 0, tzinfo=UTC)
 MODEL = "BAAI/bge-small-en-v1.5"
 UNIT_VEC = tuple(0.5 if idx == 0 else 0.0 for idx in range(384))
 VEC_LIT = "[" + ",".join(repr(float(v)) for v in UNIT_VEC) + "]"
@@ -244,8 +243,8 @@ async def _add_verified_abstraction(
         "UPDATE abstraction_stats SET support_count = 50, counter_count = 0, undetermined_count = 0, "
         "opportunity_count = 50, refutation_attempts = 2, confidence = 0.95, "
         "confidence_method_id = 'm-v1-persona', closed_over_hash = %s, verification_status = 'verified', "
-        "expires_at = %s WHERE user_id = %s AND version_id = %s",
-        (closure.digest, EXPIRES_AT, user, version_id),
+        "expires_at = clock_now() + interval '1 day' WHERE user_id = %s AND version_id = %s",
+        (closure.digest, user, version_id),
     )
     return closure.digest
 

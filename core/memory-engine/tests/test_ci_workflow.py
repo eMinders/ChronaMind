@@ -84,6 +84,10 @@ def test_verify_runs_the_safe_postgres_subset_on_pinned_services(engine: str) ->
 
 def test_restricted_workflow_is_manual_only() -> None:
     restricted = (WORKFLOWS / "custom-memory-engine-restricted.yaml").read_text(encoding="utf-8")
+    quarantine = _job(restricted, "changes")
+    assert "echo 'engine=false'" in quarantine and "engine=true" not in quarantine
+    for job in ("static", "verify", "default-install", "dual-profile", "deploy-smoke"):
+        assert "if: needs.changes.outputs.engine == 'true'" in _job(restricted, job)
     assert "workflow_dispatch:" in restricted
     assert "pull_request:" not in restricted
     assert "scripts/check_test_split_gate.py" in restricted

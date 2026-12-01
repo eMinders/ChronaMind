@@ -45,6 +45,7 @@ USER_TABLES = (
     "verification_artifact",  # migration 31 (I11, V2-D112): pinned support and held-out artifacts
     "erasure_marker",  # migration 33 (T-46, V2-D125): keyed digests of what a deletion erased besides its target
     "erased_turn",  # migration 33 (T-46, V2-D125): stored turns a deletion marked
+    "cost_event",  # migration 36 (C-027): content-free cognition accounting events
 )
 
 
@@ -94,6 +95,7 @@ TABLE_GRANTS: dict[str, frozenset[str]] = {
     "erasure_marker": _APPEND,
     "erased_turn": _APPEND,
     "restore_reconciliation": _APPEND,
+    "cost_event": frozenset({"SELECT", "INSERT", "DELETE"}),
 }
 
 

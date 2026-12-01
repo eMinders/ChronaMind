@@ -39,10 +39,18 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` �
 | `033_erasure_markers.sql` | Migration 33 (`T-46`, `V2-D125`): `erasure_marker`, `erased_turn` and `restore_reconciliation` -- what a deletion erased besides its target, and the identity of the database the journal was last replayed into |
 | `034_restore_identity_witness.sql` | Migration 34 (`T-49`, `V2-D128`): the reconciliation identity gains the witnesses a restore that keeps the relation cannot fake -- the row's own `xmin`, the row count it saw, the cluster timeline -- plus `reconciled_by`/`restored_mode`; the primary key goes so a restored copy can land its own row |
 | `035_fail_closed_provenance.sql` | Migration 35 (`INV-1`): replaces migration 22's NULL-sensitive archived provenance exemption so only explicit `retired`/`source_deleted` tombstones bypass the evidence-or-derivation requirement |
+| `036_cost_accounting.sql` | Migration 36 (`C-027`, #328): durable, tenant-scoped, content-free provider-attempt accounting with bounded dimensions, idempotency and RLS |
+| `037_negative_control_pins.sql` | Migration 37 extends verification provenance to negative-control artifacts. The existing primary key prevents sharing artifacts between roles. Rollback refuses while any negative-control pins remain. |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
 [`migrate.py`](migrate.py) implements the `RL-041` migration runner described below. `RL-042` owns transactional supersession and `archive_version`. `RL-043` owns retrieval functions as engine APIs. `bitemporal_on_full.sql` still defines the design-check query helpers locally so the 43 assertions can run before those tasks.
+
+## Cognition accounting (migration 36)
+
+`CostLedger.record` appends one attempt in the authenticated tenant transaction. Producers reuse the operation and idempotency keys on replay, increment `attempt` for a retry, and supply the produced version ID only after an effect exists. The same-tenant foreign key erases the linked records with the version. Known local work uses explicit zero billing counters. An absent provider measurement stays null and increments the report's `unknown_usage` count. Deployment dimensions and correlation keys use SHA-256 over the UTF-8 identifier. Reports expose an allowlist of operation codes and digest other codes.
+
+The `cognition` section of `cost` uses the retrieval report's requested window. It covers at most 4,096 retained attempts per tenant from the past 30 days. Writes prune expired and overflow rows and serialize within a tenant. An idle tenant's expired rows are excluded from reports and physically pruned at its next write. Eviction limits the deduplication horizon. The `effects` count attributes each retained produced version to its first retained attempt. A rollback containing measurements requires `SET LOCAL cme.rollback_discard = 'cost_event'`.
 
 ## Apply, inspect and clean reset (`RL-041`)
 
@@ -67,7 +75,7 @@ Only schemas created and marked by this runner, owned by the current role, are
 managed. Existing unmarked schemas are never adopted or erased. The twelve
 canonical tables stay unchanged; `_cme_schema_migrations` is a private migration-history
 table recording version, filename, canonical-LF source SHA-256, live-catalog digest
-and application time. Migrations **1–35** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
+and application time. Migrations **1–36** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
 schema from the same list (`tests/integration/schema.py`), so every migration is exercised by every suite.
 Unknown versions and edited historical sources are refused, rather than reapplied.
 

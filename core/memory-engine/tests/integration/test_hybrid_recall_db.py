@@ -14,7 +14,7 @@ import pytest
 
 from custom_memory_engine.api.entry import Engine, EntryError
 from custom_memory_engine.api.ingest_handlers import register_ingest_handlers
-from custom_memory_engine.api.read_handlers import QueryResult, register_read_handlers
+from custom_memory_engine.api.read_handlers import Artifact, QueryResult, register_read_handlers
 from custom_memory_engine.api.runtime import Receipt
 from custom_memory_engine.engine.predicates import TemporalQuery, compile_predicate
 from custom_memory_engine.grounding.sources import canonical_hash
@@ -33,7 +33,16 @@ async def world(database) -> AsyncIterator[tuple[object, Engine, str]]:  # noqa:
         yield conn, engine, schema
 
 
-async def seed(conn, version_id: str, content: str, *, user: str = "alice", minutes: int = 0) -> None:
+async def seed(
+    conn,
+    version_id: str,
+    content: str,
+    *,
+    user: str = "alice",
+    minutes: int = 0,
+    semantic_slot: str | None = None,
+    um_facet: str | None = None,
+) -> None:
     """One asserted claim owned by ``user``, believed from ``T0 + minutes``.
 
     ``minutes`` orders the recency scan, which is what makes "found by relevance, not by recency" a real assertion: a
@@ -44,10 +53,11 @@ async def seed(conn, version_id: str, content: str, *, user: str = "alice", minu
         await conn.execute("SELECT set_config('app.user_id', %s, true)", (user,))
         await conn.execute(
             "INSERT INTO memory_version (id, memory_key, user_id, status, subject_key, predicate_key, "
-            "single_valued, content, event_range, recorded_range, layer, scope_path, visibility) "
-            "VALUES (%s, %s, %s, 'active', 'self', 'statement', false, %s, tstzrange(%s, NULL), "
+            "semantic_slot, um_facet, single_valued, content, event_range, recorded_range, layer, "
+            "scope_path, visibility) "
+            "VALUES (%s, %s, %s, 'active', 'self', 'statement', %s, %s, false, %s, tstzrange(%s, NULL), "
             "tstzrange(%s, NULL), 'semantic', %s, 'private')",
-            (version_id, version_id, user, content, T0, moment, f"/u/{user}/"),
+            (version_id, version_id, user, semantic_slot, um_facet, content, T0, moment, f"/u/{user}/"),
         )
         await conn.execute(
             "INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role) "
@@ -90,6 +100,26 @@ def fact_ids(result: QueryResult) -> list[str]:
 
 
 # ----------------------------------------------------------------------------------------- relevance, not recency
+
+
+async def test_query_and_get_project_the_typed_predicate(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _):
+        await seed(
+            conn,
+            "v-predicate",
+            "I prefer tea",
+            minutes=0,
+            semantic_slot="preferred_drink",
+            um_facet="preference",
+        )
+        result = await query(engine, {"text": "tea"})
+        assert result.facts[0].predicate == "statement"
+        assert result.facts[0].semantic_slot == "preferred_drink"
+        assert result.facts[0].um_facet == "preference"
+        fetched = await engine.call(caller("alice", "B"), "get", {"artifact_id": "v-predicate"})
+        assert isinstance(fetched, Artifact) and fetched.predicate == "statement"
+        assert fetched.semantic_slot == "preferred_drink"
+        assert fetched.um_facet == "preference"
 
 
 async def test_a_relevance_query_returns_the_matching_memory_rather_than_the_newest_ones(database) -> None:  # noqa: F811

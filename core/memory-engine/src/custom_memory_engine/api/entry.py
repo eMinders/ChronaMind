@@ -27,6 +27,7 @@ HTTP transport is out of scope.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -43,8 +44,10 @@ from custom_memory_engine.api.contract import (
     authorize,
 )
 from custom_memory_engine.api.refine import ResultSnapshot, ResultStore
+from custom_memory_engine.deletion.closure import DeletionPolicyError
 from custom_memory_engine.engine.channels import opens_contradiction
 from custom_memory_engine.engine.cost import CostStore
+from custom_memory_engine.engine.cost_accounting import CostEvent
 from custom_memory_engine.model.association import ASSOCIATION_TYPES
 from custom_memory_engine.model.axes import LIFECYCLES, Lifecycle
 from custom_memory_engine.scope.access import ReadSet, authorize_write, covers, row_visible
@@ -124,6 +127,40 @@ class CallerContext:
     admin: bool
     write_scope: str
     read_set: ReadSet
+    expected_deletion_epoch: int | None = None
+    expected_verification_blocks: tuple[int, int] | None = None
+    # Only a trusted in-process adapter can attach usage. The transport constructs a fresh context.
+    cognition_events: tuple[CostEvent, ...] = ()
+    verification_family_limit: int | None = None
+    # Trusted scheduler's ordered week and outcome digest, re-derived inside the verification transaction.
+    expected_block_history: str | None = None
+
+    def __post_init__(self) -> None:
+        history = self.expected_block_history
+        if history is not None and (not isinstance(history, str) or not re.fullmatch(r"[0-9a-f]{64}", history)):
+            raise EntryError("validation_error", "invalid_block_history")
+        limit = self.verification_family_limit
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 1_000_000):
+            raise EntryError("validation_error", "invalid_verification_family_limit")
+        blocks = self.expected_verification_blocks
+        if blocks is not None and not (
+            isinstance(blocks, tuple)
+            and len(blocks) == 2
+            and all(type(n) is int for n in blocks)
+            and 0 <= blocks[1] <= blocks[0] <= 1_000_000
+            and blocks[0] > 0
+        ):
+            raise EntryError("validation_error", "invalid_verification_blocks")
+        if self.cognition_events and (
+            self.tier != "B"
+            or not isinstance(self.cognition_events, tuple)
+            or len(self.cognition_events) > 128
+            or not all(isinstance(event, CostEvent) for event in self.cognition_events)
+        ):
+            raise EntryError("validation_error", "invalid_cognition_events")
+        epoch = self.expected_deletion_epoch
+        if epoch is not None and (type(epoch) is not int or not 0 <= epoch <= 2**63 - 1):
+            raise EntryError("validation_error", "invalid_expected_deletion_epoch")
 
     @classmethod
     def from_credential(cls, credential: Credential, *, write_scope: str, read_set: ReadSet) -> CallerContext:
@@ -592,6 +629,16 @@ class Engine:
     @staticmethod
     def _map(spec: Operation, error: Exception) -> EntryError:
         """Translate any other exception to a static code. The exception's message is never carried."""
+        if (
+            isinstance(error, DeletionPolicyError)
+            and spec.name in {"infer", "verify", "refute"}
+            and error.code
+            in {
+                "stale_deletion_epoch",
+                "epoch_fence_read_committed_required",
+            }
+        ):
+            return EntryError("rejected" if spec.name == "infer" else "precondition_failed", error.code)
         if isinstance(error, InsufficientPrivilege | ContractError):
             return EntryError("forbidden")
         if isinstance(error, SerializationFailure | DeadlockDetected) and "retryable_conflict" in spec.errors:
