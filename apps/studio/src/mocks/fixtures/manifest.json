@@ -1,7 +1,6 @@
 {
   "source": "recorded",
   "model_source": "local_stub",
-  "model_source": "local_stub",
   "note": "Captured by npm run record-fixtures against an isolated real FastAPI app, engine and PostgreSQL stack using a deterministic loopback model stub. Not designated live-LLM evidence.",
   "steps": [
     {

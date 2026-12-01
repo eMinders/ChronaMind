@@ -18,6 +18,12 @@ const texts = Object.entries(raw).map(([path, text]) => ({
   text,
 }));
 const files = texts.map(({ name }) => name);
+const manifestText =
+  texts.find(({ name }) => name === "manifest.json")?.text ?? "";
+
+function rawKeyCount(key: string): number {
+  return manifestText.match(new RegExp(`\\"${key}\\"\\s*:`, "g"))?.length ?? 0;
+}
 
 describe("recorded fixtures", () => {
   it.each(texts)("$name contains no token", ({ text }) => {
@@ -40,6 +46,13 @@ describe("recorded fixtures", () => {
         (ref: string) => !/^app:\/\/session\/demo-session(\/|$)/.test(ref),
       ),
     ).toEqual([]);
+  });
+
+  it("has one raw provenance declaration per manifest key", () => {
+    expect(rawKeyCount("source")).toBe(1);
+    expect(rawKeyCount("model_source")).toBe(
+      fixtureManifest.source === "recorded" ? 1 : 0,
+    );
   });
 
   it("labels synthesized and recorded provenance distinctly", () => {
