@@ -149,6 +149,7 @@ jobs:
           uv run --no-sync pytest -q -n auto
           tests/integration/test_full_schema.py
           evaluation/pilot/tests/test_custody.py
+          evaluation/pilot/tests/test_w5_custody_preflight.py
           tests/integration/test_w5_public_runtime_db.py
           tests/integration/test_type_completeness.py::test_infer_enforces_ledger_bounds_and_routes_the_result_to_hypotheses
           tests/integration/test_type_completeness.py::test_verify_moves_an_inference_from_hypotheses_to_facts_through_engine_call
@@ -158,6 +159,7 @@ jobs:
           tests/integration/test_cognition_candidates_db.py
           tests/integration/test_cognition_pipeline_db.py
           tests/integration/test_facet_ledger_db.py
+          tests/integration/test_infer_db.py
           tests/integration/test_dissent_development_db.py
           tests/integration/test_refutation_workflow_db.py
           tests/integration/test_migration_m36_cost_db.py
