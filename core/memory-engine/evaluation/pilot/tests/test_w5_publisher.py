@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from evaluation.harness.config import canonical_json
 from evaluation.pilot import w5_publisher as publisher
+from evaluation.pilot.tests.test_w5_pattern_publisher import plan
 from evaluation.pilot.tests.test_w5_release_package import _package, _sign
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
 from evaluation.pilot.w5_release_package import (
@@ -158,11 +159,12 @@ async def test_engine_call_budget_counts_failures_and_refuses_another_principal(
     engine.call.assert_awaited_once()
 
 
-def test_publisher_accepts_config_from_the_signed_revision(tmp_path) -> None:
+@pytest.mark.parametrize("selected", ("P", "U"))
+def test_publisher_accepts_config_from_the_signed_revision(tmp_path, selected) -> None:
     metadata, trust, payload = _package(tmp_path)
     repo = tmp_path / "repo"
     signed = ReleaseMetadata.model_validate_json(metadata.read_bytes())
-    suite = next(s for s in payload.suites if s.suite == "U")
+    suite = next(s for s in payload.suites if s.suite == selected)
     ca = b"invented CA bytes"
     (trust / "postgres-ca.pem").write_bytes(ca)
     fixture = config(tmp_path)
@@ -176,8 +178,23 @@ def test_publisher_accepts_config_from_the_signed_revision(tmp_path) -> None:
             custody=fixture.custody.model_copy(update={"login": suite.publisher_login}),
         )
     )
+    if selected == "P":
+        model = plan(trust)
+        endpoints = (model.completion_url, model.embedding_url)
+        payload = payload.model_copy(update={"endpoints": endpoints})
+        shared = cfg.model_dump(exclude={"adapter", "methods", "max_provider_calls", "endpoints"})
+        cfg = publisher.PatternConfig(
+            **shared,
+            adapter="p-public-v1",
+            model=model,
+            endpoints=endpoints,
+            method=cfg.methods.form,
+            probe_predicate=publisher.Predicate(context="the lamp flashes", outcome="the fan stops"),
+        )
+        raw = publisher.JointConfig(version=2, P=cfg, U=fixture).model_dump_json().encode()
+    else:
+        raw = cfg.model_dump_json().encode()
     count, grid = publisher.grid_binding(cfg)
-    raw = cfg.model_dump_json().encode()
     (repo / "config.txt").write_bytes(raw)
 
     def git(*args: str) -> str:
@@ -192,7 +209,7 @@ def test_publisher_accepts_config_from_the_signed_revision(tmp_path) -> None:
             immutable_revision=git("rev-parse", "HEAD"),
             config=payload.config.model_copy(update={"sha256": sha256(raw).hexdigest()}),
             suites=tuple(
-                s.model_copy(update={"grid_count": count, "grid_sha256": grid}) if s.suite == "U" else s
+                s.model_copy(update={"grid_count": count, "grid_sha256": grid}) if s.suite == selected else s
                 for s in payload.suites
             ),
         )
@@ -205,7 +222,7 @@ def test_publisher_accepts_config_from_the_signed_revision(tmp_path) -> None:
         _sign(_owner_bytes(payload, owner), str(trust / "project_owner"), tmp_path / owner.signature_path)
     digest = sha256(canonical_json(payload.model_dump(mode="json"))).hexdigest()
     metadata.write_text(signed.model_copy(update=dict(payload=payload, package_sha256=digest)).model_dump_json())
-    (verified,) = verify_release_package(metadata, trust, repo, selected_suite="U")
+    (verified,) = verify_release_package(metadata, trust, repo, selected_suite=selected)
     assert publisher.load_config(metadata, trust, repo, verified) == cfg
     (trust / "postgres-ca.pem").write_bytes(ca + b"changed")
     with pytest.raises(ValueError, match="publisher_envelope_mismatch"):
@@ -221,7 +238,7 @@ def test_config_bytes_must_still_match_the_verified_artifact(tmp_path) -> None:
         publisher.load_config(metadata, trust, repo, e)
 
 
-@pytest.mark.parametrize("case", ("ok", "wrong_confirmation", "expired", "P"))
+@pytest.mark.parametrize("case", ("ok", "wrong_confirmation", "expired", "wrong_suite"))
 def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeypatch, case) -> None:
     cfg = config(tmp_path)
     e = enrollment(cfg)
@@ -243,7 +260,7 @@ def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeyp
     monkeypatch.setattr(publisher, "load_config", Mock(return_value=cfg))
     monkeypatch.setattr(publisher.psycopg, "connect", connect)
     monkeypatch.setattr(publisher, "run_publisher", claim)
-    suite = "P" if case == "P" else "U"
+    suite = "P" if case == "wrong_suite" else "U"
     args = [
         "metadata",
         "--suite",

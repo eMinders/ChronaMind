@@ -6,17 +6,24 @@ import argparse
 import asyncio
 import json
 import os
+import ssl
 from collections.abc import Iterator, Mapping
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
+import httpx
 import psycopg
 from psycopg import sql
 from pydantic import Field, model_validator
+from tokenizers import Tokenizer
 
+from chronamind_cognition.candidates import Method as CognitionMethod
+from chronamind_cognition.candidates import Predicate
 from custom_memory_engine.api.entry import CallerContext, Credential, Engine
 from custom_memory_engine.api.handlers import Handlers
 from custom_memory_engine.api.lifecycle_handlers import LifecycleHandlers
@@ -28,6 +35,8 @@ from evaluation.harness.models import Record
 from evaluation.harness.paths import reject_links
 from evaluation.pilot.custody import PartitionBinding, run_publisher
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
+from evaluation.pilot.w5_p_provider import MeteredModel, ModelPlan
+from evaluation.pilot.w5_pattern_publisher import P_ARMS, ArmRuntime, PublicPatterns, Scenario, arm_rows, discover
 from evaluation.pilot.w5_release_package import (
     ArtifactPaths,
     EnrollmentMetadata,
@@ -76,9 +85,8 @@ class Methods(Record):
     probe: Method
 
 
-class PublisherConfig(Record):
+class CommonConfig(Record):
     version: Literal[1]
-    adapter: Literal["u-public-v1"]
     edition: str = Field(min_length=1)
     custody_authority: str
     custody: Database
@@ -90,10 +98,8 @@ class PublisherConfig(Record):
     ca_sha256: Digest
     queue_directory: str
     roster: tuple[Key, ...] = Field(min_length=1)
-    methods: Methods
     max_public_calls_per_arm: int = Field(gt=0)
     max_seconds_per_arm: int = Field(gt=0)
-    max_provider_calls: Literal[0]
 
     @model_validator(mode="after")
     def isolated(self) -> Self:
@@ -106,18 +112,46 @@ class PublisherConfig(Record):
         return self
 
 
+class PublisherConfig(CommonConfig):
+    adapter: Literal["u-public-v1"]
+    methods: Methods
+    max_provider_calls: Literal[0]
+
+
+class PatternConfig(CommonConfig):
+    adapter: Literal["p-public-v1"]
+    method: Method
+    probe_predicate: Predicate
+    model: ModelPlan
+
+    @model_validator(mode="after")
+    def authorized_destinations(self) -> Self:
+        if self.endpoints != (self.model.completion_url, self.model.embedding_url):
+            raise ValueError("provider_endpoints_mismatch")
+        return self
+
+
+class JointConfig(Record):
+    version: Literal[2]
+    P: PatternConfig
+    U: PublisherConfig
+
+
 def slot_id(edition: str, cluster: str, noise: str, arm: str, step: int) -> str:
     return canonical_json(["U", edition, cluster, noise, arm, step]).decode().strip()
 
 
-def grid_binding(config: PublisherConfig) -> tuple[int, str]:
+def grid_binding(config: PublisherConfig | PatternConfig) -> tuple[int, str]:
     digest = sha256()
     count = 0
+    pattern = isinstance(config, PatternConfig)
     for cluster in config.roster:
-        for noise in NOISE:
-            for arm in ARMS:
-                for step in range(20, 88):
-                    value = slot_id(config.edition, cluster, noise, arm, step).encode()
+        for noise in ("scenario",) if pattern else NOISE:
+            for arm in P_ARMS if pattern else ARMS:
+                for step in range(9) if pattern else range(20, 88):
+                    value = canonical_json(
+                        ["P" if pattern else "U", config.edition, cluster, noise, arm, step]
+                    ).strip()
                     digest.update(str(len(value)).encode() + b":" + value)
                     count += 1
     return count, digest.hexdigest()
@@ -166,17 +200,18 @@ class LimitedEngine:
         return await self.engine.call(ctx, operation, arguments)
 
 
-async def execute(
-    config: PublisherConfig,
+@asynccontextmanager
+async def public_arm(
+    config: CommonConfig,
     database: dict,
     package: str,
-    case: Condition,
+    cluster: str,
+    noise: str,
     arm: str,
-    directory: Path,
-    *,
+    started: datetime,
     closes_at: datetime,
-) -> list[object]:
-    principal = "w5-" + sha256(canonical_json([package, case.cluster, case.noise, arm])).hexdigest()
+):
+    principal = "w5-" + sha256(canonical_json([package, cluster, noise, arm])).hexdigest()
     scope = f"/u/{principal}/"
     access = resolve_read_set(principal, [Selector.of(scope)], [])
     user = CallerContext.from_credential(Credential(principal, "C"), write_scope=scope, read_set=access)
@@ -190,20 +225,103 @@ async def execute(
         async with runtime.session(principal) as tenant:
             await tenant.execute(
                 "INSERT INTO app_user(id, external_ref, created_at) VALUES (%s,%s,%s)",
-                (principal, principal, case.archive()[0].time),
+                (principal, principal, started),
             )
         engine = wire_engine(runtime)
         if arm == "X-nosticky":
             engine.register("dissent", NoSticky(Handlers(runtime)).dissent)
+        yield ArmRuntime(LimitedEngine(engine, principal, config.max_public_calls_per_arm, runtime), user, agent)
+
+
+async def execute(
+    config: PublisherConfig,
+    database: dict,
+    package: str,
+    case: Condition,
+    arm: str,
+    directory: Path,
+    *,
+    closes_at: datetime,
+) -> list[object]:
+    async with public_arm(
+        config, database, package, case.cluster, case.noise, arm, case.archive()[0].time, closes_at
+    ) as run:
         return await run_condition_arm(
-            LimitedEngine(engine, principal, config.max_public_calls_per_arm, runtime),
-            user,
-            agent,
+            run.engine,
+            run.user,
+            run.agent,
             arm,
             case,
             config.methods.model_dump(),
-            directory / (principal + ".sqlite"),
+            directory / (run.user.principal + ".sqlite"),
         )
+
+
+async def execute_pattern(
+    config: PatternConfig,
+    database: dict,
+    package: str,
+    case: Scenario,
+    directory: Path,
+    closes_at: datetime,
+    tokenizer: Tokenizer,
+    token: str,
+    tls: ssl.SSLContext | bool,
+) -> list[list[object]]:
+    method = CognitionMethod(**config.method.model_dump())
+    async with AsyncExitStack() as stack:
+        runs = []
+        models = []
+        for arm in P_ARMS:
+            client = await stack.enter_async_context(
+                httpx.AsyncClient(
+                    headers={"Authorization": "Bearer " + token},
+                    verify=tls,
+                    follow_redirects=False,
+                    trust_env=False,
+                    timeout=60,
+                )
+            )
+            run = await stack.enter_async_context(
+                public_arm(config, database, package, case.cluster, "scenario", arm, case.discovery[0].time, closes_at)
+            )
+            runs.append(run)
+            model = MeteredModel(config.model, tokenizer, client, directory / (run.user.principal + ".jsonl"))
+            stack.callback(model.log.close)
+            models.append(model)
+        slots = await discover(case, runs[0], runs[1], models[0], models[1], method)
+        return [
+            await arm_rows(run, case, proposals, method, config.probe_predicate, model.record)
+            for run, proposals, model in zip(runs, slots, models, strict=True)
+        ]
+
+
+def pattern_predictions(
+    raw: bytes,
+    config: PatternConfig,
+    database: dict,
+    package: str,
+    closes_at: datetime,
+    tokenizer: Tokenizer,
+    token: str,
+    tls: ssl.SSLContext | bool = True,
+) -> Iterator[dict]:
+    public = PublicPatterns.model_validate_json(raw)
+    if public.edition != config.edition or tuple(s.cluster for s in public.scenarios) != config.roster:
+        raise ValueError("public_roster_mismatch")
+    directory = Path(config.queue_directory) / package
+    reject_links(directory)
+    directory.mkdir(mode=0o700, exist_ok=False)
+    for case in public.scenarios:
+        paired = asyncio.run(
+            execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls)
+        )
+        for arm, rows in zip(P_ARMS, paired, strict=True):
+            for step, decision in zip(range(9), rows, strict=True):
+                yield {
+                    "id": canonical_json(["P", config.edition, case.cluster, "scenario", arm, step]).decode().strip(),
+                    "decision": decision,
+                }
 
 
 def predictions(
@@ -223,7 +341,9 @@ def predictions(
                 yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
 
 
-def load_config(metadata: Path, root: Path, repo: Path, enrollment: EnrollmentMetadata) -> PublisherConfig:
+def load_config(
+    metadata: Path, root: Path, repo: Path, enrollment: EnrollmentMetadata
+) -> PublisherConfig | PatternConfig:
     signed = ReleaseMetadata.model_validate_json(metadata.read_bytes())
     if sha256(canonical_json(signed.payload.model_dump(mode="json"))).hexdigest() != enrollment.package_sha256:
         raise ValueError("verified_metadata_changed")
@@ -233,7 +353,13 @@ def load_config(metadata: Path, root: Path, repo: Path, enrollment: EnrollmentMe
     raw = (repo / ArtifactPaths.model_validate_json(paths).config).read_bytes()
     if sha256(raw).hexdigest() != signed.payload.config.sha256:
         raise ValueError("verified_config_changed")
-    config = PublisherConfig.model_validate_json(raw)
+    if json.loads(raw).get("version") == 2:
+        joint = JointConfig.model_validate_json(raw)
+        config = joint.P if enrollment.suite == "P" else joint.U
+    else:
+        config = PublisherConfig.model_validate_json(raw)
+        if enrollment.suite != "U":
+            raise ValueError("joint_p_config_required")
     custody_logins = {login for s in signed.payload.suites for login in (s.publisher_login, s.scorer_login)}
     queue = Path(config.queue_directory)
     reject_links(queue / enrollment.package_sha256)
@@ -264,16 +390,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--edition", required=True)
     parser.add_argument("--confirm-package", required=True)
     args = parser.parse_args(argv)
-    if args.suite == "P":
-        parser.exit(2, "P publisher awaits prospective paired verification and control receipts.\n")
     phase = "release_verification"
     try:
         if any(k.startswith("PG") for k in os.environ):
             raise ValueError("ambient_libpq_settings")
         root = Path(os.environ["W5_PUBLISHER_TRUST_ROOT"])
         repo = Path(__file__).resolve().parents[4]
-        (enrollment,) = verify_release_package(args.metadata, root, repo, selected_suite="U")
-        if (args.edition, args.confirm_package) != (
+        (enrollment,) = verify_release_package(args.metadata, root, repo, selected_suite=args.suite)
+        if (args.suite, args.edition, args.confirm_package) != (
+            enrollment.suite,
             enrollment.edition,
             enrollment.package_sha256,
         ) or not enrollment.opens_at <= datetime.now(UTC) < enrollment.closes_at:
@@ -288,13 +413,38 @@ def main(argv: list[str] | None = None) -> int:
             enrollment.public_sha256,
             enrollment.sealed_sha256,
         )
+        if isinstance(config, PatternConfig):
+            tokenizer = config.model.tokenizer(root)
+            token = os.environ["W5_PROVIDER_TOKEN"]
+            if not token:
+                raise ValueError("provider_token_required")
+
+            predict = partial(
+                pattern_predictions,
+                config=config,
+                database=database,
+                package=binding.package_sha256,
+                closes_at=enrollment.closes_at,
+                tokenizer=tokenizer,
+                token=token,
+                tls=ssl.create_default_context(cafile=str(root / "postgres-ca.pem")),
+            )
+        else:
+            predict = partial(
+                predictions,
+                config=config,
+                database=database,
+                package=binding.package_sha256,
+                closes_at=enrollment.closes_at,
+            )
+
         phase = "custody_connection"
         with psycopg.connect(**config.custody.connection(os.environ["W5_PUBLISHER_PASSWORD"], root)) as conn:
             phase = "claim_or_publication"
             digest = run_publisher(
                 conn,
                 binding,
-                lambda raw: predictions(raw, config, database, binding.package_sha256, enrollment.closes_at),
+                predict,
             )
         print(json.dumps({"suite": binding.suite, "edition": binding.edition, "prediction_sha256": digest}))
     except Exception as exc:

@@ -1,6 +1,6 @@
 # W5 blind publisher
 
-`evaluation.pilot.w5_publisher` runs the U edition from independently verified enrollment through a committed PostgreSQL prediction grid. Its only study-data input is the public partition returned by custody after claim. P remains blocked before claim. The shared G5 trace runner accepts development runs only. A prospective P adapter still needs the paired verification evidence, three refutation attempts, flip, recovery and null/control results for each arm, including its scheduled scenario probes. The G5 runtime owner and methodology reviewers must freeze that interface and the provider budget before a P execution.
+`evaluation.pilot.w5_publisher` runs one selected P or U edition from independently verified enrollment through a committed PostgreSQL prediction grid. Its only study-data input is the public partition returned by custody after claim. P executes paired semantic and freeform discovery and separate public-engine verification for each arm. The P runbook covers its public schema, controls, provider profile, budget and invocation. The sections below describe U deployment and execution. [P publisher runbook](W5_PATTERN_PUBLISHER.md)
 
 ## Release and deployment
 
