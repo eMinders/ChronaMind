@@ -12,7 +12,7 @@ import argparse
 import hashlib
 import json
 import subprocess
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -21,6 +21,7 @@ from pydantic import AwareDatetime, Field, field_validator, model_validator
 
 from evaluation.harness.config import canonical_json
 from evaluation.harness.models import Record
+from evaluation.harness.paths import reject_links
 
 _NAMESPACE = "chronamind-w5-release"
 _SHA256 = r"^[a-f0-9]{64}$"
@@ -199,8 +200,7 @@ def _safe_path(root: Path, relative: str) -> Path:
     resolved = (resolved_root / Path(*candidate.parts)).resolve()
     if resolved != resolved_root and resolved_root not in resolved.parents:
         raise ValueError("attestation_path_outside_trust_root")
-    if resolved.is_symlink():
-        raise ValueError("attestation_symlink_rejected")
+    reject_links(root / Path(*candidate.parts))
     return resolved
 
 
@@ -228,14 +228,27 @@ def _verify_signature(data: bytes, identity: str, trust_path: Path, signature_pa
         raise ValueError("release_signature_invalid")
 
 
-def _trust_identity(path: Path, expected: str) -> None:
+def _trust_identity(path: Path, expected: str) -> str:
     lines = [
         line.strip()
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.startswith("#")
     ]
-    if len(lines) != 1 or not lines[0].startswith(expected + " "):
+    fields = lines[0].split() if len(lines) == 1 else []
+    if len(fields) < 3 or fields[0] != expected or fields[1] != "ssh-ed25519":
         raise ValueError("pinned_trust_identity_mismatch")
+    return fields[2]
+
+
+def _review_bytes(payload: ReleasePayload, review: ReviewerAttestation) -> bytes:
+    return canonical_json(
+        dict(
+            package_sha256=_hash(_canonical_payload(payload)),
+            role=review.role,
+            identity=review.identity,
+            signed_at=review.model_dump(mode="json")["signed_at"],
+        )
+    )
 
 
 def _owner_bytes(payload: ReleasePayload, authorization: OwnerAuthorization) -> bytes:
@@ -247,6 +260,8 @@ def _owner_bytes(payload: ReleasePayload, authorization: OwnerAuthorization) -> 
             "edition": suite.edition,
             "window": suite.window.model_dump(mode="json"),
             "operator_login": authorization.operator_login,
+            "owner_identity": authorization.identity,
+            "authorized_at": authorization.model_dump(mode="json")["authorized_at"],
             "publisher_login": suite.publisher_login,
             "scorer_login": suite.scorer_login,
             "provider": payload.provider,
@@ -272,34 +287,31 @@ def verify_release_package(metadata_path: Path, trust_root: Path) -> tuple[Enrol
         raise ValueError("independent_reviewer_trust_required")
     if len({review.signature_path for review in metadata.reviewers}) != 3:
         raise ValueError("duplicate_reviewer_signature_path")
-    reviewer_key_bytes: set[bytes] = set()
+    reviewer_keys: set[str] = set()
     for review in metadata.reviewers:
+        if review.trust_path != f"{review.role}.trust" or review.signed_at > datetime.now(UTC):
+            raise ValueError("invalid_review_binding")
         trust = _safe_path(trust_root, review.trust_path)
-        key_bytes = trust.read_bytes()
-        if key_bytes in reviewer_key_bytes:
+        key = _trust_identity(trust, review.identity)
+        if key in reviewer_keys:
             raise ValueError("independent_reviewer_keys_required")
-        reviewer_key_bytes.add(key_bytes)
-        signature = _safe_path(trust_root, review.signature_path)
-        _trust_identity(trust, review.identity)
-        _verify_signature(payload_bytes, review.identity, trust, signature)
+        reviewer_keys.add(key)
+        signature = _safe_path(metadata_path.parent, review.signature_path)
+        _verify_signature(_review_bytes(metadata.payload, review), review.identity, trust, signature)
     if {auth.suite for auth in metadata.owner_authorizations} != {"P", "U"}:
         raise ValueError("separate_suite_authorizations_required")
     reviewer_time = max(review.signed_at for review in metadata.reviewers)
-    owner_ids: set[str] = set()
     result: list[EnrollmentMetadata] = []
     for authorization in metadata.owner_authorizations:
-        if authorization.identity in owner_ids or authorization.identity in {
-            review.identity for review in metadata.reviewers
-        }:
-            raise ValueError("owner_identity_must_be_distinct")
-        owner_ids.add(authorization.identity)
-        if authorization.authorized_at <= reviewer_time:
+        if authorization.trust_path != "project_owner.trust":
+            raise ValueError("invalid_owner_trust_binding")
+        if authorization.authorized_at <= reviewer_time or authorization.authorized_at > datetime.now(UTC):
             raise ValueError("owner_authorization_must_be_later")
         suite = next(item for item in metadata.payload.suites if item.suite == authorization.suite)
-        if authorization.operator_login in {suite.publisher_login, suite.scorer_login}:
-            raise ValueError("operator_must_be_separate_login")
+        if authorization.operator_login != suite.publisher_login:
+            raise ValueError("operator_must_match_publisher_login")
         trust = _safe_path(trust_root, authorization.trust_path)
-        signature = _safe_path(trust_root, authorization.signature_path)
+        signature = _safe_path(metadata_path.parent, authorization.signature_path)
         _trust_identity(trust, authorization.identity)
         _verify_signature(_owner_bytes(metadata.payload, authorization), authorization.identity, trust, signature)
         result.append(
