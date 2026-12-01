@@ -19,6 +19,7 @@ from evaluation.pilot.w5_release_package import (
     main,
     verify_release_package,
 )
+from evaluation.pilot.w5_release_statement import main as release_statement
 
 
 def _key(root: Path, name: str) -> tuple[str, str]:
@@ -424,3 +425,43 @@ def test_unreconciled_split_gate_blocks_enrollment(tmp_path: Path) -> None:
     (trust / "P.split_gate.json").write_bytes((trust / "U.split_gate.json").read_bytes())
     with pytest.raises(ValueError, match="split_gate_evidence_mismatch"):
         verify_release_package(metadata, trust, tmp_path / "repo")
+
+
+def test_signer_command_emits_verifiable_statements(
+    tmp_path: Path, capsysbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    metadata, trust, payload = _package(tmp_path)
+    package = json.loads(metadata.read_bytes())
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(payload.model_dump_json())
+    release_statement([str(payload_path), "digest"])
+    assert capsysbinary.readouterr().out.decode().strip() == package["package_sha256"]
+    statements = [
+        (["custodian", s.suite], s.custody.identity, "custodian.trust", f"{s.suite}.custodian.sig")
+        for s in payload.suites
+    ]
+    for kind, entries in (("review", package["reviewers"]), ("authorize", package["owner_authorizations"])):
+        for entry in entries:
+            source = tmp_path / (entry["signature_path"] + ".json")
+            source.write_text(json.dumps(entry))
+            statements.append(([kind, str(source)], entry["identity"], entry["trust_path"], entry["signature_path"]))
+    for args, identity, trust_name, sig in statements:
+        release_statement([str(payload_path), *args])
+        subprocess.run(
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                str(trust / trust_name),
+                "-I",
+                identity,
+                "-n",
+                "chronamind-w5-release",
+                "-s",
+                str(metadata.parent / sig),
+            ],
+            input=capsysbinary.readouterr().out,
+            check=True,
+            capture_output=True,
+        )

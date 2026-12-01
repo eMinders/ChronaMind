@@ -12,3 +12,16 @@ The custodian runs this gate before inserting either edition into the custody da
 ```sh
 python -m evaluation.pilot.w5_release_package METADATA --trust-root TRUST_DIRECTORY --repository RELEASE_CHECKOUT_ROOT
 ```
+
+## Preparing the bytes for an independent signature
+
+Each signer receives the reviewed `ReleasePayload` and inspects its contents and canonical digest. Use the release environment to render the exact bytes. Replace the filenames below with the documents held by that signer. `review.json` contains one `ReviewerAttestation` and `authorization.json` contains one `OwnerAuthorization`. The release verifier reads these same entries from the assembled metadata.
+
+```bash
+python -m evaluation.pilot.w5_release_statement payload.json digest
+python -m evaluation.pilot.w5_release_statement payload.json custodian P > custody.statement
+python -m evaluation.pilot.w5_release_statement payload.json review review.json > review.statement
+python -m evaluation.pilot.w5_release_statement payload.json authorize authorization.json > owner.statement
+```
+
+The custodian repeats the first statement command for U. Each person signs their own statement with `ssh-keygen -Y sign -f KEY -n chronamind-w5-release STATEMENT` after inspecting the exact bytes and completing their review. Keep the raw statement intact, including its line ending. The command for preparing statements reads no private keys and produces no authorization. Deliver the detached signature to the location named in the enrollment metadata or the suite's designated custodian signature path.
