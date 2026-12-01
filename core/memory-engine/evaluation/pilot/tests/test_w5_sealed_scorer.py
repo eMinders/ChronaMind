@@ -262,6 +262,14 @@ def test_signed_mixed_admission_gate_separates_probe_outcomes_from_slot_applicab
     assert empty["slot_controls"] == [None] * 4
     assert all(empty["scenario_probes"])
 
+    comparator_probe = next(c for c in arms[1]["slots"][0]["controls"] if c["operation"] == "lifetime")
+    comparator_probe["effect"] = "failed"
+    rows[17]["decision"]["lifetime_passed"] = False
+    comparator_failure = scored(binding, rows, sealed, arms)["decision"]
+    assert comparator_failure["adverse"] == ["lifetime"] and not comparator_failure["statistical_success"]
+    comparator_probe["effect"] = "passed"
+    rows[17]["decision"]["lifetime_passed"] = True
+
     # The last scenario has no qualified candidate on either arm. Its scheduled
     # lifetime probe still counts even though all candidate receipts are inapplicable.
     probes = arms[-2]["scenario_controls"]

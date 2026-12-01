@@ -180,11 +180,11 @@ def analyze_g5(
         admitted += a
         false += f
         for key, passed in (
-            ("refutation_1", p.refutations[0]),
-            ("refutation_2", p.refutations[1]),
-            ("refutation_3", p.refutations[2]),
-            ("flip", p.flip),
-            ("recovery", p.recovery_or_retirement),
+            ("refutation_1", p.refutations[0] and x.refutations[0]),
+            ("refutation_2", p.refutations[1] and x.refutations[1]),
+            ("refutation_3", p.refutations[2] and x.refutations[2]),
+            ("flip", p.flip and x.flip),
+            ("recovery", p.recovery_or_retirement and x.recovery_or_retirement),
             ("base_rate_null", row.base_rate_null_passed),
             ("block_permuted_null", row.block_permuted_null_passed),
             ("negative_control", row.negative_control_passed),

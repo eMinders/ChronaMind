@@ -164,17 +164,6 @@ def _score(
                 )
             # Every required control is a property of the paired study. A
             # comparator failure must block support even when P passes.
-            comparator = arms["X-freeform"]
-            paired_proposed = arms["P"].model_copy(
-                update={
-                    "refutations": tuple(
-                        left and right
-                        for left, right in zip(arms["P"].refutations, comparator.refutations, strict=True)
-                    ),
-                    "flip": arms["P"].flip and comparator.flip,
-                    "recovery_or_retirement": arms["P"].recovery_or_retirement and comparator.recovery_or_retirement,
-                }
-            )
             paired_controls = {
                 name: getattr(outcomes["P"], name) and getattr(outcomes["X-freeform"], name)
                 for name in (
@@ -189,7 +178,7 @@ def _score(
                 cluster_id=cluster,
                 register_id=scenario.register_id,
                 noise=scenario.noise,
-                proposed=paired_proposed,
+                proposed=arms["P"],
                 freeform=arms["X-freeform"],
                 **paired_controls,
             )

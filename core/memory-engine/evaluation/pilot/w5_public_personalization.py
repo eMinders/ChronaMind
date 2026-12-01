@@ -18,13 +18,11 @@ from chronamind_cognition.scheduler import (
     enqueue_reflection,
     run_reflection,
 )
+from custom_memory_engine.api.artifacts import ArtifactStats, VisibleReference, canonical_hash
 from custom_memory_engine.api.entry import CallerContext
 from custom_memory_engine.api.facet_predicate import read_observation
 from custom_memory_engine.api.lifecycle_handlers import ConstraintList
 from custom_memory_engine.api.runtime import Receipt
-from custom_memory_engine.engine.statistics import ArtifactStats
-from custom_memory_engine.grounding.sources import canonical_hash
-from custom_memory_engine.scope.provenance import VisibleReference
 from evaluation.pilot.w5_gate_analysis import MODEL_FORM_BUDGETS
 
 CYCLES = 7

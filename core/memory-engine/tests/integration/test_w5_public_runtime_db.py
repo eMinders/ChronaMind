@@ -6,10 +6,9 @@ from datetime import timedelta
 import pytest
 
 from chronamind_cognition.candidates import Predicate, Score
+from custom_memory_engine.api.artifacts import ArtifactStats, canonical_hash
 from custom_memory_engine.api.runtime import DbTargets, Receipt
 from custom_memory_engine.api.wiring import wire_engine
-from custom_memory_engine.engine.statistics import ArtifactStats
-from custom_memory_engine.grounding.sources import canonical_hash
 from evaluation.pilot.w5_public_runtime import Followup, SyntheticScenario, run_g5_trace
 from tests.integration.test_api_wiring_lifecycle_db import grounded, inferred, world
 from tests.integration.test_api_wiring_structure import T0, caller, database  # noqa: F401

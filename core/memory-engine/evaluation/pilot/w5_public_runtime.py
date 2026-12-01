@@ -18,12 +18,11 @@ from chronamind_cognition.candidates import (
     Score,
     generate_candidates,
 )
+from custom_memory_engine.api.artifacts import ArtifactStats, VisibleReference
 from custom_memory_engine.api.entry import CallerContext, EntryError
 from custom_memory_engine.api.facet_predicate import SLOTS, FacetPredicate, read_observation
 from custom_memory_engine.api.read_handlers import Artifact, QueryResult
 from custom_memory_engine.api.runtime import Receipt, Rejected
-from custom_memory_engine.engine.statistics import ArtifactStats
-from custom_memory_engine.scope.provenance import VisibleReference
 
 Arm = Literal["P", "X-freeform"]
 Outcome = Literal[
