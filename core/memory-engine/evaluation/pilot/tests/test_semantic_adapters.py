@@ -4,6 +4,7 @@ import pytest
 
 from custom_memory_engine.semantic.contracts import ExtractedClaim, ExtractionResult
 from evaluation.pilot.semantic_adapters import (
+    EngineVerification,
     ScheduledChoice,
     ScheduledRecommendation,
     ScheduledSupport,
@@ -19,6 +20,18 @@ from evaluation.user_model.metrics import GroundTruth, PreferenceSnapshot
 
 def claim(content: str, quote: str, slot: str | None) -> ExtractedClaim:
     return ExtractedClaim(content=content, verbatim_quote=quote, semantic_slot=slot)
+
+
+def verification(*, admitted: bool = True, outcome: str = "verified") -> EngineVerification:
+    return EngineVerification(
+        outcome=outcome,
+        admitted=admitted,
+        confidence_lower=0.95,
+        coverage=0.8,
+        refutation_attempts=3,
+        negative_control_clean=True,
+        opportunity=10,
+    )
 
 
 def test_semantic_adapter_marks_grounding_failures_before_scoring() -> None:
@@ -41,11 +54,27 @@ def test_semantic_adapter_marks_grounding_failures_before_scoring() -> None:
     result = score_semantic_p(
         candidates,
         (
-            SemanticPLabel(source_ref="s1", slot=0, expected_semantic_slot="drink"),
-            SemanticPLabel(source_ref="s1", slot=1, expected_semantic_slot="drink"),
+            SemanticPLabel(
+                source_ref="s1",
+                slot=0,
+                expected_semantic_slot="drink",
+                expected_scope=None,
+                expected_outcome="asserted",
+                verification=verification(),
+            ),
+            SemanticPLabel(
+                source_ref="s1",
+                slot=1,
+                expected_semantic_slot="drink",
+                expected_scope=None,
+                expected_outcome="asserted",
+                verification=verification(),
+            ),
         ),
         source_count=1,
+        expected_slots={"s1": 2},
     )
+    assert result.false_admissions == 0
     assert result.admitted == 1
     assert result.matched == 1
     assert result.precision == 1
@@ -60,7 +89,19 @@ def test_semantic_scoring_preserves_zero_admission_as_undefined() -> None:
     )
     candidates = adapter.prepare((source,))
     result = score_semantic_p(
-        candidates, (SemanticPLabel(source_ref="s1", slot=0, expected_semantic_slot="drink"),), source_count=1
+        candidates,
+        (
+            SemanticPLabel(
+                source_ref="s1",
+                slot=0,
+                expected_semantic_slot="drink",
+                expected_scope=None,
+                expected_outcome="asserted",
+                verification=verification(admitted=False),
+            ),
+        ),
+        source_count=1,
+        expected_slots={"s1": 1},
     )
     assert result.admitted == 0
     assert result.precision is None
@@ -104,13 +145,18 @@ def test_user_schedule_scores_fallback_abstention_and_conditional_um5() -> None:
     assert cells["UM5"].numerator == 1
     assert cells["UM5"].denominator == 3
     assert cells["UM5"].missing == 1
+    assert report.conditional_um5.denominator == 1
     assert report.conditional_um5.numerator == 1
     assert report.conditional_um5.denominator == 1
     assert report.abstentions == 1
     assert report.offered_categories == ("cold", "hot")
     assert cells["UM6"].numerator == 1
-    assert cells["UM6"].denominator == 1
+    assert cells["UM6"].denominator == 2
+    assert cells["UM6"].missing == 1
+    assert report.conditional_um6.denominator == 1
     assert cells["UM7"].numerator == 1
+    assert report.conditional_um6.denominator == 1
+    assert report.conditional_um7.denominator == 1
 
 
 def test_user_schedule_rejects_empty_scheduled_choices() -> None:
