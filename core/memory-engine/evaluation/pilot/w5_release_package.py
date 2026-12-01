@@ -66,7 +66,19 @@ class CustodyEvidence(Record):
     unresolved_gaps: Literal[0]
 
 
+class SplitGate(Record):
+    gate: Literal["G-TS"]
+    suite: Literal["P", "U"]
+    edition: str
+    public_sha256: str = Field(pattern=_SHA256)
+    sealed_sha256: str = Field(pattern=_SHA256)
+    integrity_passed: Literal[True]
+    coverage_passed: Literal[True]
+    completed_at: AwareDatetime
+
+
 class SuiteMetadata(Record):
+    split_gate_sha256: str = Field(pattern=_SHA256)
     suite: Literal["P", "U"]
     edition: str = Field(min_length=1)
     public_sha256: str = Field(pattern=_SHA256)
@@ -177,7 +189,7 @@ class ReleasePayload(Record):
     def distinct_suites(self) -> ReleasePayload:
         if {suite.suite for suite in self.suites} != {"P", "U"}:
             raise ValueError("both_w5_suites_required")
-        if {suite.publisher_login for suite in self.suites} & {suite.scorer_login for suite in self.suites}:
+        if len({login for suite in self.suites for login in (suite.publisher_login, suite.scorer_login)}) != 4:
             raise ValueError("publisher_and_scorer_must_differ")
         if len({suite.edition for suite in self.suites}) != 2:
             raise ValueError("distinct_suite_editions_required")
@@ -195,6 +207,7 @@ class ReleaseMetadata(Record):
 class EnrollmentMetadata(Record):
     """The exact per-suite values a custodian may use for an enrollment row."""
 
+    split_gate_sha256: str
     suite: Literal["P", "U"]
     edition: str
     package_sha256: str
@@ -344,6 +357,21 @@ def _verify_artifacts(payload: ReleasePayload, repository: Path, trust_root: Pat
         ):
             raise ValueError("release_artifact_digest_mismatch")
 
+    if _git(
+        repository,
+        "-c",
+        "core.fsmonitor=false",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignored",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ):
+        raise ValueError("release_checkout_not_clean")
+    if any(entry and not entry.startswith(b"H ") for entry in _git(repository, "ls-files", "-v", "-z").split(b"\0")):
+        raise ValueError("release_checkout_index_masks_files")
+
 
 def _custody_bytes(payload: ReleasePayload, suite: SuiteMetadata) -> bytes:
     return canonical_json(
@@ -381,6 +409,17 @@ def verify_release_package(metadata_path: Path, trust_root: Path, repository: Pa
         evidence = suite.custody
         if evidence.identity in signer_identities | logins or evidence.reconciled_at > first_review:
             raise ValueError("invalid_custody_independence_or_time")
+        gate_bytes = _safe_path(trust_root, f"{suite.suite}.split_gate.json").read_bytes()
+        if _hash(gate_bytes) != suite.split_gate_sha256:
+            raise ValueError("split_gate_evidence_mismatch")
+        gate = SplitGate.model_validate_json(gate_bytes)
+        if (
+            (gate.suite, gate.edition, gate.public_sha256, gate.sealed_sha256)
+            != (suite.suite, suite.edition, suite.public_sha256, suite.sealed_sha256)
+            or gate.completed_at > evidence.reconciled_at
+            or gate.completed_at >= suite.window.opens_at
+        ):
+            raise ValueError("split_gate_identity_or_time_mismatch")
         custody_keys.add(_trust_identity(custody_trust, evidence.identity))
         for label, expected in (
             ("acl_snapshot", evidence.acl_snapshot_sha256),
@@ -430,6 +469,7 @@ def verify_release_package(metadata_path: Path, trust_root: Path, repository: Pa
         _verify_signature(_owner_bytes(metadata.payload, authorization), authorization.identity, trust, signature)
         result.append(
             EnrollmentMetadata(
+                split_gate_sha256=suite.split_gate_sha256,
                 suite=suite.suite,
                 edition=suite.edition,
                 package_sha256=metadata.package_sha256,

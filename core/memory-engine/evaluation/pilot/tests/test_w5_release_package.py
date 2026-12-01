@@ -63,6 +63,8 @@ def _package(root: Path, *, wrong_blob: bool = False, expired: bool = False) -> 
         content = f"invented {name}\n".encode()
         (repository / relative).write_bytes(content)
         artifacts[name] = {"tag": f"w5-{name}-1", "sha256": sha256(content).hexdigest()}
+    (repository / "dependency.py").write_text("answer = 1\n")
+    (repository / ".gitignore").write_text("ignored.py\n")
     git("add", ".")
     git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "invented release")
     for artifact in artifacts.values():
@@ -78,12 +80,26 @@ def _package(root: Path, *, wrong_blob: bool = False, expired: bool = False) -> 
     def evidence(suite: str) -> dict:
         public = sha256(f"invented public partition {suite}".encode()).hexdigest()
         sealed = sha256(f"invented sealed partition {suite}".encode()).hexdigest()
+        gate = canonical_json(
+            dict(
+                gate="G-TS",
+                suite=suite,
+                edition=f"own_{suite}-1",
+                public_sha256=public,
+                sealed_sha256=sealed,
+                integrity_passed=True,
+                coverage_passed=True,
+                completed_at=(now - timedelta(days=2)).isoformat(),
+            )
+        )
+        (trust_root / f"{suite}.split_gate.json").write_bytes(gate)
         values = {}
         for label in ("acl_snapshot", "access_ledger"):
             content = f"invented {suite} {label}".encode()
             (trust_root / f"{suite}.{label}").write_bytes(content)
             values[f"{label}_sha256"] = sha256(content).hexdigest()
         return {
+            "split_gate_sha256": sha256(gate).hexdigest(),
             "public_sha256": public,
             "sealed_sha256": sealed,
             "methodology_owner_decision": "eligible",
@@ -362,3 +378,28 @@ def test_w5_release_package_rejects_duplicate_reviewer_identity(tmp_path: Path) 
     metadata.write_bytes(canonical_json(value))
     with pytest.raises(ValueError, match="duplicate_reviewer_identity"):
         verify_release_package(metadata, trust_root, tmp_path / "repo")
+
+
+@pytest.mark.parametrize("file", ["dependency.py", "new_dependency.py", "ignored.py"])
+def test_clean_execution_checkout_includes_dependencies(tmp_path: Path, file: str) -> None:
+    metadata, trust, _ = _package(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / file).write_text("answer = 2\n")
+    with pytest.raises(ValueError, match="release_checkout_not_clean"):
+        verify_release_package(metadata, trust, repo)
+
+
+@pytest.mark.parametrize("field", ["publisher_login", "scorer_login"])
+def test_suite_roles_are_isolated(tmp_path: Path, field: str) -> None:
+    _, _, payload = _package(tmp_path)
+    data = payload.model_dump(mode="json")
+    data["suites"][1][field] = data["suites"][0][field]
+    with pytest.raises(ValueError, match="publisher_and_scorer_must_differ"):
+        ReleasePayload.model_validate_json(canonical_json(data))
+
+
+def test_unreconciled_split_gate_blocks_enrollment(tmp_path: Path) -> None:
+    metadata, trust, _ = _package(tmp_path)
+    (trust / "P.split_gate.json").write_bytes((trust / "U.split_gate.json").read_bytes())
+    with pytest.raises(ValueError, match="split_gate_evidence_mismatch"):
+        verify_release_package(metadata, trust, tmp_path / "repo")
