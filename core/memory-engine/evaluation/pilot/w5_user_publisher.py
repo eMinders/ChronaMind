@@ -1,5 +1,6 @@
 """Blind U adapter. Every prediction uses public observations preceding its decision."""
 
+import json
 from collections.abc import Mapping
 from datetime import timedelta
 from itertools import pairwise
@@ -10,10 +11,10 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from chronamind_cognition.facets import PublicEngine, infer_facet
 from chronamind_cognition.personalization import personalization_context, recommend_option
-from custom_memory_engine.api.artifacts import VisibleReference
-from custom_memory_engine.api.entry import CallerContext
+from custom_memory_engine.api.artifacts import ArtifactStats, VisibleReference
+from custom_memory_engine.api.entry import CallerContext, EntryError
 from custom_memory_engine.api.facet_predicate import read_observation
-from custom_memory_engine.api.runtime import Receipt
+from custom_memory_engine.api.runtime import Receipt, Rejected
 from evaluation.harness.models import Record
 from evaluation.pilot.w5_gate_analysis import MODEL_FORM_BUDGETS, Noise
 from evaluation.pilot.w5_public_personalization import Turn, ingest, probe
@@ -79,6 +80,69 @@ class PublicUsers(Record):
     conditions: tuple[Condition, ...]
 
 
+async def _qualify_option(
+    engine: PublicEngine,
+    agent: CallerContext,
+    index: int,
+    history: History,
+    ids: Mapping[str, str],
+    method: Mapping[str, str],
+) -> dict[str, object]:
+    slot = f"context_{index}"
+    discovery = [ids[event.key] for event in history.discovery]
+    evidence: dict[str, object] = {"slot": slot, "discovery": discovery}
+    target = await infer_facet(engine, agent, scope=agent.write_scope, slot=slot, source_ids=discovery, method=method)
+    if target is None:
+        return {**evidence, "operation": "infer", "outcome": "abstained"}
+    if isinstance(target, Rejected) and target.reason_code in {
+        "insufficient_evidence",
+        "contradictory_derivation",
+        "no_supporting_evidence",
+        "protected_attribute_refused",
+    }:
+        return {**evidence, "operation": "infer", "outcome": "rejected", "detail": target.reason_code}
+    if not isinstance(target, Receipt) or target.effect != "inferred":
+        raise ValueError("unconfirmed_option_inference")
+    # A regime change can leave only a suffix of discovery in the actual derivation.
+    stats = await engine.call(agent, "stats", {"artifact_id": target.id})
+    if (
+        not isinstance(stats, ArtifactStats)
+        or stats.artifact_id != target.id
+        or not stats.support_ids
+        or not set(stats.support_ids) <= set(discovery)
+    ):
+        raise ValueError("invalid_option_derivation")
+    start = min(history.held_out[0].time, history.controls[0].time)
+    end = max(history.held_out[-1].time, history.controls[-1].time) + timedelta(microseconds=1)
+    verification = {
+        "held_out_split_id": f"held-{index}",
+        "negative_control_slice_id": f"outside-{index}",
+        "support_context_key": "discovery",
+        "held_out_context_key": "later",
+        "outcome": "verified",
+        "support_window": [history.discovery[0].time.isoformat(), start.isoformat()],
+        "held_out_window": [start.isoformat(), end.isoformat()],
+        "support_artifact_ids": stats.support_ids,
+        "held_out_artifact_ids": [ids[e.key] for e in history.held_out],
+        "negative_control_artifact_ids": [ids[e.key] for e in history.controls],
+    }
+    args = {"artifact_id": target.id, "verification": verification}
+    evidence.update(operation="verify", **args)
+    try:
+        receipt = await engine.call(agent, "verify", args)
+    except EntryError as exc:
+        if exc.code == "precondition_failed" and exc.detail in {
+            "admission_bound_unmet",
+            "verification_block_null_unmet",
+            "verification_majority_baseline_unmet",
+        }:
+            return {**evidence, "outcome": exc.code, "detail": exc.detail}
+        raise
+    if not isinstance(receipt, Receipt) or (receipt.id, receipt.effect) != (target.id, "verified"):
+        raise ValueError("unconfirmed_option_verification")
+    return {**evidence, "outcome": receipt.effect, "recorded_at": receipt.recorded_at.isoformat()}
+
+
 async def run_condition_arm(
     engine: PublicEngine,
     user: CallerContext,
@@ -105,38 +169,11 @@ async def run_condition_arm(
         ids[event.key] = await ingest(engine, user, event.turn())
         observe(event)
     if model:
-        for i, h in enumerate(case.history):
-            sources = [ids[e.key] for e in h.discovery]
-            target = await infer_facet(
-                engine,
-                agent,
-                scope=user.write_scope,
-                slot=f"context_{i}",
-                source_ids=sources,
-                method=methods["option"],
-            )
-            if isinstance(target, Receipt):
-                start = min(h.held_out[0].time, h.controls[0].time)
-                end = max(h.held_out[-1].time, h.controls[-1].time) + timedelta(microseconds=1)
-                await engine.call(
-                    agent,
-                    "verify",
-                    {
-                        "artifact_id": target.id,
-                        "verification": {
-                            "held_out_split_id": f"held-{i}",
-                            "negative_control_slice_id": f"outside-{i}",
-                            "support_context_key": "discovery",
-                            "held_out_context_key": "later",
-                            "outcome": "verified",
-                            "support_window": [h.discovery[0].time.isoformat(), start.isoformat()],
-                            "held_out_window": [start.isoformat(), end.isoformat()],
-                            "support_artifact_ids": sources,
-                            "held_out_artifact_ids": [ids[e.key] for e in h.held_out],
-                            "negative_control_artifact_ids": [ids[e.key] for e in h.controls],
-                        },
-                    },
-                )
+        with queue.with_suffix(".options.jsonl").open("x", encoding="utf-8") as journal:
+            for i, history in enumerate(case.history):
+                outcome = await _qualify_option(engine, agent, i, history, ids, methods["option"])
+                journal.write(json.dumps(outcome) + "\n")
+                journal.flush()
     keys = {v: k for k, v in ids.items()}
     rows: list[object] = []
     snapshots = []
