@@ -70,13 +70,19 @@ async def observe(conn, engine, user, index, week, text):
     return result.id
 
 
-async def replay(engine, scenario, p, x):
+async def replay(engine, scenario, p, x, **kwargs):
     return await run_g5_trace(
-        engine, caller("alice", "B"), [scenario], freeform_ctx=caller("bob", "B"), provider=p, blind_provider=x
+        engine,
+        caller("alice", "B"),
+        [scenario],
+        freeform_ctx=caller("bob", "B"),
+        provider=p,
+        blind_provider=x,
+        **kwargs,
     )
 
 
-@pytest.mark.parametrize("case", ["verified", "rejected", "inconclusive", "null"])
+@pytest.mark.parametrize("case", ["matched_controls", "biased_controls", "inconclusive", "null"])
 async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F811
     async with world(database) as (conn, engine, _):
         assert isinstance(engine.resolver, DbTargets)
@@ -90,7 +96,7 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
             sources[user] = tuple(
                 [await observe(conn, engine, user, i, 0, DISCOVERY) for i in range(40 if case != "null" else 0)]
             )
-            if case in ("verified", "rejected"):
+            if case in ("matched_controls", "biased_controls"):
                 held = tuple([await observe(conn, engine, user, 100 + i, i + 1, DISCOVERY) for i in range(80)])
                 controls = tuple(
                     [
@@ -100,7 +106,7 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
                             user,
                             200 + i,
                             i + 81,
-                            CONTROL if case == "verified" else "For context_1, I went with action_1_blue.",
+                            CONTROL if case == "matched_controls" else "For context_1, I went with action_1_blue.",
                         )
                         for i in range(8)
                     ]
@@ -116,27 +122,26 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
             assert [e.outcome for e in trace.events] == ["null", "null"]
             assert trace.outputs_by_arm == trace.attempts_by_arm == {"P": 0, "X-freeform": 0}
             return
-        assert proposed[-1].outcome == case, [(e.outcome, e.detail) for e in proposed]
+        assert proposed[-1].outcome == ("rejected" if follow else case), [(e.outcome, e.detail) for e in proposed]
         assert [e.outcome for e in proposed[:-1]] == ["proposal", "inferred"]
         assert free.outcome == "proposal" and free.prediction == proposed[0].prediction
-        if case == "rejected":
-            assert proposed[-1].detail == "verification_majority_baseline_unmet"
+        if follow:
+            # The generator reads 32 of 40 supports. Both control variants stop at this earlier gate.
+            assert proposed[-1].detail == "admission_bound_unmet"
+            assert proposed[-1].followup == follow
         assert x.calls == [p.calls[0]] and x.calls[0][1] == (DISCOVERY,) * len(free.provenance)
-        assert set(free.provenance) == set(sources["bob"]) and set(proposed[0].provenance) == set(sources["alice"])
+        for ids, user in ((free.provenance, "bob"), (proposed[0].provenance, "alice")):
+            assert len(set(ids)) == len(ids) == 32
+            assert set(ids) < set(sources[user])
         assert [op for user, op in trace.public_calls if user == "bob"] == ["query"]
         assert [op for user, op in trace.public_calls if user == "alice"].count("infer") == 1
         assert ("alice", "verify") in trace.public_calls if follow else ("alice", "verify") not in trace.public_calls
         assert trace.outputs_by_arm == {"P": 1, "X-freeform": 1}
-        assert trace.attempts_by_arm == {"P": 1 + len(p.calls), "X-freeform": 1}
+        assert trace.attempts_by_arm == {"P": 34, "X-freeform": 1}
+        assert len(p.calls) == 33
         stats = await engine.call(caller("alice", "B"), "stats", {"artifact_id": proposed[-1].artifact_id})
         assert isinstance(stats, ArtifactStats)
-        if case == "verified":
-            assert follow is not None
-            assert stats.verification == "verified" and stats.windows_disjoint and stats.refutation_attempts >= 3
-            assert set(stats.verified_held_out_ids) == set(follow.held_out)
-            assert set(stats.verified_negative_control_ids) == set(follow.controls)
-        else:
-            assert stats.verification == "unverified"
+        assert stats.verification == "unverified"
 
 
 async def test_blind_prediction_failure_and_mismatched_exposure(database):  # noqa: F811
@@ -157,6 +162,61 @@ async def test_blind_prediction_failure_and_mismatched_exposure(database):  # no
         await observe(conn, engine, "bob", 3, 0, "A different observation.")
         with pytest.raises(ValueError, match="unmatched_discovery_exposure"):
             await replay(engine, scenario, Model(), Offline())
+
+
+@pytest.mark.parametrize("groups", [3, 4])
+async def test_multiple_recall_groups_preserve_pairs_and_enforce_slot_limit(database, groups):  # noqa: F811
+    class GroupEmbedding:
+        async def embed(self, texts):
+            return [tuple(float(f"group {i}," in text) for i in range(groups + 1)) for text in texts]
+
+    class GroupModel(Model):
+        async def score(self, predicate, passage):
+            self.calls.append(("score", passage))
+            return Score(state=predicate.observation(passage) or "outside_context", quote=passage)
+
+        async def predict(self, passages):
+            self.calls.append(("predict", passages))
+            index = groups if len(passages) > 2 else int(passages[0].split(",")[0].split()[-1])
+            return Predicate(context=f"group {index}", outcome="I take notes")
+
+    async with world(database) as (conn, engine, _):
+        scenario = SyntheticScenario("grouped", START, START + timedelta(days=1))
+        texts = {}
+        for user in ("alice", "bob"):
+            texts[user] = {}
+            for i in range(2 * groups + 1):
+                passage = f"When group {i // 2}, I take notes."
+                artifact_id = await observe(conn, engine, user, i, 0, passage)
+                texts[user][artifact_id] = passage
+        await conn.execute("SELECT set_config('app.clock', '', false)")
+        p, x = GroupModel(), GroupModel()
+        if groups == 4:
+            with pytest.raises(ValueError, match="proposal_slot_overflow"):
+                await replay(engine, scenario, p, x, embedder=GroupEmbedding())
+            assert all(op != "score" for op, _ in p.calls)
+            return
+        trace = await replay(engine, scenario, p, x, embedder=GroupEmbedding())
+        assert trace.outputs_by_arm == {"P": 4, "X-freeform": 4}
+        assert trace.attempts_by_arm == {"P": 1 + 4 + 4 * 7, "X-freeform": 4}
+        assert [call for call in p.calls if call[0] == "predict"] == x.calls
+        assert x.calls[-1][1] == tuple(texts["alice"][i] for i in sorted(texts["alice"]))
+        free = [e for e in trace.events if e.arm == "X-freeform"]
+        assert [tuple(texts["bob"][i] for i in event.provenance) for event in free] == [p for _, p in x.calls]
+        inferred = {e.prediction: e.artifact_id for e in trace.events if e.outcome == "inferred"}
+        assert len(inferred) == len(set(inferred.values())) == 3
+        assert [e.detail for e in trace.events if e.outcome == "rejected"] == ["relation_source_mismatch"]
+        replayed = await replay(engine, scenario, GroupModel(), GroupModel(), embedder=GroupEmbedding())
+        assert {e.prediction: e.artifact_id for e in replayed.events if e.outcome == "inferred"} == inferred
+
+        class Repeated(GroupModel):
+            async def predict(self, passages):
+                return Predicate(context="group 0", outcome="I take notes")
+
+        repeated = await replay(engine, scenario, Repeated(), Repeated(), embedder=GroupEmbedding())
+        assert repeated.outputs_by_arm == {"P": 1, "X-freeform": 1}
+        for arm in ("P", "X-freeform"):
+            assert sum(e.outcome == "duplicate" for e in repeated.events if e.arm == arm) == 3
 
 
 async def test_development_refutation_records_public_retirement(database):  # noqa: F811

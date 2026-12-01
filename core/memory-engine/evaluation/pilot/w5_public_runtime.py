@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
-from chronamind_cognition.candidates import Candidate, Method, Predicate, Provider, Score, generate_candidates
+from chronamind_cognition.candidates import (
+    Candidate,
+    Embedder,
+    Method,
+    Predicate,
+    Provider,
+    Score,
+    generate_candidates,
+)
 from chronamind_cognition.facets import infer_facet
 from custom_memory_engine.api.entry import CallerContext, EntryError
 from custom_memory_engine.api.read_handlers import Artifact, QueryResult
@@ -15,7 +25,10 @@ from custom_memory_engine.api.runtime import Receipt, Rejected
 from custom_memory_engine.engine.statistics import ArtifactStats
 
 Arm = Literal["P", "X-freeform"]
-Outcome = Literal["proposal", "inferred", "verified", "null", "inconclusive", "rejected", "refuted", "recovered"]
+Outcome = Literal[
+    "proposal", "inferred", "verified", "null", "inconclusive", "rejected", "refuted", "recovered", "duplicate"
+]
+MAX_SLOTS = 4
 METHOD = Method("m-v1-persona", "1", "4e7417b078cfd2f705629996b0b10309445b96422b266fb31030395bcb6c7c8a")
 
 
@@ -103,29 +116,25 @@ class _PublicCalls:
 class _DiscoveryPage:
     """Only this already matched, single-week public page is visible during candidate generation."""
 
-    def __init__(self, rows: tuple[Artifact, ...]) -> None:
-        self.page = QueryResult(facts=rows)
+    def __init__(self, engine: PublicEngine, freeform_ctx: CallerContext) -> None:
+        self.engine = engine
+        self.freeform_ctx = freeform_ctx
+        self.paired: dict[str, Artifact] = {}
 
     async def call(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> QueryResult:
-        if operation != "query":
+        request = arguments.get("request")
+        if operation != "query" or not isinstance(request, Mapping):
             raise ValueError("unexpected_discovery_operation")
-        return self.page
+        p = await _exposure(self.engine, ctx, request)
+        x = await _exposure(self.engine, self.freeform_ctx, request)
+        if tuple(r.content for r in p) != tuple(r.content for r in x):
+            raise ValueError("unmatched_discovery_exposure")
+        self.paired = {r.artifact_id: other for r, other in zip(p, x, strict=True)}
+        return QueryResult(facts=p)
 
 
-async def _exposure(engine: PublicEngine, ctx: CallerContext, s: SyntheticScenario) -> tuple[Artifact, ...]:
-    result = await engine.call(
-        ctx,
-        "query",
-        {
-            "request": {
-                "mode": "historical_window",
-                "scope": ctx.write_scope,
-                "window_start": s.window_start,
-                "window_end": s.window_end,
-                "limit": 64,
-            }
-        },
-    )
+async def _exposure(engine: PublicEngine, ctx: CallerContext, request: Mapping[str, object]) -> tuple[Artifact, ...]:
+    result = await engine.call(ctx, "query", {"request": {**request, "scope": ctx.write_scope}})
     if not isinstance(result, QueryResult) or result.is_audit:
         raise ValueError("invalid_discovery_page")
     rows = (
@@ -141,17 +150,28 @@ async def _exposure(engine: PublicEngine, ctx: CallerContext, s: SyntheticScenar
 
 
 class _Model:
-    def __init__(self, provider: Provider) -> None:
+    def __init__(self, provider: Provider, embedder: Embedder | None) -> None:
         self.provider = provider
+        self.embedder = embedder
+        self.prompts: list[tuple[str, ...]] = []
+        self.predictions: list[Predicate | None] = []
         self.attempts: list[str] = []
 
     async def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        if self.embedder is not None:
+            self.attempts.append("embed")
+            return await self.embedder.embed(texts)
         self.attempts.append("synthetic_embedding")
         return [(1.0, 0.0) for _ in texts]
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
+        if len(self.prompts) == MAX_SLOTS:
+            raise ValueError("proposal_slot_overflow")
+        self.prompts.append(passages)
         self.attempts.append("propose")
-        return await self.provider.propose(tuple(sorted(passages)))
+        prediction = await self.provider.propose(passages)
+        self.predictions.append(prediction)
+        return prediction
 
     async def score(self, predicate: Predicate, passage: str) -> Score:
         self.attempts.append("score")
@@ -162,6 +182,8 @@ async def _admit(
     engine: PublicEngine, ctx: CallerContext, s: SyntheticScenario, candidate: Candidate, proposal: TraceEvent
 ) -> list[TraceEvent]:
     base = replace(proposal, attempts=())
+    identity = [s.scenario_id, candidate.scope, candidate.predicate.context, candidate.predicate.outcome]
+    key = "g5-P-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     support, counter, unknown = candidate.counts
     facet_statement = f"For {candidate.predicate.context}, I went with {candidate.predicate.outcome}."
     if candidate.evidence and all(
@@ -174,6 +196,7 @@ async def _admit(
             slot=candidate.predicate.context,
             source_ids=candidate.proposal_sources,
             method=asdict(candidate.method),
+            idempotency_key=key,
         )
     else:
         result = await engine.call(
@@ -188,7 +211,7 @@ async def _admit(
                 "ledger": dict(
                     support=support, counter=counter, undetermined=unknown, opportunity=support + counter + unknown
                 ),
-                "idempotency_key": f"g5-{s.scenario_id}-P",
+                "idempotency_key": key,
             },
         )
     if isinstance(result, Rejected):
@@ -263,10 +286,12 @@ async def run_g5_trace(
     provider: Provider,
     blind_provider: BlindProvider,
     development_only: bool = True,
+    embedder: Embedder | None = None,
 ) -> G5Trace:
     """Run one synthetic discovery page per arm with single-attempt, retry-free model adapters.
 
-    Attempts count model invocations, including failed invocations and the deterministic embedding batch.
+    Attempts count model invocations, including failed invocations and the embedding batch.
+    By default the deterministic embedding places every observation in one semantic group.
     Outputs count emitted predictions. Public reads and writes are logged separately in call order.
     """
     if not development_only:
@@ -280,13 +305,10 @@ async def run_g5_trace(
     audited = _PublicCalls(engine)
     events: list[TraceEvent] = []
     for s in scenarios:
-        p, x = await _exposure(audited, ctx, s), await _exposure(audited, freeform_ctx, s)
-        passages = tuple(r.content for r in x)
-        if passages != tuple(r.content for r in p):
-            raise ValueError("unmatched_discovery_exposure")
-        model = _Model(provider)
+        page = _DiscoveryPage(audited, freeform_ctx)
+        model = _Model(provider, embedder)
         generated = await generate_candidates(
-            _DiscoveryPage(p),
+            page,
             ctx,
             window_start=s.window_start,
             window_end=s.window_end,
@@ -294,32 +316,56 @@ async def run_g5_trace(
             embedder=model,
             provider=model,
         )
-        pe = TraceEvent(
-            s.scenario_id,
-            "P",
-            "inconclusive" if generated.abstained else "null",
-            tuple(model.attempts),
-            provenance=tuple(r.artifact_id for r in p),
-        )
-        xe = TraceEvent(s.scenario_id, "X-freeform", "null", provenance=tuple(r.artifact_id for r in x))
-        if passages:
-            xe = replace(xe, attempts=("predict",))
+        groups = tuple(dict.fromkeys(group.artifact_ids for group in generated.recall))
+        if max(len(groups), len(generated.candidates)) > MAX_SLOTS:
+            raise ValueError("proposal_slot_overflow")
+        attempts = tuple(model.attempts)
+        seen: set[Predicate] = set()
+        # A failed provider can stop the generator partway through its recall groups.
+        for index, passages in enumerate(model.prompts):
+            ids = groups[index]
+            rows = tuple(page.paired[i] for i in ids)
+            if passages != tuple(r.content for r in rows):
+                raise ValueError("unmatched_discovery_exposure")
+            xe = TraceEvent(
+                s.scenario_id, "X-freeform", "null", ("predict",), provenance=tuple(r.artifact_id for r in rows)
+            )
             try:
                 prediction = await blind_provider.predict(passages)
                 if prediction is not None:
-                    xe = replace(xe, outcome="proposal", prediction=prediction)
+                    xe = replace(xe, outcome="duplicate" if prediction in seen else "proposal", prediction=prediction)
+                    seen.add(prediction)
             except Exception as exc:
                 xe = replace(xe, outcome="inconclusive", detail=type(exc).__name__)
-        if generated.candidates:
-            (candidate,) = generated.candidates
-            pe = replace(pe, outcome="proposal", prediction=candidate.predicate, provenance=candidate.proposal_sources)
-            events.extend([pe, xe])
+            events.append(xe)
+        proposed: set[Predicate] = set()
+        for ids, prediction in zip(groups, model.predictions, strict=False):
+            if prediction is not None:
+                if prediction in proposed:
+                    events.append(TraceEvent(s.scenario_id, "P", "duplicate", prediction=prediction, provenance=ids))
+                proposed.add(prediction)
+        if "propose" not in attempts:
+            events.append(TraceEvent(s.scenario_id, "X-freeform", "null"))
+        if not generated.candidates:
+            events.append(
+                TraceEvent(
+                    s.scenario_id,
+                    "P",
+                    "inconclusive" if generated.abstained else "null",
+                    attempts,
+                    provenance=tuple(page.paired),
+                )
+            )
+        for candidate in generated.candidates:
+            pe = TraceEvent(
+                s.scenario_id, "P", "proposal", attempts, candidate.predicate, provenance=candidate.proposal_sources
+            )
+            attempts = ()
+            events.append(pe)
             try:
                 events.extend(await _admit(audited, ctx, s, candidate, pe))
             except EntryError as exc:
                 events.append(replace(pe, outcome="inconclusive", attempts=(), detail=exc.detail or exc.code))
-        else:
-            events.extend([pe, xe])
         if s.target_id and s.counter_evidence:
             ref = await audited.call(
                 ctx,
