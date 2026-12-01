@@ -21,7 +21,7 @@ from evaluation.stats.models import ClusterEffect, StatsRecord
 from evaluation.stats.multiplicity import holm_adjust
 from evaluation.stats.permutation import paired_permutation
 
-type Slot = Literal["verified_true", "verified_false", "unqualified", "duplicate", "unused"]
+type Slot = Literal["verified_true", "verified_false", "proposed", "provisional", "unqualified", "duplicate", "unused"]
 type Noise = Literal["consistent", "violation", "change"]
 type Arm = Literal["P-0", "P-5", "P-10", "X-nomodel", "X-static", "X-asserted-only", "X-nosticky"]
 type Count = Annotated[int, Field(ge=0)]
@@ -167,7 +167,8 @@ def analyze_g5(
         status = ("both" if b else "P_only") if a else ("X_only" if b else "neither")
         statuses[status] += 1
         for arm, data in (("P", p), ("X-freeform", x)):
-            strata.setdefault((row.register_id, row.noise, status, arm), Counter()).update(data.slots)
+            cell = strata.setdefault((row.register_id, row.noise, status, arm), Counter(proposed=0, provisional=0))
+            cell.update(data.slots)
         if a and b:
             precision[cluster] = Fraction(p.slots.count("verified_true"), a) - Fraction(
                 x.slots.count("verified_true"), b

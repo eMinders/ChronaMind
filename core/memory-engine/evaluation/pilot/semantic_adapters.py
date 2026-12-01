@@ -37,7 +37,9 @@ def score_slots(slots: tuple[Proposal | None, ...], gold: tuple[Predicate, ...])
     for slot in slots:
         if slot is None:
             result.append("unused")
-        elif slot.tier != "verified" or slot.confidence_lower < 0.90 or slot.coverage < 0.60:
+        elif slot.tier in ("proposed", "provisional"):
+            result.append(slot.tier)
+        elif slot.confidence_lower < 0.90 or slot.coverage < 0.60:
             result.append("unqualified")
         elif slot.predicate in seen:
             result.append("duplicate")

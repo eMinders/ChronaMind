@@ -90,6 +90,8 @@ class ArmAudit(Record):
     scope: Name
     # Independently reconstructed scheduled output (including null slots and actual exposures).
     observed_outputs_sha256: Digest
+    # Scheduled probes run on a public target even when the arm admits nothing.
+    scenario_controls: tuple[Receipt, ...] = ()
     slots: tuple[SlotAudit, ...] = ()
     correction: tuple[Receipt, ...] = ()
 
@@ -146,6 +148,16 @@ class SignedExecution:
         return audit
 
 
+@dataclass(frozen=True)
+class ScenarioChecks:
+    probes: tuple[bool, ...]
+    by_slot: dict[int, tuple[bool, ...]]
+
+    @property
+    def passed(self) -> tuple[bool, ...]:
+        return tuple(all(column) for column in zip(self.probes, *self.by_slot.values(), strict=True))
+
+
 class Observations:
     def __init__(self, audit: ExecutionAudit):
         self.arms = {(a.cluster, a.noise, a.arm): a for a in audit.arms}
@@ -169,7 +181,20 @@ class Observations:
         self.used.add(receipt.transcript_sha256)
         return receipt.effect
 
-    def scenario(self, arm: ArmAudit, slots: tuple[Proposal | None, ...]) -> tuple[bool, ...]:
+    def controls(self, arm: ArmAudit, receipts: tuple[Receipt, ...], target: Target) -> tuple[bool, ...]:
+        if len(receipts) != len(CONTROLS):
+            raise ValueError("incomplete_control_receipts")
+        passed = []
+        for i, (name, receipt) in enumerate(zip(CONTROLS, receipts, strict=True)):
+            effect = self.effect(arm, receipt, target, name, 1 + i if name == "refute" else 0)
+            if effect not in ("passed", "failed"):
+                raise ValueError("unresolved_control_evidence")
+            if name == "refute" and not receipt.evidence_ids:
+                raise ValueError("missing_refutation_attempt_evidence")
+            passed.append(effect == "passed")
+        return tuple(passed)
+
+    def scenario(self, arm: ArmAudit, slots: tuple[Proposal | None, ...]) -> ScenarioChecks:
         # Qualification and duplicate identity use the same rubric as the sealed score.
         qualified = {
             i: p
@@ -178,7 +203,10 @@ class Observations:
         }
         if arm.correction or sorted(s.slot for s in arm.slots) != sorted(qualified):
             raise ValueError("qualified_slot_evidence_mismatch")
-        passed = [bool(qualified)] * len(CONTROLS)
+        if not arm.scenario_controls:
+            raise ValueError("missing_scenario_probe_evidence")
+        probes = self.controls(arm, arm.scenario_controls, arm.scenario_controls[0].target)
+        by_slot = {}
         for s in arm.slots:
             p = qualified[s.slot]
             v = s.verification
@@ -192,20 +220,13 @@ class Observations:
                 or not all(groups)
                 or len(ids) != len(set(ids))
                 or v.discovery_end > v.held_out_start
-                or len(s.controls) != len(CONTROLS)
             ):
                 raise ValueError("invalid_qualified_verification")
-            for i, (name, receipt) in enumerate(zip(CONTROLS, s.controls, strict=True)):
-                effect = self.effect(arm, receipt, s.target, name, 1 + i if name == "refute" else 0)
-                if effect not in ("passed", "failed"):
-                    raise ValueError("unresolved_control_evidence")
-                if name == "refute" and not receipt.evidence_ids:
-                    raise ValueError("missing_refutation_attempt_evidence")
-                passed[i] &= effect == "passed"
-        return tuple(passed)
+            by_slot[s.slot] = self.controls(arm, s.controls, s.target)
+        return ScenarioChecks(probes, by_slot)
 
     def correction(self, arm: ArmAudit) -> tuple[bool, tuple[bool, ...], bool]:
-        if arm.slots:
+        if arm.slots or arm.scenario_controls:
             raise ValueError("unexpected_verification_receipts")
         if not arm.correction and arm.arm in ("X-static", "X-nomodel", "X-asserted-only"):
             return False, (False,) * 7, False

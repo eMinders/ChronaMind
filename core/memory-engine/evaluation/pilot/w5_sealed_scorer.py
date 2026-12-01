@@ -123,6 +123,7 @@ def _score(
             cluster = scenario.cluster
             arms = {}
             outcomes = {}
+            control_evidence = {}
             for arm in ("P", "X-freeform"):
                 slots = tuple(
                     TypeAdapter(Proposal | None).validate_python(take(cluster, "scenario", arm, i)) for i in range(4)
@@ -131,7 +132,13 @@ def _score(
                 observed = observations.take(
                     cluster, "scenario", arm, canonical_json([p.model_dump() if p else None for p in slots])
                 )
-                checks = observations.scenario(observed, slots)
+                audited = observations.scenario(observed, slots)
+                checks = audited.passed
+                control_evidence[arm] = dict(
+                    scenario_probes=audited.probes,
+                    # None denotes a slot to which verification controls do not apply.
+                    slot_controls=[audited.by_slot.get(i) for i in range(len(slots))],
+                )
                 recovery = Recovery(
                     recovery_or_retirement=checks[4],
                     base_rate_null_passed=checks[5],
@@ -164,7 +171,7 @@ def _score(
                 **outcomes["P"].model_dump(exclude={"recovery_or_retirement"}),
             )
             scenarios.append(record)
-            evidence.append(record.model_dump())
+            evidence.append(dict(**record.model_dump(), control_evidence=control_evidence))
         report = analyze_g5(
             label.roster, scenarios, iid_scenarios=label.iid_scenarios, sign_exchangeable=label.sign_exchangeable
         )

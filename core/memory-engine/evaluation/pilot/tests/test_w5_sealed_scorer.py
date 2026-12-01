@@ -85,35 +85,49 @@ def arm_trace(cluster, noise, arm, observed, predicate):
     ), target
 
 
+def control_receipts(target):
+    return [
+        receipt(
+            target,
+            op,
+            i + 1 if op == "refute" else 0,
+            "passed",
+            evidence_ids=[f"counter-{i}"] if op == "refute" else [],
+        )
+        for i, op in enumerate(CONTROLS)
+    ]
+
+
+def scenario_observation(cluster, arm, slots, predicate):
+    audit, target = arm_trace(cluster, "scenario", arm, slots, predicate)
+    probe = dict(target, artifact="scheduled-probe")
+    qualified = []
+    for i, proposal in enumerate(slots):
+        if proposal is None or proposal["tier"] != "verified":
+            continue
+        candidate = dict(target, artifact=f"candidate-{i}", predicate=proposal["predicate"])
+        verify = dict(
+            receipt=receipt(candidate, "verify", i, "verified"),
+            per_look_holm=receipt(candidate, "per_look_holm", i, "passed"),
+            confidence_lower=proposal["confidence_lower"],
+            coverage=proposal["coverage"],
+            discovery=["early"],
+            held_out=["later"],
+            negative_controls=["negative"],
+            discovery_end=10,
+            held_out_start=11,
+        )
+        qualified.append(dict(slot=i, target=candidate, verification=verify, controls=control_receipts(candidate)))
+    return dict(**audit, scenario_controls=control_receipts(probe), slots=qualified)
+
+
 def invented_observations(binding):
     predicate = dict(condition="A", outcome="B", scope="C")
     arms = []
     if binding.suite == "P":
         observed = [dict(predicate=predicate, tier="verified", confidence_lower=0.91, coverage=0.8), None, None, None]
         for name in ("P", "X-freeform"):
-            arm, target = arm_trace("c", "scenario", name, observed, predicate)
-            verify = dict(
-                receipt=receipt(target, "verify", 0, "verified"),
-                per_look_holm=receipt(target, "per_look_holm", 0, "passed"),
-                confidence_lower=0.91,
-                coverage=0.8,
-                discovery=["early"],
-                held_out=["later"],
-                negative_controls=["negative"],
-                discovery_end=10,
-                held_out_start=11,
-            )
-            controls = [
-                receipt(
-                    target,
-                    op,
-                    i + 1 if op == "refute" else 0,
-                    "passed",
-                    evidence_ids=[f"counter-{i}"] if op == "refute" else [],
-                )
-                for i, op in enumerate(CONTROLS)
-            ]
-            arms.append(dict(**arm, slots=[dict(slot=0, target=target, verification=verify, controls=controls)]))
+            arms.append(scenario_observation("c", name, observed, predicate))
     else:
         example, rubric = study()
         observed = dict(
@@ -210,6 +224,54 @@ def test_actual_journal_shape_needs_no_digest_inside_its_own_payload(scored, p_i
         scored(binding, rows, sealed + b" ")
     with pytest.raises(ValueError, match="roster"):
         scored(replace(binding, edition="swapped"), rows, sealed)
+
+
+def test_signed_mixed_admission_gate_separates_probe_outcomes_from_slot_applicability(scored, p_inputs):
+    binding, template, sealed = p_inputs
+    label = json.loads(sealed)
+    clusters = [f"invented-{i}" for i in range(384)]
+    scenario = label["scenarios"][0]
+    sealed = canonical_json(dict(label, roster=clusters, scenarios=[dict(scenario, cluster=c) for c in clusters]))
+    binding = replace(binding, sealed_sha256=sha256(sealed).hexdigest())
+    good = template[0]["decision"]
+    wrong = dict(good, predicate=dict(good["predicate"], outcome="other"))
+    rows = []
+    arms = []
+    for i, cluster in enumerate(clusters):
+        for name in ("P", "X-freeform"):
+            if name == "P":
+                admission = good if i < 382 else None
+            else:
+                admission = wrong if i < 10 or i == 382 else None
+            provisional = dict(good, tier="provisional") if name == "X-freeform" or i == 0 else None
+            slots = [admission, dict(good, tier="proposed"), provisional, None]
+            arms.append(scenario_observation(cluster, name, slots, good["predicate"]))
+            decisions = [*slots, True, True, True, True, dict(template[8]["decision"])]
+            for step, decision in enumerate(decisions):
+                rows.append(dict(id=decision_id(binding, cluster, "scenario", name, step), decision=decision))
+
+    report = scored(binding, rows, sealed, arms)
+    assert report["decision"]["status"] == "success"
+    assert report["joint_admission"] == dict(both=10, P_only=372, X_only=1, neither=1)
+    for cell in report["slot_counts"]:
+        n = report["joint_admission"][cell["status"]]
+        assert cell["counts"]["proposed"] == n
+        expected_provisional = n if cell["arm"] == "X-freeform" else int(cell["status"] == "both")
+        assert cell["counts"]["provisional"] == expected_provisional
+    empty = report["evidence"][-1]["control_evidence"]["P"]
+    assert empty["slot_controls"] == [None] * 4
+    assert all(empty["scenario_probes"])
+
+    # The last scenario has no qualified candidate on either arm. Its scheduled
+    # lifetime probe still counts even though all candidate receipts are inapplicable.
+    probes = arms[-2]["scenario_controls"]
+    probes[8]["effect"] = "failed"
+    rows[-10]["decision"]["lifetime_passed"] = False
+    decision = scored(binding, rows, sealed, arms)["decision"]
+    assert decision["status"] == "adverse" and decision["adverse"] == ["lifetime"]
+    probes.pop(8)
+    with pytest.raises(ValueError, match="incomplete_control_receipts"):
+        scored(binding, rows, sealed, arms)
 
 
 def test_valid_signature_from_different_enrollment_is_refused(scored, p_inputs):
@@ -320,6 +382,8 @@ def test_custody_authenticates_observer_before_sealed_read(signer, monkeypatch, 
     "defect",
     [
         "missing_slot",
+        "missing_slot_control",
+        "missing_scenario_probes",
         "wrong_predicate",
         "wrong_scope",
         "wrong_principal",
@@ -343,6 +407,10 @@ def test_signed_qualification_and_controls_must_match_observed_target(scored, de
     controls = slot["controls"]
     if defect == "missing_slot":
         arms[0]["slots"] = []
+    elif defect == "missing_slot_control":
+        controls.pop()
+    elif defect == "missing_scenario_probes":
+        del arms[0]["scenario_controls"]
     elif defect == "wrong_predicate":
         slot["target"]["predicate"]["scope"] = "other"
     elif defect in ("wrong_scope", "wrong_principal"):
