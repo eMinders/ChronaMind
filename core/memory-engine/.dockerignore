@@ -1,4 +1,13 @@
-# Exclude local secrets, model weights, VCS metadata, tests, and research corpora from Docker build contexts.
+# Start closed so prospective editions and run artifacts never enter the worker build context.
+**
+!pyproject.toml
+!uv.lock
+!src/**/*.py
+!src/**/*.sql
+!src/custom_memory_engine/profiles/*.json
+!scripts/*.py
+!deploy/Dockerfile.worker
+# Keep local secrets and transient files excluded under the allowed source paths.
 .git
 .gitignore
 .env

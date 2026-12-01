@@ -1,19 +1,7 @@
 name: Custom Memory Engine restricted verification
 
-# Jobs (each check name is a stable identity referenced by issue Definitions of Done):
-#   static          lint, format, type check, frozen research records (no services; fast feedback)
-#   verify          full CI-scope pytest + bitemporal SQL against PostgreSQL/pgvector and FalkorDB
-#   default-install pytest on the default install (no optional extras): proves extras stay optional
-#   dual-profile    both profiles on ONE migrated database: parity, cross-profile isolation, order independence
-#   deploy-smoke    executes deploy/: systemd-analyze verify, the worker image against PostgreSQL, compose healthcheck
-#   changes         decides whether a PR touches engine paths (see below)
-# The five required jobs (`changes`, `static`, `verify`, `default-install`, `deploy-smoke`) and the advisory
-# `dual-profile` job run in parallel after `changes` (`PLAN/CONTRIBUTING.md` 1.2).
-#
-# Required checks (PLAN/CONTRIBUTING.md 1.2): a workflow skipped by a trigger-level `paths:` filter never reports, so a
-# required check would stay pending forever on a root-only PR. Pull requests therefore always run this workflow; the
-# `changes` job decides, and a job skipped by its `if:` reports success to branch protection. Pushes to main keep the
-# trigger filter (required checks do not apply to them).
+# Historical full-suite commands. Manual dispatch runs the quarantine step only.
+# A future release needs review of its specific suite, edition and execution envelope.
 
 on:
   workflow_dispatch:
@@ -21,12 +9,9 @@ on:
 permissions:
   contents: read
 
-# One group per PR (a new push cancels the superseded PR run). Pushes to main get one group per commit:
-# GitHub replaces a *pending* run in a shared group even with cancel-in-progress false, so a ref-keyed
-# group let rapid merges evict each other's queued runs and left intermediate commits unverified.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   changes:

@@ -15,8 +15,8 @@ ENGINE = WORKFLOWS / "custom-memory-engine.yaml"
 SETUP = REPO / ".github" / "actions" / "setup-cme" / "action.yml"
 
 STATIC_GATES = (
-    "ruff check src tests research/benchmarks evaluation scripts",
-    "ruff format --check src tests research/benchmarks evaluation scripts",
+    "ruff check src tests scripts evaluation/{harness,pilot,stats,user_model}",
+    "ruff format --check src tests scripts evaluation/{harness,pilot,stats,user_model}",
     "pyright",
     "python -m tests.engine_source_identity",
     "md5sum -c validation/document_hashes.txt",
@@ -25,7 +25,6 @@ STATIC_GATES = (
     "scripts/check_statistics.py",
     "python -m evaluation.pilot.review",
     "scripts/check_plan_refs.py",
-    "scripts/audit_status.py --check",
     "scripts/plan_coverage.py --check",
 )
 
@@ -78,20 +77,51 @@ def test_verify_runs_the_safe_postgres_subset_on_pinned_services(engine: str) ->
     assert "test_concurrency_and_hnsw.py" in verify
     assert "validation/bitemporal_checks.sql" in verify
     assert re.search(r"pgvector/pgvector:0\.8\.7-pg16-bookworm@sha256:[0-9a-f]{64}", verify)
-    assert re.search(r"falkordb/falkordb:[0-9.]+@sha256:[0-9a-f]{64}", verify)
+    assert "evaluation.baselines.assets prepare" not in verify
     assert "CME_TEST_DATABASE_URL" in verify and "--extra" not in verify  # extras come from setup-cme
+
+
+def _check_quarantine(workflow: str) -> None:
+    """Every executable job must depend on the constant false output."""
+    lines = [line for line in workflow.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert lines[lines.index("on:") + 1 : lines.index("permissions:")] == ["  workflow_dispatch:"]
+    jobs = re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n", 1)[1], re.M)
+    assert "changes" in jobs
+    quarantine = _job(workflow, "changes")
+    assert quarantine.split("    steps:\n")[1].strip() == (
+        "- id: quarantine\n        run: echo 'engine=false' >> \"$GITHUB_OUTPUT\""
+    )
+    assert "engine: ${{ steps.quarantine.outputs.engine }}" in quarantine
+    for job in jobs:
+        if job != "changes":
+            body = _job(workflow, job)
+            assert re.findall(r"^    needs: (.*)$", body, re.M) == ["changes"]
+            assert re.findall(r"^    if: (.*)$", body, re.M) == ["needs.changes.outputs.engine == 'true'"]
+            assert re.findall(r"^    environment: (.*)$", body, re.M) == ["restricted-benchmark-review"]
+
+
+def test_automatic_engine_jobs_exclude_research_and_run_the_synthetic_preflight(engine: str) -> None:
+    default = _job(engine, "default-install")
+    assert "run: uv run --no-sync bash scripts/check_pre_w6.sh\n" in default
+    assert "!/core/memory-engine/research/" in _job(engine, "changes")
+    for job in ("static", "verify", "default-install", "dual-profile", "deploy-smoke"):
+        body = _job(engine, job)
+        assert "sparse-checkout: *safe-tree" in body
+        assert "research/benchmarks" not in body
+    assert "tests/test_benchmarks_public.py" not in default and "tests/test_boundaries.py" not in default
 
 
 def test_restricted_workflow_is_manual_only() -> None:
     restricted = (WORKFLOWS / "custom-memory-engine-restricted.yaml").read_text(encoding="utf-8")
-    quarantine = _job(restricted, "changes")
-    assert "echo 'engine=false'" in quarantine and "engine=true" not in quarantine
-    for job in ("static", "verify", "default-install", "dual-profile", "deploy-smoke"):
-        assert "if: needs.changes.outputs.engine == 'true'" in _job(restricted, job)
-    assert "workflow_dispatch:" in restricted
-    assert "pull_request:" not in restricted
-    assert "scripts/check_test_split_gate.py" in restricted
-    assert "pytest -q -n auto" in restricted
+    _check_quarantine(restricted)
+    for weakened in (
+        restricted.replace("engine=false", "engine=true"),
+        restricted.replace("  workflow_dispatch:", "  workflow_dispatch:\n  push:"),
+        restricted + "\n  extra:\n    runs-on: ubuntu-24.04\n",
+        restricted.replace("    environment: restricted-benchmark-review", "    environment: default"),
+    ):
+        with pytest.raises(AssertionError):
+            _check_quarantine(weakened)
 
 
 _PURE_CHANNEL_STEP = "Channel-integrity fuzz (E-035 gate)"
@@ -116,7 +146,7 @@ def _check_channel_gate(engine: str, name: str, command: str) -> None:
     for flag in ("-k ", "--ignore", "--deselect", "-m "):
         assert flag not in step, f"the gate must not filter tests: {flag}"
     assert not re.search(r"(?m)^        (?:if|continue-on-error):", step), "the gate must not be suppressed"
-    assert verify.index(f"- name: {name}") < verify.index("- name: pytest (full CI scope")
+    assert verify.index(f"- name: {name}") < verify.index("- name: PostgreSQL tests on invented inputs")
 
 
 def test_channel_integrity_fuzz_runs_as_a_gate_before_the_suite(engine: str) -> None:

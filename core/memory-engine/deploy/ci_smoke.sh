@@ -139,6 +139,7 @@ ok "systemd-analyze verify: cme-worker, cme-maintenance(.timer), cme-erasure-jou
 
 # ---------------------------------------------------------------------------------------------------------------------
 step "2/6 docker build -f deploy/Dockerfile.worker"
+bash deploy/check_worker_context.sh
 docker build --quiet -f deploy/Dockerfile.worker -t "$IMAGE" . >/dev/null
 ok "built $IMAGE ($(docker image inspect -f '{{.Size}}' "$IMAGE") bytes)"
 

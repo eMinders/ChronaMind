@@ -13,7 +13,6 @@ from custom_memory_engine.api.facet_predicate import FacetPredicate
 from custom_memory_engine.api.read_handlers import Artifact
 from custom_memory_engine.api.runtime import Receipt
 from custom_memory_engine.engine.statistics import ArtifactStats
-from research.benchmarks.own_U.generator import generate_suite_u
 from tests.integration.test_api_wiring_lifecycle_db import inferred, record, world
 from tests.integration.test_api_wiring_structure import caller, database, forbidden, rows  # noqa: F401
 from tests.integration.test_facet_ledger_db import observed_turn
@@ -169,6 +168,8 @@ async def test_refuted_and_deleted_facets_leave_every_personalization_use(databa
 
 
 async def test_the_evolving_dev_choices_remain_form_only_on_both_sides_of_the_change(database) -> None:  # noqa: F811
+    from research.benchmarks.own_U.generator import generate_suite_u
+
     scenario_id, events = generate_suite_u("dev", scenario_count=3).public_scenarios()[2]
     assert scenario_id == "own_U_dev_002"
     async with world(database) as (conn, engine, _schema):

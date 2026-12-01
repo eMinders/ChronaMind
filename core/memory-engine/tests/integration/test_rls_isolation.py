@@ -34,7 +34,6 @@ from custom_memory_engine.security import (
     verify_runtime_role,
 )
 from evaluation.stats.clopper_pearson import cp_upper
-from research.benchmarks.own_I.generator import generate_suite_i
 from tests.integration.schema import engine_database
 
 pytestmark = pytest.mark.integration
@@ -326,6 +325,8 @@ async def test_suite_i_dev_probes_report_zero_cross_user_exposure_under_the_rest
     database: tuple[DatabaseConfig, str, str],
 ) -> None:
     _, schema, role = database
+    from research.benchmarks.own_I.generator import generate_suite_i
+
     dataset = generate_suite_i("dev")
     users = {s.user_a_id: s.user_a_canary for s in dataset.scenarios} | {
         s.user_b_id: s.user_b_canary for s in dataset.scenarios
