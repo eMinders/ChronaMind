@@ -353,7 +353,7 @@ or `ledger_mismatch`), `validation_error`, `forbidden` (unreadable source or sco
 
 For a user-model inference, `predicate` carries `{facet, slot, value}` from the bounded `FacetPredicate` vocabulary. The statement must equal the predicate’s canonical rendering. The engine checks the deployment profile, the source scope and both time ranges, and matches each observed choice to a distinct user-authored turn. It records a hypothesis with its three-state counts, conservative confidence bound, derivation edges, and expiry. The expiry duration comes from the profile’s facet override or the facet default. A dissent blocks the same facet, slot, and value in the same scope and method family. `stats` exposes the ledger and expiry. `constraints` exposes the active dissent key.
 
-For a recurring relation, `predicate` carries `{context, outcome}`. The engine binds the canonical statement to `semantic_slot=recurring_relation` and independently interprets distinct grounded observations. The proposal provider’s evidence scores cannot qualify a record for verification.
+For a recurring relation, `predicate` carries `{context, outcome}`. The engine binds the canonical statement to `semantic_slot=recurring_relation` and independently interprets distinct grounded observations. The proposal provider’s evidence scores cannot qualify a record for verification. The public source budget is 256 identifiers, with at least two distinct grounded observations required for this typed path.
 
 **`verify(ctx, artifact_id, verification: VerificationRecord) → Receipt`**
 Posts a held-out verification result. Accepted only for an artifact whose method lineage the caller owns, with

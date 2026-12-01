@@ -9,6 +9,8 @@ from custom_memory_engine.engine.abstraction_ledger import DerivedLedger, Ledger
 from custom_memory_engine.engine.grounded_observations import grounded_observations
 from custom_memory_engine.scope.access import ReadSet
 
+MAX_RELATION_SOURCES = 256
+
 
 async def derive_relation_ledger(
     connection: AsyncConnection,
@@ -21,7 +23,7 @@ async def derive_relation_ledger(
     schema_name: str = "cme_engine",
 ) -> DerivedLedger:
     """Every named opportunity must have one distinct independently interpretable source turn."""
-    if not 2 <= len(sources) <= 32 or len(set(sources)) != len(sources):
+    if not 2 <= len(sources) <= MAX_RELATION_SOURCES or len(set(sources)) != len(sources):
         raise LedgerError("insufficient_evidence")
     general = await derive_ledger(
         connection,

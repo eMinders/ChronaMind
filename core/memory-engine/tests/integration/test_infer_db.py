@@ -13,9 +13,11 @@ from custom_memory_engine.api.entry import CallerContext, Credential, Engine
 from custom_memory_engine.api.infer_handlers import register_infer_handlers
 from custom_memory_engine.api.ingest_handlers import register_ingest_handlers
 from custom_memory_engine.api.read_handlers import Artifact, QueryResult, register_read_handlers
+from custom_memory_engine.api.relation_predicate import RelationPredicate
 from custom_memory_engine.api.runtime import DbTargets, Receipt, Rejected
+from custom_memory_engine.grounding.sources import canonical_hash
 from custom_memory_engine.scope.access import Selector, resolve_read_set
-from tests.integration.test_api_wiring_structure import HASH, caller, database, forbidden, rows, world  # noqa: F401
+from tests.integration.test_api_wiring_structure import HASH, T0, caller, database, forbidden, rows, world  # noqa: F401
 from tests.integration.test_read_path_db import CODING_PROFILE, episode
 
 pytestmark = pytest.mark.integration
@@ -192,6 +194,113 @@ async def test_an_empty_ledger_is_a_recorded_rejection_and_a_malformed_one_is_in
         bad = await forbidden(engine, agent("alice"), "infer", predicate)
         assert (bad.code, bad.detail) == ("validation_error", "predicate_not_supported")
         assert await rows(conn, "SELECT count(*) FROM memory_version WHERE kind = 'abstraction'") == [(0,)]
+
+
+async def test_public_engine_admits_a_recurring_relation_with_more_than_thirty_two_sources_and_rejects_a_mismatch(
+    database,  # noqa: F811
+) -> None:
+    """The public relation path uses the infer source budget, with a content-grounded negative control."""
+    async with world(database) as (conn, engine, _schema):
+        wire(engine)
+        ref = await method(engine)
+        predicate = RelationPredicate(context="planning", outcome="I use bullets")
+        sources: list[str] = []
+        for index in range(33):
+            identifier = f"relation-session-{index}"
+            occurred = T0.replace(day=1)  # all witnesses are synthetic and in one development window
+            await conn.execute(
+                "INSERT INTO session (id,user_id,started_at) VALUES (%s,'alice',%s)", (identifier, occurred)
+            )
+            text = "When planning, I use bullets."
+            await conn.execute(
+                "INSERT INTO turn (id,session_id,user_id,sequence_no,role,content,occurred_at) "
+                "VALUES (%s,%s,'alice',1,'user',%s,%s)",
+                (identifier, identifier, text, occurred),
+            )
+            receipt = await engine.call(
+                agent("alice"),
+                "ingest_episode",
+                {
+                    "scope": "/u/alice/",
+                    "source": {
+                        "type": "turn",
+                        "ref": identifier,
+                        "span": text,
+                        "content_hash": canonical_hash(text),
+                    },
+                    "content": text,
+                    "event_time": occurred.isoformat(),
+                    "idempotency_key": identifier,
+                },
+            )
+            assert isinstance(receipt, Receipt)
+            sources.append(receipt.id)
+
+        accepted = await engine.call(
+            agent("alice"),
+            "infer",
+            {
+                "scope": "/u/alice/",
+                "method": ref,
+                "sources": sources,
+                "statement": predicate.statement,
+                "predicate": predicate.model_dump(),
+                "ledger": None,
+                "idempotency_key": "relation-over-32",
+            },
+        )
+        assert isinstance(accepted, Receipt)
+        assert await rows(
+            conn,
+            "SELECT support_count, counter_count, opportunity_count FROM abstraction_stats WHERE version_id=%s",
+            (accepted.id,),
+        ) == [(33, 0, 33)]
+        assert await rows(
+            conn,
+            "SELECT count(*) FROM memory_derivation WHERE derived_version_id=%s",
+            (accepted.id,),
+        ) == [(33,)]
+
+        mismatch_text = "A synthetic note without a planning outcome."
+        mismatch_id = "relation-mismatch"
+        await conn.execute("INSERT INTO session (id,user_id,started_at) VALUES (%s,'alice',%s)", (mismatch_id, T0))
+        await conn.execute(
+            "INSERT INTO turn (id,session_id,user_id,sequence_no,role,content,occurred_at) "
+            "VALUES (%s,%s,'alice',1,'user',%s,%s)",
+            (mismatch_id, mismatch_id, mismatch_text, T0),
+        )
+        mismatch_receipt = await engine.call(
+            agent("alice"),
+            "ingest_episode",
+            {
+                "scope": "/u/alice/",
+                "source": {
+                    "type": "turn",
+                    "ref": mismatch_id,
+                    "span": mismatch_text,
+                    "content_hash": canonical_hash(mismatch_text),
+                },
+                "content": mismatch_text,
+                "event_time": T0.isoformat(),
+                "idempotency_key": mismatch_id,
+            },
+        )
+        assert isinstance(mismatch_receipt, Receipt)
+        rejected = await engine.call(
+            agent("alice"),
+            "infer",
+            {
+                "scope": "/u/alice/",
+                "method": ref,
+                "sources": [sources[0], mismatch_receipt.id],
+                "statement": predicate.statement,
+                "predicate": predicate.model_dump(),
+                "ledger": None,
+                "idempotency_key": "relation-mismatch-control",
+            },
+        )
+        assert rejected == Rejected("relation_source_mismatch")
+        assert await rows(conn, "SELECT count(*) FROM memory_version WHERE kind='abstraction'") == [(1,)]
 
 
 async def test_infer_is_no_longer_unwired(database) -> None:  # noqa: F811
