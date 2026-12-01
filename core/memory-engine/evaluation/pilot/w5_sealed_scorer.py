@@ -162,13 +162,36 @@ def _score(
                         recovery_or_retirement=recovery.recovery_or_retirement,
                     )
                 )
+            # Every required control is a property of the paired study. A
+            # comparator failure must block support even when P passes.
+            comparator = arms["X-freeform"]
+            paired_proposed = arms["P"].model_copy(
+                update={
+                    "refutations": tuple(
+                        left and right
+                        for left, right in zip(arms["P"].refutations, comparator.refutations, strict=True)
+                    ),
+                    "flip": arms["P"].flip and comparator.flip,
+                    "recovery_or_retirement": arms["P"].recovery_or_retirement and comparator.recovery_or_retirement,
+                }
+            )
+            paired_controls = {
+                name: getattr(outcomes["P"], name) and getattr(outcomes["X-freeform"], name)
+                for name in (
+                    "base_rate_null_passed",
+                    "block_permuted_null_passed",
+                    "negative_control_passed",
+                    "lifetime_passed",
+                    "dependence_passed",
+                )
+            }
             record = PClusterRecord(
                 cluster_id=cluster,
                 register_id=scenario.register_id,
                 noise=scenario.noise,
-                proposed=arms["P"],
+                proposed=paired_proposed,
                 freeform=arms["X-freeform"],
-                **outcomes["P"].model_dump(exclude={"recovery_or_retirement"}),
+                **paired_controls,
             )
             scenarios.append(record)
             evidence.append(dict(**record.model_dump(), control_evidence=control_evidence))

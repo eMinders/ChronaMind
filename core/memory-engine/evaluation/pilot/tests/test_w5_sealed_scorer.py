@@ -274,6 +274,16 @@ def test_signed_mixed_admission_gate_separates_probe_outcomes_from_slot_applicab
         scored(binding, rows, sealed, arms)
 
 
+def test_failed_comparator_control_blocks_g5_success(scored, p_inputs):
+    binding, rows, sealed = p_inputs
+    arms = invented_observations(binding)
+    next(c for c in arms[1]["slots"][0]["controls"] if c["operation"] == "lifetime")["effect"] = "failed"
+    rows[17]["decision"]["lifetime_passed"] = False
+    report = scored(binding, rows, sealed, arms)
+    assert report["decision"]["status"] == "adverse"
+    assert "lifetime" in report["decision"]["adverse"]
+
+
 def test_valid_signature_from_different_enrollment_is_refused(scored, p_inputs):
     binding, rows, sealed = p_inputs
     other_enrollment = canonical_json(dict(json.loads(sealed), observer_allowed_signers_sha256="f" * 64))
