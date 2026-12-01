@@ -1,113 +1,171 @@
 """Exercise facet routing, decay and renewal through the production composition."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
+from psycopg import AsyncConnection
 
 from chronamind_cognition.facets import infer_facet
 from chronamind_cognition.personalization import personalization_context, recommend_option
-from custom_memory_engine.api.entry import EntryError
+from custom_memory_engine.api.entry import CallerContext, Engine, EntryError
+from custom_memory_engine.api.facet_predicate import FacetPredicate
 from custom_memory_engine.api.read_handlers import Artifact
-from custom_memory_engine.api.runtime import DbTargets, Receipt
-from custom_memory_engine.api.wiring import wire_engine
+from custom_memory_engine.api.runtime import Receipt
 from custom_memory_engine.engine.statistics import ArtifactStats
-from custom_memory_engine.worker.maintenance import default_maintenance_profile
 from research.benchmarks.own_U.generator import generate_suite_u
-from tests.integration.test_api_wiring_lifecycle_db import grounded, inferred, record, world
-from tests.integration.test_api_wiring_structure import caller, database, forbidden  # noqa: F401
+from tests.integration.test_api_wiring_lifecycle_db import inferred, record, world
+from tests.integration.test_api_wiring_structure import caller, database, forbidden, rows  # noqa: F401
 from tests.integration.test_facet_ledger_db import observed_turn
+from tests.integration.test_heldout_admission_db import BLUE, OTHER, START, _episode
 from tests.integration.test_infer_db import method
 
 pytestmark = pytest.mark.integration
 
 
+SCOPE = "/u/alice/"
+PREDICATE = FacetPredicate(facet="preference", slot="context_0", value="blue")
+
+
+async def discovery(conn: AsyncConnection, engine: Engine, ctx: CallerContext) -> tuple[str, list[str]]:
+    """Give the public infer operation 40 distinct grounded witnesses for its discovery bound."""
+    await conn.execute("SELECT set_config('app.clock', '', false)")
+    support = [await _episode(conn, engine, i, -100, BLUE) for i in range(40)]
+    target = await engine.call(
+        ctx,
+        "infer",
+        dict(
+            scope=SCOPE,
+            method=await method(engine),
+            sources=support,
+            statement=PREDICATE.statement,
+            predicate=PREDICATE.model_dump(),
+            idempotency_key="routing-discovery",
+        ),
+    )
+    assert isinstance(target, Receipt)
+    return target.id, support
+
+
+async def validation_slice(
+    conn: AsyncConnection,
+    engine: Engine,
+    target: str,
+    support: list[str],
+    *,
+    first_week: int,
+    offset: int = 100,
+) -> dict[str, object]:
+    """Generate 80 in-context weeks and eight comparable outside-context weeks in a fresh window."""
+    first_id = offset
+    held = [await _episode(conn, engine, first_id + i, first_week + i, BLUE) for i in range(80)]
+    controls = [await _episode(conn, engine, first_id + 80 + i, first_week + 80 + i, OTHER) for i in range(8)]
+    return record(
+        target,
+        held_out_split_id=f"split-{first_id}",
+        negative_control_slice_id=f"control-{first_id}",
+        support_window=[(START + timedelta(weeks=i)).isoformat() for i in (-100, -99)],
+        held_out_window=[(START + timedelta(weeks=i)).isoformat() for i in (first_week, first_week + 88)],
+        support_artifact_ids=support,
+        held_out_artifact_ids=held,
+        negative_control_artifact_ids=controls,
+    )
+
+
 async def test_the_public_ladder_demotes_at_expiry_and_requires_new_ground_for_renewal(database) -> None:  # noqa: F811
     async with world(database) as (conn, engine, _schema):
-        ctx = caller("alice", "B")
-        args = {"artifact_id": "facet"}
-        await inferred(conn, "facet", facet="context", content="context: work context = planning")
-        assert await recommend_option(engine, ctx, scope="/u/alice/", slot="work_context") is None
+        ctx = replace(caller("alice", "B"), verification_family_limit=12)
+        target, support = await discovery(conn, engine, ctx)
+        args = {"artifact_id": target}
         item = await engine.call(ctx, "get", args)
         assert isinstance(item, Artifact) and item.allowed_uses == ("form",)
-        assert await personalization_context(engine, ctx, scope="/u/alice/", use="recommendation") == ()
-        ungrounded = record("facet", held_out_artifact_ids=["facet"])
-        refusal = await forbidden(engine, ctx, "verify", {**args, "verification": ungrounded})
-        assert refusal.detail == "facet_grounded_evidence_required"
-        await engine.call(ctx, "verify", {**args, "verification": record("facet")})
+        assert await recommend_option(engine, ctx, scope=SCOPE, slot="context_0") is None
+        split = await validation_slice(conn, engine, target, support, first_week=-99)
+        for change, reason in [
+            ({"negative_control_artifact_ids": []}, "negative_control_artifacts_required"),
+            (
+                {
+                    "held_out_artifact_ids": split["negative_control_artifact_ids"],
+                    "negative_control_artifact_ids": split["held_out_artifact_ids"],
+                },
+                "verification_control_invalid",
+            ),
+        ]:
+            refusal = await forbidden(engine, ctx, "verify", {**args, "verification": {**split, **change}})
+            assert refusal.detail == reason
+            assert await personalization_context(engine, ctx, scope=SCOPE, use="decision_support") == ()
+        await engine.call(ctx, "verify", {**args, "verification": split})
         item = await engine.call(ctx, "get", args)
-        assert isinstance(item, Artifact) and item.bound and item.um_facet == "context"
-        suggestion = await recommend_option(engine, ctx, scope="/u/alice/", slot="work_context")
-        assert suggestion and suggestion.option.value == "planning" and suggestion.evidence.bound == item.bound
-        assert await recommend_option(engine, ctx, scope="/u/alice/", slot="work_goal") is None
-        start = datetime.fromisoformat(item.bound.verified_on)
-        assert item.bound.expires_at == start + timedelta(days=14)
+        assert isinstance(item, Artifact) and item.bound and item.um_facet == "preference"
+        suggestion = await recommend_option(engine, ctx, scope=SCOPE, slot="context_0")
+        assert suggestion and suggestion.option.value == "blue" and suggestion.evidence.bound == item.bound
+        assert await recommend_option(engine, ctx, scope=SCOPE, slot="work_goal") is None
+        assert item.bound.expires_at == datetime.fromisoformat(item.bound.verified_on) + timedelta(days=180)
         for use in ("form", "recommendation", "decision_support"):
-            (selected,) = await personalization_context(engine, ctx, scope="/u/alice/", use=use)
-            assert selected.artifact_id == "facet" and selected.provenance and selected.bound == item.bound
+            (selected,) = await personalization_context(engine, ctx, scope=SCOPE, use=use)
+            assert selected.artifact_id == target and selected.provenance and selected.bound == item.bound
         assert await personalization_context(engine, caller("bob", "B"), scope="/u/bob/", use="decision_support") == ()
         with pytest.raises(EntryError, match="forbidden"):
-            await personalization_context(engine, caller("alice", "C"), scope="/u/alice/", use="form")
+            await personalization_context(engine, caller("alice", "C"), scope=SCOPE, use="form")
         for offset, fresh in ((timedelta(microseconds=-1), True), (timedelta(0), False)):
             await conn.execute(
                 "SELECT set_config('app.clock', %s, false)", ((item.bound.expires_at + offset).isoformat(),)
             )
             reread = await engine.call(ctx, "get", args)
             assert isinstance(reread, Artifact) and bool(reread.allowed_uses) == fresh
-            assert reread.salience == pytest.approx(0.5)
-            assert reread.lifecycle == "inferred"
-        assert await personalization_context(engine, ctx, scope="/u/alice/", use="decision_support") == ()
-        retry = record("facet", held_out_split_id="another-split")
-        refusal = await forbidden(engine, ctx, "verify", {**args, "verification": retry})
-        assert refusal.detail == "facet_new_verification_evidence_required"
-        await conn.execute("SELECT set_config('app.clock', '', false)")
-        await grounded(conn, "new-ground")
-        retry["held_out_artifact_ids"] = ["new-ground"]
-        await engine.call(ctx, "verify", {**args, "verification": retry})
+            assert reread.salience == pytest.approx(0.5) and reread.lifecycle == "inferred"
+        assert await personalization_context(engine, ctx, scope=SCOPE, use="decision_support") == ()
+        retry = {**split, "held_out_split_id": "renamed"}
         assert (
             await forbidden(engine, ctx, "verify", {**args, "verification": retry})
+        ).detail == "facet_new_verification_evidence_required"
+        await conn.execute("SELECT set_config('app.clock', '', false)")
+        new_split = await validation_slice(conn, engine, target, support, first_week=-10, offset=300)
+        await engine.call(ctx, "verify", {**args, "verification": new_split})
+        assert (
+            await forbidden(engine, ctx, "verify", {**args, "verification": new_split})
         ).detail == "split_already_verified"
-        (renewed,) = await personalization_context(engine, ctx, scope="/u/alice/", use="decision_support")
+        (renewed,) = await personalization_context(engine, ctx, scope=SCOPE, use="decision_support")
         assert renewed.bound and renewed.bound.expires_at > item.bound.expires_at
         await engine.call(caller("alice"), "dissent", {**args, "note": "incorrect"})
-        assert await personalization_context(engine, ctx, scope="/u/alice/", use="form") == ()
+        assert await personalization_context(engine, ctx, scope=SCOPE, use="form") == ()
 
 
-async def test_the_configured_facet_window_controls_the_verified_bound(database) -> None:  # noqa: F811
+async def test_legacy_facet_verification_without_controls_leaves_the_route_provisional(database) -> None:  # noqa: F811
     async with world(database) as (conn, engine, _schema):
-        assert isinstance(engine.resolver, DbTargets)
-        profile = default_maintenance_profile()
-        profile.abstraction_expiry.days_by_facet["goal"] = 7
-        engine = wire_engine(engine.resolver.runtime, profile=profile)
-        ctx = caller("alice", "B")
-        await inferred(conn, "goal", facet="goal")
-        await engine.call(ctx, "verify", {"artifact_id": "goal", "verification": record("goal")})
-        result = await engine.call(ctx, "get", {"artifact_id": "goal"})
-        assert isinstance(result, Artifact) and result.bound
-        assert result.bound.expires_at - datetime.fromisoformat(result.bound.verified_on) == timedelta(days=7)
+        ctx = replace(caller("alice", "B"), verification_family_limit=12)
+        await inferred(conn, "legacy-facet", facet="preference")
+        err = await forbidden(
+            engine, ctx, "verify", {"artifact_id": "legacy-facet", "verification": record("legacy-facet")}
+        )
+        assert err.detail == "negative_control_artifacts_required"
+        assert await personalization_context(engine, ctx, scope=SCOPE, use="recommendation") == ()
 
 
 @pytest.mark.parametrize("operation", ["refute", "delete"])
 async def test_refuted_and_deleted_facets_leave_every_personalization_use(database, operation: str) -> None:  # noqa: F811
     async with world(database) as (conn, engine, _schema):
-        ctx = caller("alice", "B")
-        await inferred(conn, "retire-me", facet="preference")
-        await engine.call(ctx, "verify", {"artifact_id": "retire-me", "verification": record("retire-me")})
-        assert await personalization_context(engine, ctx, scope="/u/alice/", use="decision_support")
+        ctx = replace(caller("alice", "B"), verification_family_limit=12)
+        target, support = await discovery(conn, engine, ctx)
+        split = await validation_slice(conn, engine, target, support, first_week=1)
+        await engine.call(ctx, "verify", {"artifact_id": target, "verification": split})
+        assert await personalization_context(engine, ctx, scope=SCOPE, use="decision_support")
         if operation == "refute":
-            await grounded(conn, "counter")
+            counter = await _episode(conn, engine, 400, 90, "For context_0, I went with action_0_green.")
             await engine.call(
                 ctx,
                 "refute",
                 {
-                    "artifact_id": "retire-me",
+                    "artifact_id": target,
                     "reason": "counterexample",
-                    "counter_evidence": [{"type": "turn", "ref": "counter"}],
+                    "counter_evidence": [{"type": "turn", "ref": counter}],
                 },
             )
         else:
-            await engine.call(caller("alice"), "delete", {"scope": "memory", "target_ref": "retire-me"})
+            [(key,)] = await rows(conn, "SELECT memory_key FROM memory_version WHERE id=%s", (target,))
+            await engine.call(caller("alice"), "delete", {"scope": "memory", "target_ref": key})
         for use in ("form", "recommendation", "decision_support"):
-            assert await personalization_context(engine, ctx, scope="/u/alice/", use=use) == ()
+            assert await personalization_context(engine, ctx, scope=SCOPE, use=use) == ()
 
 
 async def test_the_evolving_dev_choices_remain_form_only_on_both_sides_of_the_change(database) -> None:  # noqa: F811
