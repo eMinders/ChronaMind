@@ -1,54 +1,78 @@
-"""Synthetic tests for the W5 custody boundary."""
+"""Exercise the custody DDL and both clients on a private PostgreSQL clone."""
 
+from hashlib import sha256
 from pathlib import Path
+from typing import LiteralString, cast
+from uuid import uuid4
 
+import psycopg
 import pytest
+from psycopg import sql
+from psycopg.errors import InsufficientPrivilege, RaiseException, UniqueViolation
 
-from evaluation.pilot.custody import AttemptKey, CustodyError, InMemoryCustody
-
-SQL_PATH = Path(__file__).parents[1] / "w5_custody.sql"
-
-
-def test_scorer_cannot_read_before_durable_prediction_commit() -> None:
-    custody = InMemoryCustody()
-    key = AttemptKey(suite="P", edition="invented-edition")
-    custody.claim(key, attempt_id="attempt-a", operator="invented-operator", host="host-a")
-
-    with pytest.raises(CustodyError, match="prediction_commit_required_before_scorer_access"):
-        custody.issue_scorer_capability(key)
-
-    commit = custody.commit_predictions(key, payload=b'[{"action": 1}]', row_count=1)
-    capability = custody.issue_scorer_capability(key)
-    assert capability.attempt_id == "attempt-a"
-    assert custody.read_predictions(capability) == b'[{"action": 1}]'
-    assert commit.row_count == 1
+from evaluation.pilot.custody import PartitionBinding, run_publisher, scoring_inputs
+from tests.integration.schema import engine_database
 
 
-def test_one_edition_claim_is_exclusive_across_hosts() -> None:
-    custody = InMemoryCustody()
-    key = AttemptKey(suite="U", edition="invented-edition")
-    custody.claim(key, attempt_id="attempt-a", operator="operator-a", host="host-a")
+@pytest.mark.integration
+async def test_independent_sessions_enforce_claim_commit_and_scoring_order() -> None:
+    public, gold = b"invented visible event", b"invented sealed label"
+    binding = PartitionBinding("U", "synthetic", "0" * 64, sha256(public).hexdigest(), sha256(gold).hexdigest())
+    schema = (Path(__file__).parents[1] / "w5_custody.sql").read_text()
+    # Roles are cluster-wide, including across isolated test database clones.
+    publisher, scorer = ("w5_test_" + uuid4().hex for _ in range(2))
+    async with engine_database() as (config, _):
+        dsn = config.database_url.get_secret_value()
+        with psycopg.connect(dsn, autocommit=True) as owner:
+            owner.execute(cast(LiteralString, schema.replace("w5_publisher", publisher).replace("w5_scorer", scorer)))
+            try:
+                owner.execute(
+                    "INSERT INTO w5_pilot.edition VALUES ('U','synthetic',%s,%s,%s,"
+                    "now()-interval '1 hour',now()+interval '1 hour',%s,%s)",
+                    (binding.package_sha256, publisher, scorer, public, gold),
+                )
+                owner.execute("INSERT INTO w5_pilot.slot VALUES ('U','synthetic',1,'first')")
+                with psycopg.connect(dsn, autocommit=True) as writer, psycopg.connect(dsn, autocommit=True) as reader:
+                    writer.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(publisher)))
+                    reader.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(scorer)))
+                    with pytest.raises(InsufficientPrivilege):
+                        writer.execute("SELECT * FROM w5_pilot.scoring_input")
+                    with pytest.raises(InsufficientPrivilege):
+                        reader.execute("SELECT * FROM w5_pilot.edition")
+                    with pytest.raises(ValueError, match="unavailable"):
+                        scoring_inputs(reader, binding, "0" * 64)
+                    with writer.transaction(force_rollback=True):
+                        claim = writer.execute(
+                            "SELECT w5_pilot.claim('U','synthetic',%s)", (binding.package_sha256,)
+                        ).fetchone()
+                        assert claim and writer.execute("SELECT w5_pilot.public_input(%s)", claim).fetchone() == (
+                            None,
+                        )
 
-    with pytest.raises(CustodyError, match="edition_already_claimed"):
-        custody.claim(key, attempt_id="attempt-b", operator="operator-b", host="host-b")
+                    def predict(events: bytes) -> list[dict]:
+                        assert events == public
+                        with psycopg.connect(dsn, autocommit=True) as second:
+                            second.execute(sql.SQL("SET SESSION AUTHORIZATION {}").format(sql.Identifier(publisher)))
+                            with pytest.raises(RaiseException, match="claim_unavailable"):
+                                run_publisher(second, binding, predict)
+                        token = owner.execute("SELECT token FROM w5_pilot.attempt").fetchone()
+                        assert token
+                        with pytest.raises(RaiseException, match="grid_mismatch"):
+                            writer.execute(
+                                "SELECT w5_pilot.commit_grid(%s,%s)", (*token, b'[{"id":"wrong","decision":null}]')
+                            )
+                        with pytest.raises(ValueError, match="unavailable"):
+                            scoring_inputs(reader, binding, "0" * 64)
+                        return [{"id": "first", "decision": None}]
 
-
-def test_prediction_commit_is_single_use_and_requires_rows() -> None:
-    custody = InMemoryCustody()
-    key = AttemptKey(suite="P", edition="invented-edition")
-    custody.claim(key, attempt_id="attempt-a", operator="operator-a", host="host-a")
-
-    with pytest.raises(CustodyError, match="prediction_commit_requires_rows"):
-        custody.commit_predictions(key, payload=b"", row_count=0)
-
-    custody.commit_predictions(key, payload=b"synthetic", row_count=1)
-    with pytest.raises(CustodyError, match="predictions_already_committed"):
-        custody.commit_predictions(key, payload=b"replacement", row_count=1)
-
-
-def test_custody_sql_isolated_from_production_migrations() -> None:
-    sql = SQL_PATH.read_text(encoding="utf-8")
-    assert "CREATE SCHEMA IF NOT EXISTS w5_pilot" in sql
-    assert "UNIQUE (suite, edition)" in sql
-    assert "WHERE a.committed_at IS NOT NULL" in sql
-    assert "custom_memory_engine/schema" not in str(SQL_PATH)
+                    digest = run_publisher(writer, binding, predict)
+                    predictions, labels = scoring_inputs(reader, binding, digest)
+                    assert sha256(predictions).hexdigest() == digest and labels == gold
+                    token = owner.execute("SELECT token FROM w5_pilot.attempt").fetchone()
+                    assert token
+                    with pytest.raises(UniqueViolation):
+                        writer.execute("SELECT w5_pilot.commit_grid(%s,%s)", (*token, predictions))
+            finally:
+                owner.execute("DROP SCHEMA w5_pilot CASCADE")
+                for role in (publisher, scorer):
+                    owner.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))

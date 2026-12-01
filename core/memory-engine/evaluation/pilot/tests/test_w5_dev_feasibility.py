@@ -9,7 +9,7 @@ from evaluation.pilot.w5_dev_budget import NOISE, U_ARMS
 from evaluation.pilot.w5_dev_feasibility import analyze
 
 
-def export():
+def export() -> dict:
     scenarios = [
         dict(cluster=str(i), register="toy", noise="clear", p_admitted=a, x_admitted=b, p_false=0, x_false=int(i == 0))
         for i, (a, b) in enumerate([(1, 2), (2, 1), (0, 1), (2, 0), (0, 0)])
@@ -17,7 +17,7 @@ def export():
     users = [dict(cluster=str(i), gains=[v] * 4) for i, v in enumerate([-0.4, 0.2, 0.3, 0.4])]
     keys = [(s["cluster"], "scenario", arm) for s in scenarios for arm in ("P", "X-freeform")]
     keys += [(u["cluster"], n, a) for u in users for n in NOISE for a in U_ARMS]
-    units = [dict(cluster=c, noise=n, arm=a, attempts=[]) for c, n, a in keys]
+    units: list[dict] = [dict(cluster=c, noise=n, arm=a, attempts=[]) for c, n, a in keys]
     units[0]["attempts"] = [
         dict(
             receipt="toy",
