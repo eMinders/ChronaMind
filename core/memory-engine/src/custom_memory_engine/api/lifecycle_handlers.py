@@ -432,12 +432,12 @@ def _verification_record(raw: object) -> VerificationRecord:
     try:
         support, held_out = windows_from(raw.get("support_window"), raw.get("held_out_window"))
         record = VerificationRecord(
-            held_out_split_id=str(raw.get("held_out_split_id") or ""),
-            negative_control_slice_id=str(raw.get("negative_control_slice_id") or ""),
+            held_out_split_id=raw.get("held_out_split_id", ""),
+            negative_control_slice_id=raw.get("negative_control_slice_id", ""),
             support_window=support,
             held_out_window=held_out,
-            support_context_key=str(raw.get("support_context_key") or ""),
-            held_out_context_key=str(raw.get("held_out_context_key") or ""),
+            support_context_key=raw.get("support_context_key", ""),
+            held_out_context_key=raw.get("held_out_context_key", ""),
             outcome=raw.get("outcome"),  # type: ignore[arg-type]
             support_artifact_ids=support_ids,
             held_out_artifact_ids=held_out_ids,
@@ -448,7 +448,7 @@ def _verification_record(raw: object) -> VerificationRecord:
             effective_opportunity=effective_opportunity,  # type: ignore[arg-type]
         )
     except VerificationError as exc:
-        raise EntryError("validation_error", exc.code) from exc
+        raise EntryError("validation_error", exc.code) from None
     return record
 
 

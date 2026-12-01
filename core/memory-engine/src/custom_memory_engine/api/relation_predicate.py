@@ -19,12 +19,15 @@ class RelationPredicate(BaseModel):
         """Store both clauses unambiguously in the ordinary deletion-governed artifact."""
         return self.model_dump_json()
 
-    def observation(self, text: str) -> Literal["support", "counter", "undetermined"] | None:
+    def observation(
+        self, text: str, *, other_context: bool = False
+    ) -> Literal["support", "counter", "undetermined"] | None:
         """Interpret one complete, explicit observation without relying on a model label.
 
         The clauses remain exact after Unicode NFC and whitespace normalization. The accepted sentence frames cover
         English, Arabic, and mixed-script conjunctions, plus inverted English framing. A quoted, hedged, or merely
-        related sentence does not match any frame and therefore cannot become evidence.
+        related sentence does not match any frame and therefore cannot become evidence. For a reference control,
+        ``other_context`` requires the same outcome vocabulary in a different explicit condition.
         """
         if any(char in self.context + self.outcome for char in ',.،?!؟;؛:\n\r"'):
             return None
@@ -35,7 +38,7 @@ class RelationPredicate(BaseModel):
             ("it is false that ", "ليس صحيحًا أن ")
         ):
             return None
-        context_pattern = re.escape(context)
+        context_pattern = r'(?P<condition>[^,.،?!؟;؛:"\n\r]{1,512})' if other_context else re.escape(context)
         outcome_pattern = re.escape(outcome)
         positive = (
             rf"when {context_pattern}, {outcome_pattern}[.]?",
@@ -63,11 +66,19 @@ class RelationPredicate(BaseModel):
             rf"عندما {context_pattern}, النتيجة غير واضحة[.]?",
             rf"if {context_pattern}, i cannot tell whether {outcome_pattern}[.]?",
         )
-        if any(re.fullmatch(pattern, text) for pattern in positive):
+
+        def matches(pattern: str) -> bool:
+            match = re.fullmatch(pattern, text)
+            if match is None or not other_context:
+                return match is not None
+            condition = match["condition"]
+            return condition == condition.strip() and condition != context
+
+        if any(matches(pattern) for pattern in positive):
             return "support"
-        if any(re.fullmatch(pattern, text) for pattern in negative):
+        if any(matches(pattern) for pattern in negative):
             return "counter"
-        if any(re.fullmatch(pattern, text) for pattern in uncertain):
+        if any(matches(pattern) for pattern in uncertain):
             return "undetermined"
         return None
 

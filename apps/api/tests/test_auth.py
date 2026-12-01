@@ -19,7 +19,9 @@ def test_a_tampered_token_is_refused() -> None:
     header, payload, signature = token.split(".")
     forged = jwt.encode({"sub": "thread-999"}, "not-the-secret", algorithm=settings.JWT_ALGORITHM).split(".")[1]
     assert verify_token(f"{header}.{forged}.{signature}") is None
-    assert verify_token(f"{header}.{payload}.{signature[:-2]}AA") is None
+    # Change significant signature bits even when the original signature ends in AA.
+    first = "B" if signature[0] == "A" else "A"
+    assert verify_token(f"{header}.{payload}.{first}{signature[1:]}") is None
 
 
 def test_an_expired_token_is_refused() -> None:

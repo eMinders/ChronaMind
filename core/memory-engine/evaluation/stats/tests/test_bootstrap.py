@@ -42,13 +42,13 @@ def test_cluster_equal_weight_and_whole_cluster_percentiles() -> None:
     assert result.resamples == 10_000
 
 
-def test_exact_percentiles_of_independent_seeded_cluster_index_oracle() -> None:
-    data = sample((-0.7, -0.1, 0.2, 0.5, 0.8))
+@pytest.mark.parametrize("values", [(-0.7, -0.1, 0.2, 0.5, 0.8), (-1.0, 2.0**-62, 0.5, 1.0, 1.0)])
+def test_exact_percentiles_of_independent_seeded_cluster_index_oracle(values: tuple[float, ...]) -> None:
+    data = sample(values)
     result = cluster_bootstrap(data, seed=813, resamples=10_011)
     # Draw all cluster identities at once, independently of production batching.
     rng = np.random.Generator(np.random.PCG64(813))
     indices = rng.integers(0, 5, size=(10_011, 5))
-    values = np.asarray([-0.7, -0.1, 0.2, 0.5, 0.8])
     fractions = tuple(Fraction.from_float(float(value)) for value in values)
     # Exact rational oracle avoids accepting NumPy reduction roundoff as truth.
     means = [float(sum((fractions[index] for index in row), Fraction(0)) / 5) for row in indices]

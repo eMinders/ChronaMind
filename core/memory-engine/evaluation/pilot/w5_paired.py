@@ -282,6 +282,7 @@ def run_paired(
     dest = directory(runs / suite) / edition
     reject_links(dest)
     dest.mkdir(exist_ok=False)
+    stage = "edition_validation"
     try:
         spec = Edition.model_validate_json(checked_read(manifest, auth.dataset_split_sha256))
         if (spec.suite, spec.edition) != (suite, edition) or len(set(spec.clusters)) != len(spec.clusters):
@@ -290,6 +291,7 @@ def run_paired(
         if [event.key for event in events] != list(schedule(spec)):
             raise ValueError("incomplete_or_unordered_schedule")
 
+        stage = "prediction"
         predictions = dest / "predictions.json"
         prediction_hash = hashlib.sha256(b"[")
         with predictions.open("xb", buffering=0) as stream:
@@ -301,11 +303,13 @@ def run_paired(
             stream.write(b"]\n")
             prediction_hash.update(b"]\n")
             os.fsync(stream.fileno())
+        stage = "commitment"
         commitment = prediction_hash.hexdigest()
         claim = runs / ".one-shot" / auth.claim_filename
         publish(
             dest / "commitment.json", {"prediction_sha256": commitment, "claim_sha256": digest(claim.read_bytes())}
         )
+        stage = "scoring"
         counts = score(
             checked_read(predictions, commitment), checked_read(base / "sealed.json", spec.sealed_sha256), spec
         )
@@ -325,13 +329,8 @@ def run_paired(
             },
         )
         return dest
-    except Exception as exc:
-        reason = str(exc)
-        publish(
-            dest / "failure.json",
-            {
-                "type": type(exc).__name__,
-                "reason": reason if reason.isidentifier() and len(reason) <= 80 else "execution_failed",
-            },
-        )
+    except Exception:
+        # Provider and validation exceptions can contain partition contents, even
+        # when the message is a single identifier. Only publish our own stage.
+        publish(dest / "failure.json", {"stage": stage, "reason": "execution_failed"})
         raise

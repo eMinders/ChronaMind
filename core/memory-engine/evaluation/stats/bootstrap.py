@@ -57,9 +57,10 @@ def bootstrap_effects(clusters: tuple[ClusterEffect, ...], *, seed: int, resampl
         raise ValueError("at_least_10000_bootstrap_resamples_required")
     effects = [cluster.difference for cluster in clusters]
     weights, denominator = integer_lattice(effects)
-    # Object arrays preserve Python integers even for subnormal inputs. Exact
-    # sums prevent constant samples from moving across strict NI boundaries.
-    values = np.asarray(weights, dtype=object)
+    # A replicate can select the most extreme weight for every draw. Use native
+    # sums only when every possible replicate fits, including at the boundaries.
+    largest_sum = max(map(abs, weights)) * len(clusters)
+    values = np.asarray(weights, dtype=np.int64 if largest_sum <= np.iinfo(np.int64).max else object)
     divisor = denominator * len(clusters)
     generator = np.random.Generator(np.random.PCG64(seed))
     replicates = np.empty(resamples, dtype=np.float64)

@@ -8,15 +8,17 @@ import pytest
 from evaluation.harness.config import HarnessConfig
 from evaluation.harness.dummy import DummyAdapter, dummy_score
 from evaluation.harness.guard import authorize_run
+from evaluation.harness.models import SuiteId
 from evaluation.harness.runner import run_evaluation
 from evaluation.harness.tests.test_config_contract import config_data
 
 
-def test_single_configuration_runner_cannot_consume_the_own_p_comparison(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="own_p_requires_paired_confirmatory_runner"):
+@pytest.mark.parametrize("suite", ["P", "U"])
+def test_single_configuration_runner_cannot_consume_a_paired_study(tmp_path: Path, suite: SuiteId) -> None:
+    with pytest.raises(ValueError, match=f"own_{suite.lower()}_requires_paired_confirmatory_runner"):
         run_evaluation(
             config=HarnessConfig.model_validate_json(json.dumps(config_data())),
-            suite_id="P",
+            suite_id=suite,
             split="test",
             split_path=tmp_path / "unopened",
             case_loader=lambda: pytest.fail("opened held-out cases"),

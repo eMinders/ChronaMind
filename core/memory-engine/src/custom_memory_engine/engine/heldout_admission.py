@@ -65,12 +65,9 @@ def _interpret(predicate: FacetPredicate | RelationPredicate, text: str) -> tupl
     if result is not None:
         return result, True, None if result == "undetermined" else result == "support"
     # Require a complete, interpretable relation with the same outcome in another context.
-    context, sep, _ = text.removeprefix("When ").partition(", ")
-    if sep and 0 < len(context) <= 512 and context == context.strip() and context != predicate.context:
-        other = RelationPredicate(context=context, outcome=predicate.outcome)
-        verdict = other.observation(text)
-        if verdict in ("support", "counter"):
-            return "outside", False, verdict == "support"
+    verdict = predicate.observation(text, other_context=True)
+    if verdict in ("support", "counter"):
+        return "outside", False, verdict == "support"
     return "undetermined", text.startswith(f"When {predicate.context}, "), None
 
 

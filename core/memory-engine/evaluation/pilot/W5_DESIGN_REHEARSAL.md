@@ -1,5 +1,7 @@
 # W5 design sensitivity and toy rehearsal
 
+This document records the PR #350 rehearsal. The [pre-W6 engineering evidence and release decision](W5_PRE_W6_READINESS.md) tracks subsequent implementation, measurements and outstanding dependencies.
+
 **Decision for review: the proposed counts alone do not establish feasibility.** The [unsigned design](W5_PROSPECTIVE_PROTOCOL.md) proposes 1,024 scenarios and 256 users. The calculations below use hypothetical baseline distributions. No confirmatory sample, estimated provider price, or measured baseline distribution enters them.
 
 From the engine directory, run `python -m evaluation.pilot.w5_design_rehearsal` in the engine Python environment. The [script](w5_design_rehearsal.py) emits the complete grids and rehearsal results as JSON on stdout and creates no study artifacts. Two local executions produced identical stdout, SHA-256 `b67ad10b85c023af138dfca716bd1ea6937c14e579907f2d09690858924a2e3e` (Python 3.12 environment, NumPy 2.5.5, SciPy 1.18.1). Existing [CP](../stats/clopper_pearson.py), [paired sign-flip](../stats/permutation.py) and [Holm](../stats/multiplicity.py) arithmetic runs directly on invented numbers. The registered bootstrap model currently accepts other named datasets and endpoints. A W5 cluster adapter and a synthetic equivalence check are needed to connect it to these suites.

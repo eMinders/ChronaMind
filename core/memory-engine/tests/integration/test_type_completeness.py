@@ -46,6 +46,7 @@ from custom_memory_engine.engine.deletion import DeletionReceipt
 from custom_memory_engine.engine.planning import STAGES
 from custom_memory_engine.engine.provenance import ProvenanceView
 from custom_memory_engine.engine.purge import PurgeReceipt
+from custom_memory_engine.engine.statistics import ArtifactStats
 from custom_memory_engine.grounding.sources import canonical_hash
 from custom_memory_engine.model.axes import (
     FACETS,
@@ -63,6 +64,13 @@ from custom_memory_engine.model.axes import (
 from custom_memory_engine.profile import Profile, conversational, parse_profile
 from custom_memory_engine.scope.access import Selector, resolve_read_set
 from custom_memory_engine.security import provision_runtime_role, tenant_scope
+from tests.integration.test_api_wiring_lifecycle_db import (
+    INHERITED_ID,
+    PERSONA_HASH,
+    inferred,
+    record,
+)
+from tests.integration.test_api_wiring_lifecycle_db import world as lifecycle_world
 from tests.integration.test_api_wiring_structure import (
     caller,
     database,  # noqa: F401  (fixture)
@@ -70,6 +78,7 @@ from tests.integration.test_api_wiring_structure import (
     world,
 )
 from tests.integration.test_migration_m1 import START, rows
+from tests.integration.test_read_path_db import episode
 from tests.profile_branching import find_profile_branching
 from tests.test_channel_membership_model import Item
 from tests.test_channel_membership_model import channel_of as reference_channel
@@ -670,6 +679,108 @@ def test_no_profile_specific_code_path_in_the_generic_engine_api() -> None:
         "engine/deletion.py",
     ):
         assert find_profile_branching((root / relative).read_text(encoding="utf-8")) == [], relative
+
+
+async def test_infer_enforces_ledger_bounds_and_routes_the_result_to_hypotheses(database) -> None:  # noqa: F811
+    """E-018 covers ``infer`` through its public entry point, including its ledger and channel contract."""
+    async with lifecycle_world(database) as (conn, engine, _schema):
+        await inferred(conn, "infer-seed")
+        arguments = {
+            "scope": "/u/alice/",
+            "method": {"id": INHERITED_ID, "version": "1", "params_hash": PERSONA_HASH},
+            "sources": ["src-infer-seed"],
+            "statement": "alice prefers morning meetings",
+            "ledger": {"support": 1, "counter": 0, "undetermined": 0, "opportunity": 1},
+            "idempotency_key": "e018-infer",
+        }
+        result = await engine.call(caller("alice", "B"), "infer", arguments)
+        assert isinstance(result, Receipt)
+        artifact = await engine.call(caller("alice"), "get", {"artifact_id": result.id})
+        assert isinstance(artifact, Artifact) and artifact.channel == "hypotheses"
+
+        for ledger in (
+            {"support": -1, "counter": 0, "undetermined": 0, "opportunity": 1},
+            {"support": 2, "counter": 0, "undetermined": 0, "opportunity": 1},
+        ):
+            with pytest.raises(EntryError) as refused:
+                await engine.call(
+                    caller("alice", "B"),
+                    "infer",
+                    {**arguments, "ledger": ledger, "idempotency_key": f"e018-infer-{ledger['support']}"},
+                )
+            assert refused.value.code == "validation_error"
+
+        assert await rows(conn, "SELECT lifecycle FROM memory_version WHERE id = %s", (result.id,)) == [("inferred",)]
+
+
+async def test_verify_moves_an_inference_from_hypotheses_to_facts_through_engine_call(database) -> None:  # noqa: F811
+    """E-018 covers ``verify`` through its public entry point and its channel transition."""
+    async with lifecycle_world(database) as (conn, engine, _schema):
+        await inferred(conn, "verify-seed")
+        before = await engine.call(caller("alice"), "get", {"artifact_id": "verify-seed"})
+        assert isinstance(before, Artifact) and before.channel == "hypotheses"
+        receipt = await engine.call(
+            caller("alice", "B"), "verify", {"artifact_id": "verify-seed", "verification": record("verify-seed")}
+        )
+        assert isinstance(receipt, Receipt) and receipt.effect == "verified"
+        after = await engine.call(caller("alice"), "stats", {"artifact_id": "verify-seed"})
+        assert isinstance(after, ArtifactStats) and after.verification == "verified"
+
+
+async def test_refute_recovers_a_revision_and_retires_the_refuted_artifact(database) -> None:  # noqa: F811
+    """E-018 covers ``refute`` through recovery and the retirement path."""
+    async with lifecycle_world(database) as (conn, engine, _schema):
+        await inferred(conn, "refute-prior")
+        await inferred(conn, "refute-revision", content="alice prefers mornings only on Fridays")
+        await inferred(conn, "refute-alone")
+        await engine.call(
+            caller("alice", "B"), "link", {"from": "refute-revision", "to": "refute-prior", "type": "refines"}
+        )
+        counter = await engine.call(
+            caller("alice", "B"), "ingest_episode", episode("/u/alice/", "refute-counter", "Afternoons work")
+        )
+        assert isinstance(counter, Receipt)
+        args = {
+            "artifact_id": "refute-prior",
+            "reason": "counter_observed",
+            "counter_evidence": [{"type": "tool", "ref": counter.id}],
+        }
+        recovered = await engine.call(caller("alice", "B"), "refute", args)
+        assert isinstance(recovered, Receipt) and recovered.effect == "retired"
+        assert await rows(conn, "SELECT lifecycle FROM memory_version WHERE id = 'refute-prior'") == [("retired",)]
+
+        retired = await engine.call(
+            caller("alice", "B"),
+            "refute",
+            {
+                "artifact_id": "refute-alone",
+                "reason": "other_refutation",
+                "counter_evidence": [{"type": "tool", "ref": counter.id}],
+            },
+        )
+        assert isinstance(retired, Receipt) and retired.effect == "retired"
+        assert await rows(conn, "SELECT lifecycle FROM memory_version WHERE id = 'refute-alone'") == [("retired",)]
+
+
+async def test_dissent_sticks_and_blocks_public_infer_until_lifted(database) -> None:  # noqa: F811
+    """E-018 covers ``dissent`` through retirement and the sticky constraint observed by ``infer``."""
+    async with lifecycle_world(database) as (conn, engine, _schema):
+        await inferred(conn, "dissent-seed")
+        dissent = await engine.call(caller("alice"), "dissent", {"artifact_id": "dissent-seed"})
+        assert isinstance(dissent, Receipt) and dissent.effect == "retired"
+        again = await engine.call(
+            caller("alice", "B"),
+            "infer",
+            {
+                "scope": "/u/alice/",
+                "method": {"id": INHERITED_ID, "version": "1", "params_hash": PERSONA_HASH},
+                "sources": ["src-dissent-seed"],
+                "statement": "alice prefers morning meetings",
+                "ledger": {"support": 1, "counter": 0, "undetermined": 0, "opportunity": 1},
+                "idempotency_key": "e018-dissent-relearn",
+            },
+        )
+        assert getattr(again, "reason_code", None) == "negative_constraint_active"
 
 
 async def test_register_method_is_wired_through_engine_call(database) -> None:  # noqa: F811

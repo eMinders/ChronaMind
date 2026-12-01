@@ -107,4 +107,16 @@ public API import-boundary and role checks
 - `UM-014`: [#337](https://github.com/eMinders/ChronaMind/issues/337)
 - `C-025`: [#338](https://github.com/eMinders/ChronaMind/issues/338)
 
-`C-020` is the first W5 implementation task after separate Project Owner kickoff authorization under tracker #75. The signed `PilotFreeze`, an eligible split, and a one-shot claim immediately before separately authorized execution govern the confirmatory run.
+PR #350 merged the thirteen W5 implementation tasks into `main` at `9ef4750`. Each child issue is closed with its development acceptance record. Tracker [#75](https://github.com/eMinders/ChronaMind/issues/75) remains open for the prospective G5 and G5b measurements. The [W6 tracker](https://github.com/eMinders/ChronaMind/issues/76) requires both gates on `main` and Project Owner authorization to enter W6.
+
+## Pre-W6 execution sequence
+
+| Order | Required work | Evidence and decision owner |
+|---|---|---|
+| 1 | Exercise semantic P and each comparator with isolated state on the same public development events. Validate complete prediction grids, refutation, abstention, stale actions, dissent and all UM denominators. Run PostgreSQL, rollback, RLS, deletion and temporal controls. | Engineering supplies immutable test inputs, outputs, source revision and independent implementation review. |
+| 2 | Establish prospective sample sizes, admission yield, jointly detectable effects, candidate FAR resolution, stale-action exposure and a priced call envelope. | Methodology owner reviews the development estimates, exchangeability, cluster independence and sensitivity. Project lead verifies provider revision, metering, limits and affordability before cohort creation. |
+| 3 | Review sampling and generator specification. Arrange independent custody, partitioned credentials, one shared execution authority and read-once edition claims. Exercise loss, contention and sealed scoring in the designated deployment. | Independent custodian records disjointness, creation and access history. Methodology owner and supervisor adjudicate eligibility independently for each new edition. The historical `own_P` edition remains retired under #343. |
+| 4 | Bind exact config, prompts, code, scorer, artifacts, release environment and two separate edition identities to one immutable review package. | Methodology owner, project lead and supervisor sign the same tagged `PilotFreeze`. Project Owner then names the operator, edition, time window and destinations and authorizes each execution. |
+| 5 | Claim each authorized edition before the first protected read. Commit every paired prediction before scoring. Preserve failures and all outcomes. | Independent scorer publishes G5 and G5b with denominators, controls, adjusted comparisons and reproducibility records. Tracker #75 can close only after its exit evidence is linked. A valid below-threshold result follows the roadmap failure rule. |
+
+The [prospective protocol](../../evaluation/pilot/W5_PROSPECTIVE_PROTOCOL.md) specifies the estimands and release checklist. The [development access history](../../evaluation/pilot/W5_DEVELOPMENT_ACCESS_RECORD.md) accompanies both eligibility decisions. J7 issue #340 and J8 issue #342 closed for their recorded scopes. The study reviewers must establish how those decisions apply to the new editions.
