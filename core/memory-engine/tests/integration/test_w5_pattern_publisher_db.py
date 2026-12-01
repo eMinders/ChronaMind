@@ -99,7 +99,11 @@ async def test_signed_grid_shape_real_arms_and_admission_controls(
     )
     requests = []
 
+    request_number = 0
+
     def reply(req):
+        nonlocal request_number
+        request_number += 1
         body = json.loads(req.content)
         model = body["model"]
         if req.url.path == "/embeddings":
@@ -121,7 +125,7 @@ async def test_signed_grid_shape_real_arms_and_admission_controls(
                 choices=[dict(finish_reason="stop", message=dict(content=json.dumps(answer)))],
                 usage=dict(prompt_tokens=6, completion_tokens=3, total_tokens=9),
             )
-        return httpx.Response(200, json=dict(model=model, **out))
+        return httpx.Response(200, json=dict(model=model, **out), headers={"request-id": f"test-{request_number}"})
 
     client = httpx.AsyncClient
     monkeypatch.setattr(

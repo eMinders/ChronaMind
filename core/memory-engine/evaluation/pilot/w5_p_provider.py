@@ -70,6 +70,7 @@ class MeteredModel:
         self.calls = self.inputs = self.outputs = 0
         self.cost = Decimal(0)
         self.pending = False
+        self.receipt_ids: set[str] = set()
 
     def record(self, data: dict) -> None:
         self.log.write(canonical_json(data))
@@ -116,16 +117,21 @@ class MeteredModel:
             )
         )
         response = await self.client.post(plan.embedding_url if embedding else plan.completion_url, json=data)
+        request_id = (response.headers.get("x-request-id") or response.headers.get("request-id") or "").strip()
         self.record(
             dict(
                 attempt=self.calls,
                 operation=operation,
                 status="response",
+                provider_request_id=request_id or None,
                 http_status=response.status_code,
                 response_sha256=sha256(response.content).hexdigest(),
             )
         )
         response.raise_for_status()
+        if not request_id or request_id in self.receipt_ids:
+            raise ValueError("missing_or_duplicate_provider_request_id")
+        self.receipt_ids.add(request_id)
         reply = response.json()
         usage = reply["usage"]
         i = usage["prompt_tokens"]
@@ -157,6 +163,7 @@ class MeteredModel:
                 attempt=self.calls,
                 operation=operation,
                 status="settled",
+                provider_request_id=request_id,
                 input_tokens=i,
                 output_tokens=o,
                 cost_usd=str(price(i, o)),

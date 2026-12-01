@@ -44,7 +44,16 @@ def plan(root: Path) -> ModelPlan:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "case",
-    ("ok", "missing_usage", "wrong_model", "too_many_tokens", "redirect", "insufficient_budget", "zero_price_budget"),
+    (
+        "ok",
+        "missing_request_id",
+        "missing_usage",
+        "wrong_model",
+        "too_many_tokens",
+        "redirect",
+        "insufficient_budget",
+        "zero_price_budget",
+    ),
 )
 async def test_no_transmission_without_reservation_and_no_unaccounted_retry(tmp_path, case) -> None:
     cfg = plan(tmp_path)
@@ -68,13 +77,14 @@ async def test_no_transmission_without_reservation_and_no_unaccounted_retry(tmp_
         if case != "missing_usage":
             i = 21 if case == "too_many_tokens" else 3
             data["usage"] = {"prompt_tokens": i, "completion_tokens": 2, "total_tokens": i + 2}
-        return httpx.Response(200, json=data)
+        return httpx.Response(200, json=data, headers={} if case == "missing_request_id" else {"x-request-id": "one"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply), follow_redirects=False) as client:
         model = MeteredModel(cfg, cfg.tokenizer(tmp_path), client, log)
         try:
             if case == "ok":
                 assert await model.propose(("made up",)) is None
+                assert json.loads(log.read_text().splitlines()[-1])["provider_request_id"] == "one"
                 assert (model.inputs, model.outputs, model.cost) == (3, 2, Decimal("0.000014"))
             else:
                 with pytest.raises((ValueError, KeyError, httpx.HTTPStatusError)):
