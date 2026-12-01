@@ -1,0 +1,168 @@
+"""Exercise typed verification against actual derivations, turn witnesses and calendar weeks."""
+
+from datetime import timedelta
+
+import pytest
+from psycopg import AsyncConnection
+
+from chronamind_cognition.facets import infer_facet
+from custom_memory_engine.api.entry import Engine
+from custom_memory_engine.api.relation_predicate import RelationPredicate
+from custom_memory_engine.api.runtime import DbTargets, Receipt
+from custom_memory_engine.api.wiring import wire_engine
+from custom_memory_engine.engine.heldout_admission import evaluate_heldout
+from custom_memory_engine.engine.transactions import CandidateVersionInput, DerivationInput, commit_initial_version
+from custom_memory_engine.engine.verification import SplitWindow, VerificationError
+from custom_memory_engine.grounding.sources import canonical_hash
+from custom_memory_engine.soundness.admission import cp_upper
+from tests.integration.test_api_wiring_structure import T0, caller, database, world  # noqa: F401
+from tests.integration.test_infer_db import method
+from tests.integration.test_read_path_db import CODING_PROFILE
+
+pytestmark = pytest.mark.integration
+BLUE = "For context_0, I went with action_0_blue."
+OTHER = "I chose bullets for feedback."
+START = T0 - timedelta(weeks=100)
+
+
+async def _episode(conn: AsyncConnection, engine: Engine, index: int, week: int, text: str) -> str:
+    when = START + timedelta(weeks=week)
+    await conn.execute(
+        "INSERT INTO session (id,user_id,started_at) VALUES (%s,'alice',%s)", (f"session-{index}", when)
+    )
+    await conn.execute(
+        "INSERT INTO turn (id,session_id,user_id,sequence_no,role,content,occurred_at) "
+        "VALUES (%s,%s,'alice',1,'user',%s,%s)",
+        (f"turn-{index}", f"session-{index}", text, when),
+    )
+    receipt = await engine.call(
+        caller("alice"),
+        "ingest_episode",
+        dict(
+            scope="/u/alice/",
+            source=dict(type="turn", ref=f"turn-{index}", span=text, content_hash=canonical_hash(text)),
+            content=text,
+            event_time=when.isoformat(),
+            idempotency_key=f"obs-{index}",
+        ),
+    )
+    assert isinstance(receipt, Receipt)
+    return receipt.id
+
+
+@pytest.mark.parametrize("relation", [False, True], ids=["facet", "relation"])
+async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(database, relation: bool) -> None:  # noqa: F811
+    async with world(database) as (conn, initial, schema):
+        assert isinstance(initial.resolver, DbTargets)
+        runtime = initial.resolver.runtime
+        engine = wire_engine(runtime, profile=CODING_PROFILE.model_copy(update={"facets": ("preference",)}))
+        ref = await method(engine)
+        statement = "When planning, I use bullets." if relation else BLUE
+        control_text = "When drafting, I use bullets." if relation else OTHER
+        support = tuple([await _episode(conn, engine, i, 0, statement) for i in range(2)])
+        await conn.execute("SELECT set_config('app.clock', '', false)")
+        ctx = caller("alice", "B")
+
+        async def store_relation(identifier: str) -> None:
+            pred = RelationPredicate(context="planning", outcome="I use bullets")
+            async with runtime.session("alice") as connection:
+                await commit_initial_version(
+                    connection,
+                    CandidateVersionInput(
+                        version_id=identifier,
+                        memory_key=identifier,
+                        user_id="alice",
+                        scope_path="/u/alice/",
+                        method_id=ref["id"],
+                        subject_key="self",
+                        predicate_key="statement",
+                        semantic_slot="recurring_relation",
+                        single_valued=False,
+                        content=pred.statement,
+                        valid_from=T0,
+                        layer="persona",
+                        confidence=None,
+                        derivations=tuple(
+                            DerivationInput(source_version_id=s, derivation_type="consolidation") for s in support
+                        ),
+                    ),
+                    schema_name=schema,
+                )
+
+        if relation:
+            target_id = "typed-relation"
+            await store_relation(target_id)
+        else:
+            target = await infer_facet(
+                engine, ctx, scope="/u/alice/", slot="context_0", source_ids=support, method=ref
+            )
+            assert isinstance(target, Receipt)
+            target_id = target.id
+        # One week has two observations. It contributes one trial even with distinct sessions.
+        held = tuple([await _episode(conn, engine, 2 + i, 1 + min(i, 79), statement) for i in range(81)])
+        control = await _episode(conn, engine, 90, 1, control_text)
+
+        async def evaluate(
+            *,
+            support_ids: tuple[str, ...] = support,
+            held_out_ids: tuple[str, ...] = held,
+            control_ids: tuple[str, ...] = (control,),
+            expected_blocks: tuple[int, int] | None = None,
+        ) -> float:
+            async with runtime.session("alice") as connection:
+                return await evaluate_heldout(
+                    connection,
+                    user_id="alice",
+                    artifact_id=target_id,
+                    support_ids=support_ids,
+                    held_out_ids=held_out_ids,
+                    control_ids=control_ids,
+                    support_window=SplitWindow(START, START + timedelta(weeks=1)),
+                    held_out_window=SplitWindow(START + timedelta(weeks=1), START + timedelta(weeks=81)),
+                    read_set=ctx.read_set,
+                    schema_name=schema,
+                    expected_blocks=expected_blocks,
+                )
+
+        assert await evaluate(expected_blocks=(80, 0)) == pytest.approx(1 - cp_upper(0, 80))
+        with pytest.raises(VerificationError, match="slice_incomplete"):
+            await evaluate(held_out_ids=held[1:])
+        with pytest.raises(VerificationError, match="support_mismatch"):
+            await evaluate(support_ids=support[:1])
+        with pytest.raises(VerificationError, match="block_count_mismatch"):
+            await evaluate(expected_blocks=(81, 0))
+        with pytest.raises(VerificationError, match="control_invalid"):
+            await evaluate(held_out_ids=held[1:] + (control,), control_ids=(held[0],))
+        await conn.execute("UPDATE turn SET session_id='session-0',sequence_no=2 WHERE id='turn-2'")
+        with pytest.raises(VerificationError, match="witness_invalid"):
+            await evaluate()
+        await conn.execute("UPDATE turn SET session_id='session-2' WHERE id='turn-2'")
+        await conn.execute("UPDATE turn SET occurred_at=%s WHERE id='turn-2'", (START,))
+        with pytest.raises(VerificationError, match="outside_window"):
+            await evaluate()
+        await conn.execute("UPDATE turn SET occurred_at=%s WHERE id='turn-2'", (START + timedelta(weeks=1),))
+        await conn.execute("UPDATE turn SET role='assistant' WHERE id='turn-2'")
+        with pytest.raises(VerificationError, match="witness_invalid"):
+            await evaluate()
+        await conn.execute("UPDATE turn SET role='user', content='unclear' WHERE id='turn-2'")
+        with pytest.raises(VerificationError, match="witness_mismatch"):
+            await evaluate()
+        await conn.execute("UPDATE turn SET content=%s WHERE id='turn-2'", (statement,))
+        unknown = await _episode(conn, engine, 91, 1, "unclear")
+        assert await evaluate(held_out_ids=(*held, unknown), expected_blocks=(80, 1)) == pytest.approx(
+            1 - cp_upper(1, 80)
+        )
+        with pytest.raises(VerificationError, match="control_invalid"):
+            await evaluate(control_ids=(control, unknown))
+        if relation:
+            await store_relation("second-candidate")
+            await store_relation("third-candidate")
+            assert await evaluate(held_out_ids=(*held, unknown)) == pytest.approx(
+                1 - cp_upper(1, 80, tail_probability=0.05 / 3)
+            )
+        await conn.execute(
+            "UPDATE turn SET occurred_at=%s WHERE id=ANY(%s)",
+            (START + timedelta(weeks=1), [f"turn-{i}" for i in range(2, 83)]),
+        )
+        with pytest.raises(VerificationError, match="admission_bound_unmet"):
+            await evaluate(held_out_ids=(*held, unknown), expected_blocks=(1, 1))
