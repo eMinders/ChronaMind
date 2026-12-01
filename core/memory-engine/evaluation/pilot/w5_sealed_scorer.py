@@ -12,7 +12,15 @@ from pydantic import Field, TypeAdapter
 from evaluation.harness.config import canonical_json
 from evaluation.harness.models import Record
 from evaluation.pilot.custody import PartitionBinding, scoring_inputs
-from evaluation.pilot.semantic_adapters import Gold, Predicate, Proposal, Trace, score_slots, score_user_trace
+from evaluation.pilot.semantic_adapters import (
+    Gold,
+    Predicate,
+    Proposal,
+    Trace,
+    score_slots,
+    score_user_trace,
+    validate_budget_replay,
+)
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE, PClusterRecord, ScenarioArm, analyze_g5, analyze_g5b
 
 
@@ -122,6 +130,7 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
             raise ValueError("sealed_user_roster_mismatch")
         records = []
         for (user, noise), gold in conditions.items():
+            budgets = {}
             for arm in ARMS:
                 fields = {}
                 for offset, kind in enumerate(("choices", "recommendations", "support")):
@@ -149,7 +158,11 @@ def score_committed_payloads(predictions: bytes, sealed: bytes, binding: Partiti
                 )
                 record, metrics = score_user_trace(trace, gold)
                 records.append(record)
+                if arm.startswith("P-"):
+                    budgets[arm] = trace
                 evidence.append(dict(user=user, noise=noise, arm=arm, metrics=metrics, counts=record.model_dump()))
+            for arm in ("P-0", "P-5"):
+                validate_budget_replay(budgets[arm], budgets["P-10"])
         report = analyze_g5b(label.roster, records, sign_exchangeable=label.sign_exchangeable)
     if grid:
         raise ValueError("unexpected_prediction_id")

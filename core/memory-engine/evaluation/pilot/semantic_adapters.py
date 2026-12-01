@@ -148,6 +148,14 @@ def _preference_metrics(observed: tuple[PreferenceSnapshot, ...], truth: GroundT
     )
 
 
+def validate_budget_replay(trace: Trace, primary: Trace) -> None:
+    """A smaller budget uses the first available interventions in the paired primary trace."""
+    eligible = [c for c in primary.choices if c.personalized]
+    expected = eligible[: int(trace.arm[2:])]
+    if [c for c in trace.choices if c.personalized] != expected:
+        raise ValueError("nonchronological_budget_use")
+
+
 def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
     """Require every scheduled row, then score the actual decisions for this arm and budget."""
     if (trace.user_id, trace.noise) != (gold.user_id, gold.noise):
@@ -167,18 +175,14 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
     expected_form_times = set(range(20, 80, 3))
     if set(gold.form_targets) != expected_form_times or set(gold.generic_fallbacks) != expected_form_times:
         raise ValueError("incomplete_form_gold")
-    budget = int(trace.arm[2:]) if trace.arm.startswith("P-") else 0
-    personalized_prefix = True
+    budget = int(trace.arm[2:]) if trace.arm.startswith("P-") else (0 if trace.arm == "X-nomodel" else 20)
     exposures_used = 0
     for choice in trace.choices:
         if choice.personalized:
-            if not personalized_prefix:
-                raise ValueError("nonchronological_budget_use")
             exposures_used += 1
             if exposures_used > budget:
                 raise ValueError("exposure_budget_exceeded")
         else:
-            personalized_prefix = False
             if choice.action != gold.generic_fallbacks[choice.time]:
                 raise ValueError("invalid_generic_fallback")
 

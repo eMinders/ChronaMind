@@ -12,6 +12,7 @@ from evaluation.pilot.semantic_adapters import (
     Trace,
     score_slots,
     score_user_trace,
+    validate_budget_replay,
 )
 from evaluation.user_model.metrics import GroundTruth, PreferenceSnapshot
 
@@ -98,7 +99,8 @@ def test_fallbacks_and_budget_must_be_frozen_and_chronological() -> None:
         }
     )
     with pytest.raises(ValueError, match="nonchronological"):
-        score_user_trace(late_personalization, gold)
+        validate_budget_replay(late_personalization, trace.model_copy(update={"arm": "P-10"}))
+    validate_budget_replay(late_personalization, late_personalization.model_copy(update={"arm": "P-10"}))
 
     over_budget = trace.model_copy(
         update={"choices": tuple(choice.model_copy(update={"personalized": True}) for choice in trace.choices)}

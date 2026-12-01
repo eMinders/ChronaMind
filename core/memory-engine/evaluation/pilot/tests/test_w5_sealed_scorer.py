@@ -89,7 +89,7 @@ def test_each_arm_is_scored_on_the_same_user_noise_labels() -> None:
                 rows.append(dict(id=decision_id(binding, gold.user_id, noise, arm, t), decision=d))
 
             for c in example.choices:
-                add(c.time, dict(action=c.action, personalized=False))
+                add(c.time, dict(action=gold.generic_fallbacks[c.time], personalized=False))
             for r in example.recommendations:
                 add(r.time, r.model_dump(exclude={"time"}))
             for s in example.support:
