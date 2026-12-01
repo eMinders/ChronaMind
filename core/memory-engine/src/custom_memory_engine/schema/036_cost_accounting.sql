@@ -1,34 +1,27 @@
--- Migration 36: durable, content-free cognition cost accounting (C-027, #328).
--- One row is one provider attempt. Retries and failures remain measurable, while the idempotency key makes a
--- repeated completion harmless. Prompts, outputs, secrets, latent labels and memory content have no columns here.
-
+-- One row per measured attempt. Opaque keys correlate retries. A successful effect references its owning version.
 CREATE TABLE cost_event (
-  id                  text PRIMARY KEY CHECK (btrim(id) <> ''),
-  user_id             text NOT NULL REFERENCES app_user (id) ON DELETE CASCADE,
-  operation_id        text NOT NULL CHECK (btrim(operation_id) <> ''),
-  idempotency_key     text NOT NULL CHECK (btrim(idempotency_key) <> ''),
-  operation           text NOT NULL CHECK (btrim(operation) <> '' AND length(operation) <= 96),
-  provider            text NOT NULL CHECK (btrim(provider) <> '' AND length(provider) <= 96),
-  model               text NOT NULL CHECK (btrim(model) <> '' AND length(model) <= 192),
-  configuration_id    text NOT NULL CHECK (btrim(configuration_id) <> '' AND length(configuration_id) <= 192),
-  attempt             integer NOT NULL CHECK (attempt > 0 AND attempt <= 1000),
-  outcome             text NOT NULL CHECK (outcome IN ('success', 'failure')),
-  input_tokens       bigint NOT NULL CHECK (input_tokens >= 0),
-  output_tokens      bigint NOT NULL CHECK (output_tokens >= 0),
-  embedding_tokens   bigint NOT NULL CHECK (embedding_tokens >= 0),
-  latency_ms         numeric(18, 3) NOT NULL CHECK (latency_ms >= 0 AND latency_ms < 1000000000),
-  cost_usd           numeric(24, 12) NOT NULL CHECK (cost_usd >= 0),
-  provenance_ref     text CHECK (provenance_ref IS NULL OR btrim(provenance_ref) <> ''),
-  recorded_at        timestamptz NOT NULL DEFAULT pg_catalog.transaction_timestamp(),
-  CONSTRAINT cost_event_operation_key UNIQUE (user_id, operation_id, idempotency_key),
-  CONSTRAINT cost_event_provenance_kind CHECK (
-    provenance_ref IS NULL OR length(provenance_ref) <= 192
-  )
+  user_id text NOT NULL REFERENCES app_user (id) ON DELETE CASCADE,
+  operation text NOT NULL CHECK (operation IN ('infer_facet','propose','verify','render','refute','schedule')
+                                OR operation ~ '^[a-f0-9]{64}$'),
+  operation_id bytea NOT NULL CHECK (octet_length(operation_id) = 32),
+  idempotency_key bytea NOT NULL CHECK (octet_length(idempotency_key) = 32),
+  profile bytea NOT NULL CHECK (octet_length(profile) = 32),
+  provider bytea NOT NULL CHECK (octet_length(provider) = 32),
+  model bytea NOT NULL CHECK (octet_length(model) = 32),
+  configuration_id bytea NOT NULL CHECK (octet_length(configuration_id) = 32),
+  attempt integer NOT NULL CHECK (attempt BETWEEN 1 AND 1000),
+  outcome text NOT NULL CHECK (outcome IN ('success', 'failure')),
+  input_tokens bigint CHECK (input_tokens >= 0),
+  output_tokens bigint CHECK (output_tokens >= 0),
+  embedding_tokens bigint CHECK (embedding_tokens >= 0),
+  latency_ms numeric NOT NULL CHECK (latency_ms >= 0 AND latency_ms <= 1000000000),
+  cost_usd numeric CHECK (cost_usd >= 0 AND cost_usd < 1000000000000),
+  provenance_ref text CHECK (provenance_ref IS NULL OR outcome = 'success'),
+  recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  PRIMARY KEY (user_id, operation, operation_id, idempotency_key, attempt),
+  FOREIGN KEY (provenance_ref, user_id) REFERENCES memory_version (id, user_id) ON DELETE CASCADE
 );
-
-CREATE INDEX cost_event_report_idx ON cost_event (user_id, recorded_at);
-CREATE INDEX cost_event_dimensions_idx ON cost_event (user_id, operation, model, configuration_id, recorded_at);
-
+CREATE INDEX cost_event_report_idx ON cost_event (user_id, recorded_at DESC);
 ALTER TABLE cost_event ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cost_event FORCE ROW LEVEL SECURITY;
 CREATE POLICY cost_event_isolation ON cost_event

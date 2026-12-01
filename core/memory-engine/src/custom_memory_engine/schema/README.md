@@ -45,6 +45,12 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` Â
 
 [`migrate.py`](migrate.py) implements the `RL-041` migration runner described below. `RL-042` owns transactional supersession and `archive_version`. `RL-043` owns retrieval functions as engine APIs. `bitemporal_on_full.sql` still defines the design-check query helpers locally so the 43 assertions can run before those tasks.
 
+## Cognition accounting (migration 36)
+
+`CostLedger.record` appends one attempt in the authenticated tenant transaction. Producers reuse the operation and idempotency keys on replay, increment `attempt` for a retry, and supply the produced version ID only after an effect exists. The same-tenant foreign key erases the linked records with the version. Known local work uses explicit zero billing counters. An absent provider measurement stays null and increments the report's `unknown_usage` count. Deployment dimensions and correlation keys use SHA-256 over the UTF-8 identifier. Reports expose an allowlist of operation codes and digest other codes.
+
+The `cognition` section of `cost` uses the retrieval report's requested window. It covers at most 4,096 retained attempts per tenant from the past 30 days. Writes prune expired and overflow rows and serialize within a tenant. An idle tenant's expired rows are excluded from reports and physically pruned at its next write. Eviction limits the deduplication horizon. The `effects` count attributes each retained produced version to its first retained attempt. A rollback containing measurements requires `SET LOCAL cme.rollback_discard = 'cost_event'`.
+
 ## Apply, inspect and clean reset (`RL-041`)
 
 From `core/memory-engine/`, export **`RL_DATABASE_URL`** for a dedicated research

@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -6,7 +7,7 @@ from custom_memory_engine.engine.cost_accounting import AccountingError, CostEve
 
 
 def event(**changes: object) -> CostEvent:
-    values: dict[str, object] = {
+    values: dict[str, Any] = {
         "operation_id": "op-1",
         "idempotency_key": "attempt-1",
         "operation": "extract",
@@ -27,8 +28,8 @@ def event(**changes: object) -> CostEvent:
 def test_cost_event_is_content_free_and_bounded() -> None:
     assert event().provenance_ref is None
     with pytest.raises(AccountingError, match="operation_invalid"):
-        event(operation="x" * 97)
-    with pytest.raises(AccountingError, match="model_invalid"):
+        event(operation="prompt text")
+    with pytest.raises(AccountingError, match="identifier_invalid"):
         event(model="x" * 193)
 
 

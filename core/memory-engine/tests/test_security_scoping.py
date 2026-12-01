@@ -128,6 +128,5 @@ def test_rls_sql_grants_equal_the_least_privilege_matrix_exactly() -> None:
         "session",
         "app_user",
         "memory_evidence",
-        "cost_event",
     ):
         assert not {"UPDATE", "DELETE"} & TABLE_GRANTS[append_only], append_only

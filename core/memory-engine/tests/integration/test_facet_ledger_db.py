@@ -14,7 +14,7 @@ from custom_memory_engine.api.runtime import DbTargets, Receipt, Rejected
 from custom_memory_engine.api.wiring import wire_engine
 from custom_memory_engine.engine.abstraction_ledger import LedgerError
 from custom_memory_engine.engine.cost import CostReport
-from custom_memory_engine.engine.cost_accounting import CostLedger, CostLedgerReport
+from custom_memory_engine.engine.cost_accounting import CostLedgerReport
 from custom_memory_engine.engine.facet_ledger import derive_facet_ledger
 from custom_memory_engine.engine.statistics import ArtifactStats
 from custom_memory_engine.grounding.sources import canonical_hash
@@ -116,7 +116,7 @@ async def test_public_typed_inference_replays_expires_obeys_specific_dissent_and
             update={"facets": ("preference",), "abstraction_expiry": ExpiryPolicy(days_by_facet={"preference": 7})}
         )
         runtime = initial.resolver.runtime
-        engine = wire_engine(runtime, profile=profile, ledger=CostLedger(conn, schema_name=runtime.schema_name))
+        engine = wire_engine(runtime, profile=profile)
         ref = await method(engine)
         alice, agent = caller("alice"), caller("alice", "B")
         blue = [await observed_turn(conn, engine, i, "blue") for i in range(3)]
@@ -163,10 +163,10 @@ async def test_public_typed_inference_replays_expires_obeys_specific_dissent_and
         assert isinstance(changed, Receipt) and changed.id != stored.id
         report = await engine.call(agent, "cost", {})
         assert isinstance(report, CostReport) and isinstance(report.cognition, CostLedgerReport)
-        assert (report.cognition.event_count, report.cognition.successes, report.cognition.failures) == (3, 2, 1)
-        assert report.cognition.input_tokens == report.cognition.output_tokens == 0
-        assert report.cognition.latency_ms > 0
-        assert {d.operation for d in report.cognition.dimensions} == {"infer_facet"}
+        dimensions = report.cognition.dimensions
+        assert {d.outcome: d.events for d in dimensions} == {"success": 2, "failure": 1}
+        assert all(d.input_tokens == d.output_tokens == d.unknown_usage == 0 for d in dimensions)
+        assert all(d.latency_ms > 0 and d.operation == "infer_facet" for d in dimensions)
         ((memory_key,),) = await rows(conn, "SELECT memory_key FROM memory_version WHERE id = %s", (green[0],))
         await engine.call(alice, "delete", {"scope": "memory", "target_ref": memory_key})
         with pytest.raises(EntryError, match="forbidden"):

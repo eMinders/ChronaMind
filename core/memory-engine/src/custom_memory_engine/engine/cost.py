@@ -36,6 +36,7 @@ from decimal import Decimal
 from time import perf_counter
 from typing import Literal
 
+from custom_memory_engine.engine.cost_accounting import CostLedgerReport
 from custom_memory_engine.engine.planning import STAGES, PlanMode
 
 #: What ``candidates_in`` and ``candidates_out`` count for each stage in :data:`STAGES`.
@@ -345,7 +346,7 @@ class CostReport:
     embedding_tokens: int
     cost_usd: Decimal
     stages: tuple[StageAggregate, ...]
-    cognition: object | None = None
+    cognition: CostLedgerReport | None = None
     #: What the counts cover. Always ``"process"``: the store is process-local (``V2-D83``), so this is a constant
     #: statement about the report's scope and never a caller-controlled value.
     report_scope: Literal["process"] = field(default="process", init=False)
@@ -372,7 +373,7 @@ class CostReport:
             "cost_usd": str(self.cost_usd),
             "report_scope": self.report_scope,
             "stages": [entry.to_dict() for entry in self.stages],
-            "cognition": self.cognition.to_dict() if hasattr(self.cognition, "to_dict") else self.cognition,
+            "cognition": self.cognition.to_dict() if self.cognition is not None else None,
         }
 
 

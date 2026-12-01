@@ -192,7 +192,6 @@ class InferHandlers:
                     profile_hash = (
                         sha256(self.profile.model_dump_json().encode()).hexdigest() if self.profile else "default"
                     )
-                    policy = "facet_v1:" + profile_hash
                     await CostLedger(connection, schema_name=self.runtime.schema_name).record(
                         user,
                         CostEvent(
@@ -201,7 +200,12 @@ class InferHandlers:
                             operation="infer_facet",
                             provider="local",
                             model="deterministic",
-                            configuration_id=policy,
+                            profile=profile_hash,
+                            configuration_id="facet_v1",
+                            input_tokens=0,
+                            output_tokens=0,
+                            embedding_tokens=0,
+                            cost_usd=Decimal(0),
                             attempt=1,
                             outcome="success" if succeeded else "failure",
                             latency_ms=Decimal(monotonic_ns() - started_ns) / 1_000_000,
