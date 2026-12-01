@@ -163,7 +163,7 @@ class InferHandlers:
         except ProtectedAttributeError:
             return Rejected("protected_attribute_refused")
         facet = relation = None
-        if raw is not None:
+        if (raw := call.arguments.get("predicate")) is not None:
             try:
                 if isinstance(raw, Mapping) and "context" in raw:
                     relation = RelationPredicate.model_validate(raw)

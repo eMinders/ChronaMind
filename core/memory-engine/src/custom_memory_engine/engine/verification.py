@@ -43,6 +43,7 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 from custom_memory_engine.deletion.closure import guard_verification_commit
+from custom_memory_engine.engine.heldout_admission import evaluate_heldout
 from custom_memory_engine.engine.staleness import compute_closure
 from custom_memory_engine.scope.access import ReadSet, row_visible
 from custom_memory_engine.security.audit_guard import content_free_details
@@ -209,6 +210,7 @@ async def record_verification(
     read_set: ReadSet | None = None,
     schema_name: str = "cme_engine",
     epoch_start: int | None = None,
+    expected_blocks: tuple[int, int] | None = None,
 ) -> str:
     """Record a held-out verification, pin support/held-out artifacts, and enforce admission bounds (``I11``).
 
@@ -277,11 +279,10 @@ async def record_verification(
             refutation_attempts = int(stats_row[4])
             verified_method_id = None if stats_row[5] is None else str(stats_row[5])
             typed = stats_row[6] is not None or stats_row[7] == "recurring_relation"
-            if typed:
-                if not record.negative_control_artifact_ids:
-                    raise VerificationError("negative_control_artifacts_required")
-                # A source ID is an attribution, not a measured control outcome.
-                raise VerificationError("held_out_admission_required")
+            if expected_blocks is not None and not typed:
+                raise VerificationError("grounded_verification_required")
+            if typed and not record.negative_control_artifact_ids:
+                raise VerificationError("negative_control_artifacts_required")
             try:
                 assessment = assess_soundness_admission(
                     Ledger(support=support, counter=counter, undetermined=undetermined),
@@ -296,13 +297,29 @@ async def record_verification(
                     effective_upper = cp_upper(
                         min(record.effective_opportunity, counter + undetermined), record.effective_opportunity
                     )
-                    if 1.0 - effective_upper < record.tau_confidence:
+                    admitted_confidence = 1.0 - effective_upper
+                    if admitted_confidence < record.tau_confidence:
                         raise AdmissionError("dependence_conservative_confidence_below_threshold")
             except AdmissionError:
                 raise VerificationError("admission_bound_unmet") from None
             if not assessment.admissible:
                 raise VerificationError("admission_bound_unmet")
-            admitted_confidence = assessment.confidence_lower
+            admitted_confidence = min(assessment.confidence_lower, admitted_confidence or 1.0)
+            if typed:
+                heldout_confidence = await evaluate_heldout(
+                    connection,
+                    user_id=user_id,
+                    artifact_id=artifact_id,
+                    support_ids=record.support_artifact_ids,
+                    held_out_ids=record.held_out_artifact_ids,
+                    control_ids=record.negative_control_artifact_ids,
+                    support_window=record.support_window,
+                    held_out_window=record.held_out_window,
+                    read_set=read_set,
+                    schema_name=schema_name,
+                    expected_blocks=expected_blocks,
+                )
+                admitted_confidence = min(admitted_confidence, heldout_confidence)
             if counter == 0:
                 counter_absence_basis = "high_opportunity" if opportunity >= 36 else "low_opportunity"
             closure = await compute_closure(connection, user_id, artifact_id, schema_name=schema_name)
