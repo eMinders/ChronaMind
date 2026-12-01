@@ -21,7 +21,7 @@ from tests.integration.test_read_path_db import CODING_PROFILE
 
 pytestmark = pytest.mark.integration
 BLUE = "For context_0, I went with action_0_blue."
-OTHER = "I chose bullets for feedback."
+OTHER = "For context_1, I went with action_1_green."
 START = T0 - timedelta(weeks=100)
 
 
@@ -50,15 +50,33 @@ async def _episode(conn: AsyncConnection, engine: Engine, index: int, week: int,
     return receipt.id
 
 
-@pytest.mark.parametrize("relation", [False, True], ids=["facet", "relation"])
-async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(database, relation: bool) -> None:  # noqa: F811
+@pytest.mark.parametrize(
+    ("relation", "scenario"),
+    [
+        (False, "admit"),
+        (True, "admit"),
+        (False, "majority"),
+        (True, "majority"),
+        (False, "incomparable"),
+        (True, "one_control_block"),
+    ],
+)
+async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(
+    database,  # noqa: F811
+    relation: bool,
+    scenario: str,
+) -> None:
     async with world(database) as (conn, initial, schema):
         assert isinstance(initial.resolver, DbTargets)
         runtime = initial.resolver.runtime
         engine = wire_engine(runtime, profile=CODING_PROFILE.model_copy(update={"facets": ("preference",)}))
         ref = await method(engine)
         statement = "When planning, I use bullets." if relation else BLUE
-        control_text = "When drafting, I use bullets." if relation else OTHER
+        control_text = "When drafting, it is false that I use bullets." if relation else OTHER
+        if scenario == "majority":
+            control_text = "When drafting, I use bullets." if relation else "For context_1, I went with action_1_blue."
+        if scenario == "incomparable":
+            control_text = "I chose bullets for feedback."
         support = tuple([await _episode(conn, engine, i, 0, statement) for i in range(2)])
         await conn.execute("SELECT set_config('app.clock', '', false)")
         ctx = caller("alice", "B")
@@ -100,13 +118,19 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(datab
             target_id = target.id
         # One week has two observations. It contributes one trial even with distinct sessions.
         held = tuple([await _episode(conn, engine, 2 + i, 1 + min(i, 79), statement) for i in range(81)])
-        control = await _episode(conn, engine, 90, 1, control_text)
+        controls = tuple(
+            [
+                await _episode(conn, engine, 100 + i, 81 if scenario == "one_control_block" else 81 + i, control_text)
+                for i in range(8)
+            ]
+        )
 
         async def evaluate(
             *,
             support_ids: tuple[str, ...] = support,
             held_out_ids: tuple[str, ...] = held,
-            control_ids: tuple[str, ...] = (control,),
+            control_ids: tuple[str, ...] = controls,
+            family_size_bound: int = 1,
             expected_blocks: tuple[int, int] | None = None,
         ) -> float:
             async with runtime.session("alice") as connection:
@@ -118,13 +142,30 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(datab
                     held_out_ids=held_out_ids,
                     control_ids=control_ids,
                     support_window=SplitWindow(START, START + timedelta(weeks=1)),
-                    held_out_window=SplitWindow(START + timedelta(weeks=1), START + timedelta(weeks=81)),
+                    held_out_window=SplitWindow(START + timedelta(weeks=1), START + timedelta(weeks=89)),
                     read_set=ctx.read_set,
                     schema_name=schema,
+                    family_size_bound=family_size_bound,
                     expected_blocks=expected_blocks,
                 )
 
+        if scenario != "admit":
+            reason = {
+                "one_control_block": "block_null_unmet",
+                "incomparable": "control_invalid",
+                "majority": "majority_baseline_unmet",
+            }[scenario]
+            with pytest.raises(VerificationError, match=reason):
+                await evaluate(expected_blocks=(80, 0))
+            return
         assert await evaluate(expected_blocks=(80, 0)) == pytest.approx(1 - cp_upper(0, 80))
+        for invalid in (0, -1, True):
+            with pytest.raises(VerificationError, match="family_bound_invalid"):
+                await evaluate(family_size_bound=invalid)
+        # Eight favorable, independently swappable weeks. 1/256 clears .05/12 but exceeds .05/13.
+        assert await evaluate(family_size_bound=12) == pytest.approx(1 - cp_upper(0, 80, tail_probability=0.05 / 12))
+        with pytest.raises(VerificationError, match="block_null_unmet"):
+            await evaluate(family_size_bound=13)
         with pytest.raises(VerificationError, match="slice_incomplete"):
             await evaluate(held_out_ids=held[1:])
         with pytest.raises(VerificationError, match="support_mismatch"):
@@ -132,7 +173,7 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(datab
         with pytest.raises(VerificationError, match="block_count_mismatch"):
             await evaluate(expected_blocks=(81, 0))
         with pytest.raises(VerificationError, match="control_invalid"):
-            await evaluate(held_out_ids=held[1:] + (control,), control_ids=(held[0],))
+            await evaluate(held_out_ids=held[1:] + controls, control_ids=(held[0],))
         await conn.execute("UPDATE turn SET session_id='session-0',sequence_no=2 WHERE id='turn-2'")
         with pytest.raises(VerificationError, match="witness_invalid"):
             await evaluate()
@@ -153,13 +194,7 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(datab
             1 - cp_upper(1, 80)
         )
         with pytest.raises(VerificationError, match="control_invalid"):
-            await evaluate(control_ids=(control, unknown))
-        if relation:
-            await store_relation("second-candidate")
-            await store_relation("third-candidate")
-            assert await evaluate(held_out_ids=(*held, unknown)) == pytest.approx(
-                1 - cp_upper(1, 80, tail_probability=0.05 / 3)
-            )
+            await evaluate(control_ids=(*controls, unknown))
         await conn.execute(
             "UPDATE turn SET occurred_at=%s WHERE id=ANY(%s)",
             (START + timedelta(weeks=1), [f"turn-{i}" for i in range(2, 83)]),
