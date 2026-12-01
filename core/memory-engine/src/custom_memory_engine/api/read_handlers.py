@@ -1522,6 +1522,7 @@ class ReadHandlers:
                         schema_name=self.runtime.schema_name,
                     )
                     as_of = None
+                    windows: dict[str, tuple[datetime, datetime]] = {}
                     counterpart_sides: dict[str, tuple[ConflictSide, ...]] = {}
                     if not is_audit:
                         # V2-D80: each artifact's own counterparts, loaded whether or not they were retrieved

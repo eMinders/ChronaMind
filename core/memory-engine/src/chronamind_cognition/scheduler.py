@@ -145,7 +145,9 @@ class _AttemptEngine:
                 counts = (self.look.completed_blocks, self.look.failed_blocks)
                 if ctx.expected_verification_blocks not in (None, counts):
                     raise EntryError("precondition_failed")
-                ctx = replace(ctx, expected_verification_blocks=counts)
+                ctx = replace(
+                    ctx, expected_verification_blocks=counts, verification_family_limit=self.look.family_limit
+                )
         if self.closed or self.clock() >= self.deadline:
             raise EntryError("precondition_failed")
         return await self._engine.call(ctx, operation, arguments)
@@ -186,6 +188,7 @@ class ReflectionLook:
     completed_blocks: int
     attempt: int
     failed_blocks: int
+    family_limit: int | None = None
 
     @property
     def tail_probability(self) -> float:
@@ -323,7 +326,9 @@ class ReflectionQueue:
                 "UPDATE jobs SET state='leased', attempts=attempts+1, due=? WHERE key=?",
                 (now + self.limits.lease_seconds, row[0]),
             )
-            return ReflectionLook(row[0], row[1], ReflectionTarget(**json.loads(row[2])), row[3], row[4] + 1, row[5])
+            return ReflectionLook(
+                row[0], row[1], ReflectionTarget(**json.loads(row[2])), row[3], row[4] + 1, row[5], self.limits.jobs
+            )
 
     def pending(self, ctx: CallerContext, work_digest: str) -> str | None:
         """Report a matching reservation which is waiting for backoff or lease expiry."""

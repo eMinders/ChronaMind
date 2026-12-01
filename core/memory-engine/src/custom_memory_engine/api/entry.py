@@ -130,8 +130,12 @@ class CallerContext:
     expected_verification_blocks: tuple[int, int] | None = None
     # Only a trusted in-process adapter can attach usage. The transport constructs a fresh context.
     cognition_events: tuple[CostEvent, ...] = ()
+    verification_family_limit: int | None = None
 
     def __post_init__(self) -> None:
+        limit = self.verification_family_limit
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 1_000_000):
+            raise EntryError("validation_error", "invalid_verification_family_limit")
         blocks = self.expected_verification_blocks
         if blocks is not None and not (
             isinstance(blocks, tuple)

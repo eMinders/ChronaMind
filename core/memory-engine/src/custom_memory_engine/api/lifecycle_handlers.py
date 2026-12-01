@@ -227,6 +227,7 @@ class LifecycleHandlers:
                     schema_name=self.runtime.schema_name,
                     epoch_start=epoch,
                     expected_blocks=call.ctx.expected_verification_blocks,
+                    family_size_bound=call.ctx.verification_family_limit,
                 )
             except VerificationError as exc:
                 if exc.code == "verification_artifact_unreadable":

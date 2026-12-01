@@ -213,6 +213,7 @@ async def record_verification(
     schema_name: str = "cme_engine",
     epoch_start: int | None = None,
     expected_blocks: tuple[int, int] | None = None,
+    family_size_bound: int | None = None,
     expiry_days: Mapping[str, int] = V2_D14_EXPIRY_DAYS,
 ) -> str:
     """Record a held-out verification, pin support/held-out artifacts, and enforce admission bounds (``I11``).
@@ -326,6 +327,8 @@ async def record_verification(
                 raise VerificationError("admission_bound_unmet")
             admitted_confidence = min(assessment.confidence_lower, admitted_confidence or 1.0)
             if typed:
+                if family_size_bound is None:
+                    raise VerificationError("verification_family_required")
                 heldout_confidence = await evaluate_heldout(
                     connection,
                     user_id=user_id,

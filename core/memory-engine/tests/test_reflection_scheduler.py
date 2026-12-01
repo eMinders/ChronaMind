@@ -149,7 +149,10 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
         if call.operation.name in {"infer", "verify", "refute"}:
             blocks = (len(BLOCKS), sum(block.failed for block in BLOCKS)) if call.operation.name == "verify" else None
             assert call.ctx == replace(
-                ALICE, expected_deletion_epoch=target.deletion_epoch, expected_verification_blocks=blocks
+                ALICE,
+                expected_deletion_epoch=target.deletion_epoch,
+                expected_verification_blocks=blocks,
+                verification_family_limit=LIMITS.jobs if blocks is not None else None,
             )
         else:
             assert call.ctx is ALICE
