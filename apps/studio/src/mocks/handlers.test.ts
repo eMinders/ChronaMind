@@ -173,4 +173,103 @@ describe("mock mode state machine", () => {
       "Where do I live?",
     );
   });
+
+  it("keeps Layla's seeded record and appends her new turns to it", async () => {
+    const { user, chat } = await signIn(LAYLA_EMAIL);
+    await say(chat, "Hello");
+    const record = (
+      await get<MemoryView>(user, "/api/v1/memory/")
+    ).conversation.map((item) => item.content);
+    expect(record).toContain("I live in Alexandria");
+    expect(record).toContain("Hello");
+  });
+
+  it("answers Layla's question from her seeded memory, and a city message does not move it", async () => {
+    const { user, chat } = await signIn(LAYLA_EMAIL);
+    const ask = await call("/api/v1/chatbot/chat", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${chat}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Where do I live?" }],
+      }),
+    });
+    const { messages } = (await ask.json()) as { messages: ChatMessage[] };
+    expect(messages.at(-1)?.content).toContain("Cairo");
+
+    await say(chat, "I moved to Paris last week");
+    const view = await get<MemoryView>(user, "/api/v1/memory/");
+    expect(facts(view)).toContain("I moved to Cairo");
+    expect(facts(view)).not.toContain("I moved to Paris last week");
+  });
+
+  it("Time Travel shows the account's real turns up to the asked instant", async () => {
+    const { user, chat } = await signIn("demo@example.com");
+    await say(chat, "I live in Berlin");
+    const between = new Date(Date.now() + 1);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await say(chat, "I moved to Paris last week");
+
+    const then = await get<TimelineView>(
+      user,
+      `/api/v1/memory/timeline?at=${encodeURIComponent(between.toISOString())}`,
+    );
+    const record = then.conversation.map((item) => item.content);
+    expect(record).toContain("I live in Berlin");
+    // the mock's own acknowledgment of the Berlin turn, not the recorded fixture reply
+    expect(record).toContain("Noted — you live in Berlin.");
+    expect(record).not.toContain("I moved to Paris last week");
+
+    const now = await get<TimelineView>(
+      user,
+      `/api/v1/memory/timeline?at=${encodeURIComponent(
+        new Date().toISOString(),
+      )}`,
+    );
+    expect(now.conversation.map((item) => item.content)).toContain(
+      "I moved to Paris last week",
+    );
+  });
+
+  it("keeps a turn's id stable when an earlier session gets another turn", async () => {
+    const { user, chat: first } = await signIn("demo@example.com");
+    await say(first, "I live in Berlin");
+    const second = await signIn("demo@example.com");
+    await say(second.chat, "Where do I live?");
+    const before = await get<MemoryView>(user, "/api/v1/memory/");
+    await say(first, "I moved to Paris last week");
+
+    for (const item of before.conversation) {
+      const again = await get<{ content: string }>(
+        user,
+        `/api/v1/memory/${item.id}`,
+      );
+      expect(again.content).toBe(item.content);
+    }
+  });
+
+  it("shows a generated record's own source in its provenance", async () => {
+    const { user, chat } = await signIn("demo@example.com");
+    await say(chat, "I live in Berlin");
+    const view = await get<MemoryView>(user, "/api/v1/memory/");
+    const episode = view.conversation.find(
+      (item) => item.content === "I live in Berlin",
+    );
+    expect(episode).toBeDefined();
+    const provenance = await get<{
+      edges: { source: { ref: string } }[];
+    }>(user, `/api/v1/memory/${episode?.id}/provenance`);
+    expect(provenance.edges[0]?.source.ref).toBe(episode?.sources[0].ref);
+
+    // a fixture record keeps the recorded source
+    const fact = view.known_facts[0];
+    const factProvenance = await get<{
+      edges: { source: { ref: string } }[];
+    }>(user, `/api/v1/memory/${fact.id}/provenance`);
+    expect(factProvenance.edges[0]?.source.ref).toBe(
+      "app://session/demo-session",
+    );
+  });
 });
