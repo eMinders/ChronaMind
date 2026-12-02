@@ -30,6 +30,14 @@ const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
 export const SESSION_EXPIRED_MESSAGE = "Session expired. Please sign in again.";
 
+/**
+ * Shown in the chat page when the server answers a send with a 5xx and a raw
+ * sentence (e.g. "failed to get llm response after trying all models: …").
+ * The raw text is kept for the logs, not for the user.
+ */
+export const CHAT_REPLY_FAILED_MESSAGE =
+  "The assistant couldn't answer right now. Try again.";
+
 /** The message to show for any error thrown by the API functions. */
 export function messageFor(error: unknown): string {
   if (!(error instanceof ApiError)) {
