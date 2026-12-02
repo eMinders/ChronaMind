@@ -9,8 +9,10 @@ where it was possible; demo-laptop-only checks remain pending until they are per
 > Note, not a tick: on 2026-12-01 a local checkout (Codex) passed `uv sync`, `npm ci`, `npm run check`,
 > `npm run build:mock` and `npm run e2e:mock`, and served `dist-mock`; the local stack came up healthy, and its chat
 > check was blocked by a placeholder LLM key. The same day the reviewer reported three consecutive green
-> `npm run e2e:live` runs on a wiped Windows stack with Groq, in a PR comment with no run log attached. Both are context
-> for the demo-laptop checks, not a substitute for them.
+> `npm run e2e:live` runs on a wiped Windows stack with Groq. On 2026-12-02 the reviewer ran `npm run e2e:live` on the
+> merged W6 code (`9bbaefe`), on a wiped Windows stack with Groq, and it passed 5/5. The same run recorded the
+> real-LLM fixtures and the D1–D4, D6 and D7 drill evidence (#355). All of this is context for the demo-laptop checks,
+> not a substitute for them.
 
 ## Laptop checklist
 
