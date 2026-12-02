@@ -6,7 +6,16 @@ if (( $# )); then
   exit 2
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-python=$(python -c 'import sys; print(sys.executable)')
+if command -v uv >/dev/null 2>&1; then
+  python=$(uv run --no-sync python -c 'import sys; print(sys.executable)')
+else
+  python=$(command -v python || command -v python3 || true)
+  if [[ -z "$python" ]]; then
+    echo 'check_pre_w6.sh requires Python 3.12 via uv, python, or python3' >&2
+    exit 1
+  fi
+  python=$($python -c 'import sys; print(sys.executable)')
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 sources=(

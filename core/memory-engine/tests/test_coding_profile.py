@@ -69,8 +69,12 @@ def test_coding_profile_retention_floors_and_provisional_policy(profile: Profile
     }
     assert profile.retention.promote_to_durable is True
     assert profile.retention.status == PLACEHOLDER_V2_D14
-    assert profile.abstraction_expiry.status == PLACEHOLDER_V2_D14
-    assert profile.abstraction_expiry.days_by_facet == {}
+    assert profile.abstraction_expiry.status == "decided"
+    assert profile.abstraction_expiry.days_by_facet == {
+        "constraint": 365,
+        "context": 14,
+        "decision_pattern": 365,
+    }
 
 
 @pytest.mark.parametrize("kind", ["claim", "abstraction"])
