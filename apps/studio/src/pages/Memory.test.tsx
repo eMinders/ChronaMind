@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+import * as memoryApi from "@/api/memory";
 import { AppRoutes } from "@/App";
 import { sessionStore } from "@/auth/sessionStore";
 import { json, stubApi } from "@/test/apiStub";
@@ -50,6 +51,7 @@ function openExplorer(path = "/memory", signedIn = true) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 afterEach(() => {
@@ -228,3 +230,77 @@ it.each([
     );
   },
 );
+
+it("keeps the drawer timer running when the item finishes before its overlapping provenance refresh", async () => {
+  const sources = { edges: [], depth_limited: false };
+  stubApi({
+    "GET /api/v1/memory/health": json(200, { engine: "up" }),
+    "GET /api/v1/memory/": json(200, empty),
+    "GET /api/v1/memory/claim-1": json(200, claim),
+    "GET /api/v1/memory/claim-1/provenance": json(200, sources),
+  });
+  const client = openExplorer("/memory/claim-1");
+  await screen.findByText("No sources returned.");
+  let finishItem!: () => void;
+  let finishSources!: () => void;
+  vi.spyOn(memoryApi, "getMemoryItem").mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishItem = () =>
+          resolve(
+            client.getQueryData([
+              "memory",
+              "layla@example.test",
+              "item",
+              "claim-1",
+            ])!,
+          );
+      }),
+  );
+  vi.spyOn(memoryApi, "getProvenance").mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishSources = () =>
+          resolve(
+            client.getQueryData([
+              "memory",
+              "layla@example.test",
+              "provenance",
+              "claim-1",
+              1,
+            ])!,
+          );
+      }),
+  );
+  vi.useFakeTimers();
+  try {
+    void client.invalidateQueries({
+      queryKey: ["memory", "layla@example.test"],
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await act(() => vi.advanceTimersByTimeAsync(9000));
+    await act(async () => {
+      finishItem();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(
+      screen.queryByText("The memory engine is slow to answer."),
+    ).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        "The memory engine is slow to answer.",
+      ),
+    ).toBeInTheDocument();
+    await act(async () => {
+      finishSources();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(
+      screen.queryByText("The memory engine is slow to answer."),
+    ).toBeNull();
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});

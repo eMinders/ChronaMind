@@ -10,6 +10,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as authApi from "@/api/auth";
 import * as memoryApi from "@/api/memory";
 import { memoryItem, memoryView } from "@/api/samples";
 import type { ForgetResult, MemoryView } from "@/api/types";
@@ -159,6 +160,37 @@ afterEach(() => {
 });
 
 describe("Forget slow-engine notice", () => {
+  it("keeps double-submit protection without a slow-engine notice while starting the new chat", async () => {
+    forgetApi();
+    let finishSession!: () => void;
+    const session = new Promise<
+      Awaited<ReturnType<typeof authApi.createSession>>
+    >((resolve) => {
+      finishSession = () => resolve(NEW_SESSION_RESPONSE);
+    });
+    const createSession = vi
+      .spyOn(authApi, "createSession")
+      .mockReturnValueOnce(session);
+    renderForget();
+    await screen.findByTestId("count-known_facts");
+    fireEvent.change(screen.getByLabelText(/Type DELETE to confirm/i), {
+      target: { value: "DELETE" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Erase all memory" }));
+    await waitFor(() => expect(createSession).toHaveBeenCalledOnce());
+    vi.useFakeTimers();
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(10_001));
+      expect(
+        screen.queryByText("The memory engine is slow to answer."),
+      ).toBeNull();
+      expect(screen.getByRole("button", { name: "Erasing…" })).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+      await act(async () => finishSession());
+    }
+  });
+
   it.each(["listMemory", "forgetEverything"] as const)(
     "times a pending %s request and clears on failure",
     async (method) => {

@@ -117,9 +117,7 @@ export function MemoryDrawer({
           See what the memory engine recorded and where it came from.
         </DialogDescription>
         {(item.isFetching || provenance.isFetching) && (
-          <SlowMemoryNotice
-            key={item.isFetching ? "item" : `sources-${depth}`}
-          />
+          <SlowMemoryNotice key={id} />
         )}
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}

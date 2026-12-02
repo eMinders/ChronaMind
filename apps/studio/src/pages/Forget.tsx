@@ -60,8 +60,8 @@ function ForgetScreen({ session }: { session: AuthSession }) {
         </p>
       </header>
 
-      {forget.isPending || memoryQuery.isFetching ? (
-        <SlowMemoryNotice key={forget.isPending ? "erase" : "counts"} />
+      {forget.erasureInFlight || memoryQuery.isFetching ? (
+        <SlowMemoryNotice />
       ) : null}
 
       <Card>
