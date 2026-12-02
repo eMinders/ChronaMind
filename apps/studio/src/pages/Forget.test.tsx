@@ -1,8 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as memoryApi from "@/api/memory";
 import { memoryItem, memoryView } from "@/api/samples";
 import type { ForgetResult, MemoryView } from "@/api/types";
 import { AuthProvider } from "@/auth/AuthProvider";
@@ -148,6 +156,46 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("Forget slow-engine notice", () => {
+  it.each(["listMemory", "forgetEverything"] as const)(
+    "times a pending %s request and clears on failure",
+    async (method) => {
+      forgetApi();
+      let reject!: (error: Error) => void;
+      const pending = new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+      vi.spyOn(memoryApi, method).mockReturnValueOnce(pending);
+      vi.useFakeTimers();
+      try {
+        renderForget();
+        if (method === "forgetEverything") {
+          await act(() => vi.advanceTimersByTimeAsync(1));
+          fireEvent.change(screen.getByLabelText(/Type DELETE to confirm/i), {
+            target: { value: "DELETE" },
+          });
+          fireEvent.click(
+            screen.getByRole("button", { name: "Erase all memory" }),
+          );
+          await act(() => vi.advanceTimersByTimeAsync(1));
+        }
+        const notice = "The memory engine is slow to answer.";
+        await act(() => vi.advanceTimersByTimeAsync(9_998));
+        expect(screen.queryByText(notice)).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(2));
+        expect(screen.getByText(notice)).toBeInTheDocument();
+        await act(async () => {
+          reject(new Error("engine unavailable"));
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(screen.queryByText(notice)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
 
 describe("Forget page before erasure", () => {

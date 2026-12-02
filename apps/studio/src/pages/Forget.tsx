@@ -7,6 +7,7 @@ import { messageFor } from "@/api/errors";
 import { MEMORY_LIST_LIMIT, listMemory } from "@/api/memory";
 import { useAuth, type AuthSession } from "@/auth/context";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -58,6 +59,10 @@ function ForgetScreen({ session }: { session: AuthSession }) {
           sessions.
         </p>
       </header>
+
+      {forget.isPending || memoryQuery.isFetching ? (
+        <SlowMemoryNotice key={forget.isPending ? "erase" : "counts"} />
+      ) : null}
 
       <Card>
         <CardHeader>

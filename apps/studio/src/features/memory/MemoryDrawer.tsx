@@ -6,6 +6,7 @@ import { adjudicate, getMemoryItem, getProvenance } from "@/api/memory";
 import type { MemoryItem } from "@/api/types";
 import { ChannelBadge } from "@/components/ChannelBadge";
 import { LifecycleBadge } from "@/components/LifecycleBadge";
+import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -115,6 +116,11 @@ export function MemoryDrawer({
         <DialogDescription>
           See what the memory engine recorded and where it came from.
         </DialogDescription>
+        {(item.isFetching || provenance.isFetching) && (
+          <SlowMemoryNotice
+            key={item.isFetching ? "item" : `sources-${depth}`}
+          />
+        )}
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
         {missing ? (

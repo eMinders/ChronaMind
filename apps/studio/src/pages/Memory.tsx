@@ -140,7 +140,9 @@ function Explorer({ userKey }: { userKey: string }) {
           </Button>
         ))}
       </div>
-      {query.isFetching && <SlowMemoryNotice key={searching ? term : ""} />}
+      {!id && query.isFetching && (
+        <SlowMemoryNotice key={searching ? term : ""} />
+      )}
       {notice && !id && <p role="status">{notice}</p>}
       <div
         id="memory-results"
