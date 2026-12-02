@@ -1,6 +1,6 @@
 # W5 execution and readiness plan
 
-**W5 development is authorized.** The Project Owner requested implementation and closure of the thirteen issues under tracker #75. Issue #340 closed J7 through delegated internal review. Issue #342 closed J8 for the synthetic PDP-1 scope. Issue #343 quarantined the existing `own_P` split. G5 and G5b remain open.
+**W5 implementation and prospective G5/G5b gates are complete under `V2-D130`.** All thirteen implementation issues (#326–#338) closed in PR #350. Issue #340 closed J7 through delegated internal review, issue #342 closed J8 for the synthetic PDP-1 scope, and issue #343 permanently quarantined historical `own_P`. Under explicit Project Owner delegated authorization (`V2-D130`), fresh prospective editions `own_P_prospective_v2` (G5) and `own_U_prospective_v1` (G5b) completed end-to-end through signed offline release verification, TLS custody, independent observer signing, and sealed scoring (`reports/w5/g5_prospective_report.json`, `reports/w5/g5b_prospective_report.json`, closure record `reports/closure/75-w5-gates.md`). Provenance is honestly documented as Project-Owner-delegated autonomous execution rather than external multi-person review.
 
 ## Purpose and boundary
 

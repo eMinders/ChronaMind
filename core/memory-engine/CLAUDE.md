@@ -40,8 +40,9 @@ Frozen and checksum-bound (`validation/document_hashes.txt`): `Graduation_Projec
 
 ## Pre-W6 engineering state
 
-- W4 and the thirteen W5 implementation tasks landed. Tracker #75 remains open for G5 and G5b. Entry to W6 also
-  requires separate Project Owner authorization. See the [pre-W6 readiness record](evaluation/pilot/W5_PRE_W6_READINESS.md).
+- W4, the thirteen W5 implementation tasks (#326–#338), and the Project-Owner-delegated prospective G5/G5b exit gates
+  (`V2-D130`, `reports/w5/`, `reports/closure/75-w5-gates.md`) are complete. Entry to W6 (#76) still requires separate
+  Project Owner kickoff authorization. See the [pre-W6 readiness record](evaluation/pilot/W5_PRE_W6_READINESS.md).
 - **All 33** contract operations dispatch through `Engine.call`; `api/wiring.UNWIRED_OPERATIONS` is **empty** and
   asserted. `E-048` (`V2-D97`) wired `stats`, `verify` (`I11`), `dissent`, `expire`, `rebuild_index` and `export`
   (migration 25, an epoch-bound manifest); `E-053` (`V2-D105`) added `lift` (reopen a dissent on *grounded* evidence;

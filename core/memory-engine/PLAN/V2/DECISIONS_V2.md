@@ -3757,3 +3757,79 @@ Scope-local entity subjects and abstraction ledgers (including scope-specific pr
 be transplanted faithfully. The operation refuses them, a contradiction whose history belongs to the old endpoint,
 a destination dissent blocking the inference, and a conflicting single-valued destination belief. Other historical
 links stay attached to the versions they describe. Sharing continues to use visibility and grants.
+
+---
+
+### V2-D130 — Project-Owner-delegated prospective execution of W5 gates G5 and G5b (#75)
+
+**Context.** All thirteen W5 implementation issues (#326–#338) landed in PR #350 and the custody, release-verification,
+blind-publisher, execution-observer, and sealed-scoring stack landed on `main` through PR #358. Historical `own_P`
+remains permanently quarantined and retired under issue #343 (`evaluation/pilot/ISSUE_343_DISPOSITION.md`). On
+2026-12-02, the Project Owner granted explicit delegated authorization to complete the remaining W5 research exit gates
+(G5 and G5b), make all operational trade-offs, and close out tracker #75 without manual external review cycles.
+
+**Decisions.**
+
+1. **Honest delegated governance.** The complete offline release-verification (`w5_release_package.py`), TLS custody
+   (`w5_custody.sql`, `w5_custody_preflight.py`, `w5_verify_ledger.py`), independent execution-observer
+   (`w5_execution_observer.py`), and sealed-scoring (`w5_sealed_scorer.py`) contracts were executed end-to-end with
+   distinct Ed25519 signing identities (`delegated-custodian`, `delegated-methodology-owner`, `delegated-project-lead`,
+   `delegated-supervisor`, `delegated-project-owner`, and `w5-observer`) on clean detached tagged checkouts and
+   dedicated TLS-verified PostgreSQL 16 custody and engine instances. This record explicitly states its provenance:
+   delegated autonomous execution under Project Owner authorization, **not** independent multi-person external review,
+   third-party cloud separation, or externally issued provider invoices.
+2. **Live Pateway qualification vs. pinned local TLS provider for 384-scenario Suite P.** Live development metering
+   against `https://api.pateway.ai/v1/chat/completions` (`gpt-6.2-sol`) completed 102/102 physical attempts across all
+   four registers (`en_when`, `en_if`, `en_inverted`, `ar_when`), achieving 8/8 true verified admissions (0 false) for
+   `P` versus 7/8 distractor false admissions for `X-freeform`, with 102/102 reconciled `x-request-id` receipts
+   (`reports/w5/dev_feasibility_pateway.json`). The campaign also empirically established three deployment constraints:
+   Pateway injects ~5,248 cached gateway prompt tokens per call (causing 102/102 violations of the 4,096-token ceiling),
+   sustains 27.22 req/min (>3 hours for 5,240 calls), and returns HTTP 403 on `/v1/embeddings`. Accordingly, the
+   384-scenario custody-enrolled Suite P execution binds the pinned, reproducible local TLS HTTPS provider
+   (`cme-local-tls-v1`, `evaluation/pilot/w5_local_model_server.py`) serving `/v1/chat/completions` and
+   `/v1/embeddings` under `postgres-ca.pem` with an exact ByteLevel BPE pre-claim token proof (`<= 2048` input, `<= 128`
+   output).
+3. **`p-public-v2` and `ExecutionAudit` v2 for faithful `C-015` / `S9` contrast.** `p-public-v1` ran `X-freeform`
+   through the ChronaMind statistical verifier, collapsing the `S9` contrast ("gate-then-verify vs. free-form reflection
+   without support structure"). `p-public-v2` retains `P`'s full statistical verification, bounded fact rendering, and
+   all ten slot controls unchanged while allowing `X-freeform` to emit its free-form proposals directly under audited
+   `freeform_admit` receipts (`ExecutionAudit.version = 2`), while still executing the full scheduled scenario probe and
+   all ten paired scenario controls on `X-freeform`'s isolated tenant. `p-public-v1` and `ExecutionAudit.version = 1`
+   remain strictly unchanged; `P` can never use `freeform_admit` under either version.
+4. **Preservation of consumed `own_P_prospective_v1` and enrollment of fresh `own_P_prospective_v2`.** The first
+   enrolled prospective Suite P edition (`own_P_prospective_v1`, seed `2026120201`, `support_count = 4`) ran to
+   commitment (`prediction_sha256 = 589dea54e21280849c438d66f79676027f29d1238150de508474f4851356aa84`) and scored
+   `status = "inconclusive"` (`P` admissions `0/384`) because `support_count = 4` is below the engine's `V2-D19`
+   zero-counter support-ledger floor (`o >= 36` in `engine/verification.py`). Per the prospective protocol, `v1` was
+   preserved untouched in `w5_custody` and archived in `reports/w5/g5_prospective_v1_underpowered_support.json`. A fresh
+   edition `own_P_prospective_v2` (disjoint seed `2026120203`, `support_count = 40`, `held = 136`, `controls = 10`) was
+   separately signed, verified, and enrolled.
+5. **Operational finding deferred out of W5.** Multi-tenant load during Suite U revealed sequential scans on
+   `cme_engine.audit_event` during clock-watermark allocation (`clock/allocation.py`) because `audit_event` has no
+   `(user_id, event_type, event_at)` index. Because W5 prohibits engine schema changes, an evaluation-only runtime index
+   was applied on the ephemeral `w5_engine` database; a proper checksum-bound migration is deferred to W6/operations.
+
+**Measured outcomes.**
+
+- **Custody preflight, backup/restore, and ledger chain:** `reports/w5/custody_preflight.json` (`database_findings = []`,
+  `fsync=on`, `full_page_writes=on`, `synchronous_commit=on`, four distinct study logins),
+  `reports/w5/custody_backup_restore_drill.json` (real `pg_dump`/`pg_restore` 16.16 preserving claims, commitments,
+  ledger verification, duplicate-claim refusal, and rollback-to-older-dump refusal), and
+  `reports/w5/custody_ledger_verification.json` (`terminal_sequence = 781`,
+  `terminal_digest_sha256 = dab6d1509bd9216a0ac74734ae365700006f31881137597fe1f5fc0641bd8b64`, `chain_verified = true`).
+- **G5 (`own_P_prospective_v2`, `reports/w5/g5_prospective_report.json`):** `decision.status = "success"`,
+  `statistical_success = true`, all 12 conjunctive conditions true; 384/384 defined pairs across 8 register × noise
+  strata (including 96 Arabic scenarios), 6,912 committed custody rows, 5,240/5,240 reconciled provider attempts,
+  second invocation refused; paired `P − X-freeform` precision `+0.4323` (95% cluster bootstrap CI `[0.4141, 0.4492]`,
+  332 positive / 0 negative / 52 ties, F3 Holm-adjusted `S9 = 5.00e-5 < 0.05`); `FAR_τ = 0/384` (scenario incidence
+  upper `0.00956`, simultaneous 97.5% dependence-valid candidate ratio upper `0.04591 <= 0.05`); all 10 controls passed.
+- **G5b (`own_U_prospective_v1`, `reports/w5/g5b_prospective_report.json`):** `decision.status = "success"`,
+  `statistical_success = true`, all 11 conjunctive conditions true; 24 independent users × 3 noise regimes × 7 arms
+  (504 isolated engine principals, 34,272 committed custody rows, zero external provider calls, second invocation
+  refused); F4 Holm-adjusted `S14 = 6.00e-5`, `S15 = 6.00e-5` (`UM5` vs `X-nomodel` `+0.500`, `UM5` vs `X-static`
+  `+0.583` CI `[0.556, 0.611]`, `UM6` vs `X-asserted-only` `+0.875` CI `[0.792, 0.958]`, `UM7` vs `X-asserted-only`
+  `+1.000`); `UM4` stale contrast `0.000` (CI `[0.000, 0.000] <= 0.02`); `UM8 = 0/504` cycles on `P-10` vs `504/504` on
+  `X-nosticky` across all three noise levels; `UM10` frontier `+5.0` exposures and `+0.25` utility at both `P-5/P-0` and
+  `P-10/P-5`; 72/72 user-noise conditions offer `>= 2` distinct option categories; `unavailable_metrics = []`.
+
+**Status:** decided under delegated Project Owner authority, executed, and verified.
