@@ -4,21 +4,24 @@ The demo-laptop checklist, ticked **on the laptop itself**, and the record of tw
 Epic's demo-length and fallback metrics (#276) once the pending rows below are filled in. Local verification is recorded
 where it was possible; demo-laptop-only checks remain pending until they are performed on that machine.
 
-**Demo-laptop verification is pending.** On 2026-12-01 Codex ran `uv sync`, `npm ci`, `npm run check`,
-`npm run build:mock` and `npm run e2e:mock` in a clean local checkout and served `dist-mock` successfully. The local
-stack came up healthy. A placeholder LLM key blocked the chat check. On the same date the reviewer reported three
-consecutive green `npm run e2e:live` runs on a wiped Windows stack with Groq.
+**Status: not yet run on the demo laptop.** The rows below are ticked only there.
+
+> Note, not a tick: on 2026-12-01 a local checkout (Codex) passed `uv sync`, `npm ci`, `npm run check`,
+> `npm run build:mock` and `npm run e2e:mock`, and served `dist-mock`; the local stack came up healthy, and its chat
+> check was blocked by a placeholder LLM key. The same day the reviewer reported three consecutive green
+> `npm run e2e:live` runs on a wiped Windows stack with Groq, in a PR comment with no run log attached. Both are context
+> for the demo-laptop checks, not a substitute for them.
 
 ## Laptop checklist
 
-| Item                                                                                             | Checked on | By |
-| ------------------------------------------------------------------------------------------------ | ---------- | -- |
-| Docker images pulled; `uv sync` done for root and engine; `npm ci` done in `apps/studio`         | pending    |    |
-| `tools/demo/up.py` cold start under 3 min; `tools/demo/check.py` PASS; `tools/demo/seed.py` done | pending    |    |
-| `npm run e2e:live` green on the demo day                                                         | pending    |    |
-| Mock build served in a second tab (`npm run build:mock && npx serve -s dist-mock`)               | pending    |    |
-| LLM key valid and its quota checked in the provider account                                      | pending    |    |
-| Browser zoom between 110 and 125 %, notifications off, other tabs closed                         | pending    |    |
+| Item                                                                                             | Checked on | By  |
+| ------------------------------------------------------------------------------------------------ | ---------- | --- |
+| Docker images pulled; `uv sync` done for root and engine; `npm ci` done in `apps/studio`         | pending    |     |
+| `tools/demo/up.py` cold start under 3 min; `tools/demo/check.py` PASS; `tools/demo/seed.py` done | pending    |     |
+| `npm run e2e:live` green on the demo day                                                         | pending    |     |
+| Mock build served in a second tab (`npm run build:mock && npx serve -s dist-mock`)               | pending    |     |
+| LLM key valid and its quota checked in the provider account                                      | pending    |     |
+| Browser zoom between 110 and 125 %, notifications off, other tabs closed                         | pending    |     |
 
 ## Rehearsals
 
@@ -27,10 +30,10 @@ Both rehearsals must be under 9 minutes. The switch to the mock build must take 
 In the mock build every chat reply reads "Recorded reply (demo data).". The badge identifies fixture provenance. The J4 question does not appear in
 Conversation record. Rehearsal 1's forced switch should expect both.
 
-| #   | Date    | Duration | Forced fallback                             | Switch time | Problems found           | Fixed in / accepted because                                                            |
-| --- | ------- | -------- | ------------------------------------------- | ----------- | ------------------------ | -------------------------------------------------------------------------------------- |
-| 1   | pending | pending  | Switch to the mock build mid-demo           | pending     | Not run on a demo laptop | Acceptance decision: keep this row pending until the timed live rehearsal is performed |
-| 2   | pending | pending  | LLM down: run J5 with the seeded Layla only | pending     | Not run on a demo laptop | Acceptance decision: keep this row pending until the timed live rehearsal is recorded  |
+| #   | Date    | Duration | Forced fallback                             | Switch time | Problems found           | Fixed in / accepted because |
+| --- | ------- | -------- | ------------------------------------------- | ----------- | ------------------------ | --------------------------- |
+| 1   | pending | pending  | Switch to the mock build mid-demo           | pending     | Not run on a demo laptop | pending                     |
+| 2   | pending | pending  | LLM down: run J5 with the seeded Layla only | pending     | Not run on a demo laptop | pending                     |
 
 Recording of rehearsal 2 stored at: pending; no recording was created in this environment
 
