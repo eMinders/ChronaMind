@@ -46,7 +46,11 @@ function KindVerification({
   kind: MemoryKind;
   verification: string;
 }) {
-  const label = VERIFICATION_LABEL[verification];
+  // hasOwn, not `in` or `[]`: verification is an API string, and a prototype
+  // key such as "constructor" must resolve to no label, not to a function.
+  const label = Object.hasOwn(VERIFICATION_LABEL, verification)
+    ? VERIFICATION_LABEL[verification]
+    : undefined;
   return (
     <span className="text-sm">
       {KIND_LABEL[kind]}

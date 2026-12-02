@@ -152,6 +152,8 @@ it.each([
   ["unverified", "Unverified"],
   ["verified", "Verified"],
   ["refuted", "Refuted"],
+  // An Object.prototype key: must stay label-less, not render a function.
+  ["constructor", null],
 ])(
   "the drawer shows a claim's verification '%s' in words, not raw",
   async (verification, label) => {
@@ -172,7 +174,8 @@ it.each([
     if (label) {
       expect(within(dialog).getByText(`Claim · ${label}`)).toBeInTheDocument();
     } else {
-      // "none" means no verification record: the drawer shows the kind only.
+      // "none" (no verification record) and unrecognised values: the drawer
+      // shows the kind only.
       expect(within(dialog).getByText("Claim")).toBeInTheDocument();
     }
     expect(within(dialog).queryByText(/claim · /)).not.toBeInTheDocument();
