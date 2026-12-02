@@ -28,6 +28,7 @@ def plan(root: Path) -> ModelPlan:
         embedding_model="embedding-immutable",
         temperature=0,
         seed=4,
+        chat_framing="two-unnamed-messages-3-plus-3-v1",
         tokenizer_sha256=sha256(raw).hexdigest(),
         max_output_tokens=10,
         max_input_tokens_per_attempt=20,
@@ -153,13 +154,15 @@ def test_blind_projection_and_matched_windows(alteration) -> None:
             PublicPatterns.model_validate_json(raw)
 
 
-@pytest.mark.parametrize("dimension", ("none", "discovery", "passage", "support", "held", "controls"))
+@pytest.mark.parametrize("dimension", ("none", "discovery", "passage", "escaping", "support", "held", "controls"))
 def test_public_schedule_refuses_oversized_slices(dimension) -> None:
     case = invented_case()
     if dimension == "discovery":
         case["discovery"].append(dict(case["discovery"][0], key="extra"))
     elif dimension == "passage":
         case["discovery"][1]["text"] = "longer X" * 8
+    elif dimension == "escaping":
+        case["discovery"][1]["text"] = "\u0001" * 8
     elif dimension == "support":
         case["probe"]["support"].append(dict(case["probe"]["support"][-1], key="extra"))
     elif dimension in ("held", "controls"):
@@ -172,6 +175,7 @@ def test_public_schedule_refuses_oversized_slices(dimension) -> None:
     schedule = PatternSchedule(
         discovery_passages=2,
         proposal_groups=1,
+        escaped_bytes_per_discovery_passage=40,
         tokens_per_discovery_passage=32,
         support_passages=2,
         held_passages=3,

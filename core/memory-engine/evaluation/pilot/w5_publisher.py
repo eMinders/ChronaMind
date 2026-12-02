@@ -35,6 +35,7 @@ from evaluation.harness.models import Record
 from evaluation.harness.paths import reject_links
 from evaluation.pilot.custody import PartitionBinding, run_publisher
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
+from evaluation.pilot.w5_input_bounds import request_bounds
 from evaluation.pilot.w5_p_provider import MeteredModel, ModelPlan
 from evaluation.pilot.w5_pattern_publisher import (
     P_ARMS,
@@ -146,6 +147,25 @@ class PatternConfig(CommonConfig):
         ):
             raise ValueError("discovery_embedding_exceeds_input_cap")
         return self
+
+    def verified_tokenizer(self, trust: Path) -> Tokenizer:
+        tokenizer = self.model.tokenizer(trust)
+        bounds = request_bounds(
+            tokenizer,
+            passages=self.schedule.discovery_passages,
+            tokens_per_passage=self.schedule.tokens_per_discovery_passage,
+            escaped_bytes_per_passage=self.schedule.escaped_bytes_per_discovery_passage,
+            output_cap=self.model.max_output_tokens,
+            proposal_prompt=self.model.proposal_prompt,
+            freeform_prompt=self.model.freeform_prompt,
+            score_prompt=self.model.score_prompt,
+        )
+        if (
+            max(bounds.embedding, bounds.proposal, bounds.freeform, bounds.score)
+            > self.model.max_input_tokens_per_attempt
+        ):
+            raise ValueError("serialized_p_request_exceeds_input_cap")
+        return tokenizer
 
 
 class JointConfig(Record):
@@ -452,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
             enrollment.sealed_sha256,
         )
         if isinstance(config, PatternConfig):
-            tokenizer = config.model.tokenizer(root)
+            tokenizer = config.verified_tokenizer(root)
             token = os.environ["W5_PROVIDER_TOKEN"]
             if not token:
                 raise ValueError("provider_token_required")
@@ -503,6 +523,9 @@ def main(argv: list[str] | None = None) -> int:
                 "invalid_confirmation_or_window",
                 "publisher_envelope_mismatch",
                 "custody_digest_mismatch",
+                "serialized_p_request_exceeds_input_cap",
+                "unsupported_p_input_tokenizer",
+                "unsupported_p_byte_vocabulary",
             )
         ):
             reason = str(exc.args[0])

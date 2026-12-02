@@ -86,6 +86,7 @@ async def test_signed_grid_shape_real_arms_and_admission_controls(
         schedule=dict(
             discovery_passages=6 if full else 2,
             proposal_groups=4 if full else 1,
+            escaped_bytes_per_discovery_passage=128,
             tokens_per_discovery_passage=16,
             support_passages=48,
             held_passages=160,
@@ -99,6 +100,7 @@ async def test_signed_grid_shape_real_arms_and_admission_controls(
             embedding_url=embeddings,
             completion_model="chat-r1",
             embedding_model="embed-r1",
+            chat_framing="two-unnamed-messages-3-plus-3-v1",
             tokenizer_sha256="c" * 64,
             temperature=0,
             seed=12,

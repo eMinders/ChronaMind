@@ -21,6 +21,7 @@ from custom_memory_engine.engine.statistics import ArtifactStats
 from custom_memory_engine.soundness.admission import TAIL_PROBABILITY, cp_upper
 from custom_memory_engine.soundness.blocks import block_history, week_fingerprint
 from evaluation.harness.models import Record
+from evaluation.pilot.w5_input_bounds import escaped_content_bytes
 from evaluation.pilot.w5_public_personalization import ingest
 from evaluation.pilot.w5_user_publisher import Event, Key
 
@@ -103,6 +104,7 @@ class PatternSchedule(Record):
 
     discovery_passages: int = Field(ge=2, le=32)
     proposal_groups: int = Field(ge=1, le=4)
+    escaped_bytes_per_discovery_passage: int = Field(gt=0, le=6 * 8192)
     tokens_per_discovery_passage: int = Field(gt=0, le=4096)
     support_passages: int = Field(ge=2, le=256)
     held_passages: int = Field(ge=3, le=256)
@@ -129,7 +131,9 @@ class PatternSchedule(Record):
 
     def validate_case(self, case: Scenario, tokens: Callable[[str], int]) -> None:
         if len(case.discovery) > self.discovery_passages or any(
-            tokens(e.text) > self.tokens_per_discovery_passage for e in case.discovery
+            tokens(e.text) > self.tokens_per_discovery_passage
+            or escaped_content_bytes(e.text) > self.escaped_bytes_per_discovery_passage
+            for e in case.discovery
         ):
             raise ValueError("public_discovery_exceeds_signed_schedule")
         for trial in (case, case.probe):

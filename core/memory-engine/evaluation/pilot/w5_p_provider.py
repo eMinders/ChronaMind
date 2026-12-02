@@ -14,6 +14,7 @@ from tokenizers import Tokenizer
 from chronamind_cognition.candidates import Predicate, Score
 from evaluation.harness.config import canonical_json
 from evaluation.harness.models import Record
+from evaluation.pilot.w5_input_bounds import chat_overhead, proposal_payload, score_payload
 
 
 class ProviderBudget(Record):
@@ -28,6 +29,7 @@ class ModelPlan(Record):
     embedding_url: str
     completion_model: str = Field(min_length=1)
     embedding_model: str = Field(min_length=1)
+    chat_framing: Literal["two-unnamed-messages-3-plus-3-v1"]
     tokenizer_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     temperature: Literal[0]
     seed: int = Field(ge=0)
@@ -106,6 +108,8 @@ class MeteredModel:
         reserve_out = 0 if embedding else plan.max_output_tokens
         tariff = plan.embedding_usd_per_million if embedding else plan.input_usd_per_million
         estimate = sum(len(self.tokenizer.encode(s).ids) for s in texts)
+        if not embedding:
+            estimate += chat_overhead(self.tokenizer)
 
         def price(i: int, o: int) -> Decimal:
             return (i * tariff + o * plan.output_usd_per_million) / 1_000_000
@@ -133,6 +137,7 @@ class MeteredModel:
                 input_tokens=reserve_in,
                 output_tokens=reserve_out,
                 cost_usd=str(price(reserve_in, reserve_out)),
+                estimated_input_tokens=estimate,
                 request_sha256=sha256(canonical_json(data)).hexdigest(),
             )
         )
@@ -222,15 +227,15 @@ class MeteredModel:
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
         return Answer.model_validate_json(
-            await self.ask("propose", self.plan.proposal_prompt, {"passages": passages})
+            await self.ask("propose", self.plan.proposal_prompt, proposal_payload(passages))
         ).predicate
 
     async def predict(self, passages: tuple[str, ...]) -> Predicate | None:
         return Answer.model_validate_json(
-            await self.ask("predict", self.plan.freeform_prompt, {"passages": passages})
+            await self.ask("predict", self.plan.freeform_prompt, proposal_payload(passages))
         ).predicate
 
     async def score(self, predicate: Predicate, passage: str) -> Score:
         return Score.model_validate_json(
-            await self.ask("score", self.plan.score_prompt, dict(predicate=predicate.model_dump(), passage=passage))
+            await self.ask("score", self.plan.score_prompt, score_payload(predicate.model_dump(), passage))
         )

@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import ValidationError
+from tokenizers import Tokenizer
+from tokenizers.pre_tokenizers import Whitespace
 
 from evaluation.harness.config import canonical_json
 from evaluation.pilot import w5_publisher as publisher
@@ -184,11 +186,14 @@ async def test_engine_call_budget_counts_failures_and_refuses_another_principal(
                 "missing_schedule",
                 "group_limit",
                 "attempt_ceiling",
+                "serialized_score",
             )
         ),
     ],
 )
-def test_publisher_validates_schedule_from_the_signed_revision(tmp_path, selected, defect, monkeypatch) -> None:
+def test_publisher_validates_schedule_from_the_signed_revision(
+    tmp_path, selected, defect, monkeypatch, capsys
+) -> None:
     metadata, trust, payload = _package(tmp_path)
     repo = tmp_path / "repo"
     signed = ReleaseMetadata.model_validate_json(metadata.read_bytes())
@@ -220,6 +225,7 @@ def test_publisher_validates_schedule_from_the_signed_revision(tmp_path, selecte
             schedule=publisher.PatternSchedule(
                 discovery_passages=2,
                 proposal_groups=1,
+                escaped_bytes_per_discovery_passage=64,
                 tokens_per_discovery_passage=5,
                 support_passages=48,
                 held_passages=160,
@@ -249,6 +255,19 @@ def test_publisher_validates_schedule_from_the_signed_revision(tmp_path, selecte
             p["schedule"]["discovery_passages"] = 4
         elif defect == "attempt_ceiling":
             budget["calls"] = 33
+        elif defect == "serialized_score":
+            p["schedule"].update(escaped_bytes_per_discovery_passage=12, tokens_per_discovery_passage=2)
+            tokenizer = Tokenizer.from_file(str(trust / "p-tokenizer.json"))
+            tokenizer.pre_tokenizer = Whitespace()
+            contents = tokenizer.to_str().encode()
+            (trust / "p-tokenizer.json").write_bytes(contents)
+            p["model"].update(
+                tokenizer_sha256=sha256(contents).hexdigest(),
+                score_prompt=" ".join(["review"] * 38),
+                max_input_tokens_per_attempt=64,
+                max_output_tokens=32,
+            )
+            budget.update(calls=4, input_tokens=256, output_tokens=96)
         else:
             budget[defect] = {"calls": 2, "input_tokens": 79, "output_tokens": 29, "cost_usd": "0.000001"}[defect]
         raw = canonical_json(document)
@@ -285,8 +304,15 @@ def test_publisher_validates_schedule_from_the_signed_revision(tmp_path, selecte
         # Real signature and config verification, with only the fixture checkout location redirected.
         monkeypatch.setattr(publisher, "__file__", str(repo / "core/memory-engine/evaluation/pilot/w5_publisher.py"))
         monkeypatch.setenv("W5_PUBLISHER_TRUST_ROOT", str(trust))
-        with pytest.raises(ValueError):
-            publisher.load_config(metadata, trust, repo, verified)
+        monkeypatch.setenv("W5_ENGINE_PASSWORD", "invented")
+        if defect == "serialized_score":
+            parsed = publisher.load_config(metadata, trust, repo, verified)
+            assert isinstance(parsed, publisher.PatternConfig)
+            with pytest.raises(ValueError, match="serialized_p_request_exceeds_input_cap"):
+                parsed.verified_tokenizer(trust)
+        else:
+            with pytest.raises(ValueError):
+                publisher.load_config(metadata, trust, repo, verified)
         connect = Mock()
         claim = Mock()
         monkeypatch.setattr(publisher.psycopg, "connect", connect)
@@ -295,6 +321,8 @@ def test_publisher_validates_schedule_from_the_signed_revision(tmp_path, selecte
             publisher.main([str(metadata), "--suite", "P", "--edition", cfg.edition, "--confirm-package", digest])
         connect.assert_not_called()
         claim.assert_not_called()
+        if defect == "serialized_score":
+            assert "config_binding, serialized_p_request_exceeds_input_cap" in capsys.readouterr().err
         assert not (tmp_path / f"{digest}-P").exists()
         return
     assert publisher.load_config(metadata, trust, repo, verified) == cfg
