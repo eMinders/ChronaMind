@@ -19,7 +19,8 @@ _FUNCTIONS = {
     },
     "scorer": {"w5_pilot.read_scoring_input(text,text,text,text)"},
 }
-_TABLES = {"access_ledger", "edition", "slot", "attempt", "prediction", "commitment"}
+_RELATIONS = {name: ("r", "p") for name in ("access_ledger", "edition", "slot", "attempt", "prediction", "commitment")}
+_RELATIONS["scoring_input"] = ("v", "p")
 _EXTERNAL = [
     "independent human custody, host identities and credential exclusivity",
     "protected host, IAM, provider and PostgreSQL logs reconciled to an independently retained ledger checkpoint",
@@ -60,11 +61,9 @@ def measure(conn: psycopg.Connection, publishers: list[str], scorers: list[str])
             failures.append("missing_durability_settings")
         relations = cur.execute(
             "SELECT relname, relkind, relpersistence FROM pg_class "
-            "WHERE relnamespace = 'w5_pilot'::regnamespace AND relkind IN ('r','v','p','m','f') ORDER BY relname"
+            "WHERE relnamespace = 'w5_pilot'::regnamespace AND relkind IN ('r','v','p','m','f','S') ORDER BY relname"
         ).fetchall()
-        if {
-            r["relname"] for r in relations if (r["relkind"], r["relpersistence"]) == ("r", "p")
-        } != _TABLES or not any(r["relname"] == "scoring_input" and r["relkind"] == "v" for r in relations):
+        if {r["relname"]: (r["relkind"], r["relpersistence"]) for r in relations} != _RELATIONS:
             failures.append("custody_relation_inventory")
         for kind, logins in (("publisher", publishers), ("scorer", scorers)):
             for login in logins:
