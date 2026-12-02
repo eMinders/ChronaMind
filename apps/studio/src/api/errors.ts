@@ -28,7 +28,29 @@ const MESSAGES: Record<string, string> = {
  */
 const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
+/**
+ * True for a 502/503/504 whose body carried no API error code (the client's
+ * own `http_<status>` code): the app, or a proxy in front of it, is down —
+ * even if the proxy put its own sentence in the body. `messageFor` and the
+ * chat page both use this one definition of an outage.
+ */
+export function isGatewayOutage(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    GATEWAY_STATUSES.has(error.status) &&
+    error.code === `http_${error.status}`
+  );
+}
+
 export const SESSION_EXPIRED_MESSAGE = "Session expired. Please sign in again.";
+
+/**
+ * Shown in the chat page when the server answers a send with a 5xx and a raw
+ * sentence (e.g. "failed to get llm response after trying all models: …").
+ * The raw text is kept for the logs, not for the user.
+ */
+export const CHAT_REPLY_FAILED_MESSAGE =
+  "The assistant couldn't answer right now. Try again.";
 
 /** The message to show for any error thrown by the API functions. */
 export function messageFor(error: unknown): string {
@@ -41,12 +63,7 @@ export function messageFor(error: unknown): string {
   if (error.code in MESSAGES) {
     return MESSAGES[error.code];
   }
-  // The client's own `http_<status>` code means the body carried no API error
-  // code, so a bare gateway status is an outage, not an app answer.
-  if (
-    GATEWAY_STATUSES.has(error.status) &&
-    error.code === `http_${error.status}`
-  ) {
+  if (isGatewayOutage(error)) {
     return MESSAGES.network;
   }
   if (error.status === 401) {

@@ -171,10 +171,70 @@ describe("Chat", () => {
     await user.type(screen.getByLabelText("Message"), "Where do I live?");
     await user.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(await screen.findByText("llm call timed out")).toBeInTheDocument();
+    // A 5xx from the chat route is shown as a plain sentence, not the
+    // server's raw text (the old behaviour showed "llm call timed out").
+    expect(
+      await screen.findByText(
+        "The assistant couldn't answer right now. Try again.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Message")).toHaveValue("Where do I live?");
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
+
+  it("a 5xx reply failure shows a plain sentence, not the server's raw text", async () => {
+    chatApi({
+      "POST /api/v1/chatbot/chat": json(500, {
+        detail:
+          "failed to get llm response after trying all models: groq answered 429",
+      }),
+    });
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Message"), "Where do I live?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(
+      await screen.findByText(
+        "The assistant couldn't answer right now. Try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/failed to get llm response/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("Where do I live?");
+  });
+
+  it.each([
+    [502, null],
+    [503, null],
+    [502, { detail: "Bad Gateway" }],
+  ])(
+    "a bare %i on send still says the server can't be reached, not an assistant sentence",
+    async (status, body) => {
+      chatApi({
+        "POST /api/v1/chatbot/chat": json(status, body),
+      });
+      renderChat();
+      await screen.findByText("Noted, Berlin.");
+      const user = userEvent.setup();
+
+      await user.type(screen.getByLabelText("Message"), "Where do I live?");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+
+      expect(
+        await screen.findByText("Can't reach the server. Is the app running?"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "The assistant couldn't answer right now. Try again.",
+        ),
+      ).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("The memory panel", () => {
