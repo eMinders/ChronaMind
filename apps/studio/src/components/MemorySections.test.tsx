@@ -170,6 +170,37 @@ describe("MemorySections", () => {
     ).toBeInTheDocument();
   });
 
+  it("never shows a channel badge on a conversation turn, so a turn cannot read as a fact", () => {
+    const view: MemoryView = memoryView({
+      known_facts: [makeItem({ id: "fact-1", content: "Lives in Paris" })],
+      conversation: [
+        makeItem({
+          id: "turn-1",
+          kind: "episode",
+          channel: "facts",
+          lifecycle: "observed",
+          content: "I moved to Paris last week",
+        }),
+      ],
+    });
+
+    render(<MemorySections view={view} onOpen={vi.fn()} />);
+
+    // Control: a real fact in Known facts still carries the Facts badge.
+    const knownFacts = screen.getByRole("region", { name: "Known facts" });
+    expect(within(knownFacts).getByText("Facts")).toBeInTheDocument();
+
+    // The turn keeps its lifecycle badge but gets no channel badge at all:
+    // its facts-channel membership would otherwise render as a green
+    // "Facts" badge next to the verbatim text.
+    const record = screen.getByTestId("conversation-record");
+    expect(
+      within(record).getByText("I moved to Paris last week"),
+    ).toBeInTheDocument();
+    expect(within(record).getByText("Observed")).toBeInTheDocument();
+    expect(within(record).queryByText("Facts")).not.toBeInTheDocument();
+  });
+
   it("filters out episode items mistakenly passed in known_facts or other non-conversation sections", () => {
     const view: MemoryView = memoryView({
       known_facts: [

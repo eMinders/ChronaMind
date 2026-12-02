@@ -3,8 +3,9 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import { messageFor } from "@/api/errors";
 import { adjudicate, getMemoryItem, getProvenance } from "@/api/memory";
-import type { MemoryItem } from "@/api/types";
+import type { MemoryItem, MemoryKind } from "@/api/types";
 import { ChannelBadge } from "@/components/ChannelBadge";
+import { showsChannelBadge } from "@/components/memoryItemDisplay";
 import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,46 @@ import {
 
 export type Decision = "confirm" | "deny";
 const MAX_DEPTH = 8;
+
+/** The drawer's wording for an item's kind (the API's values are machine names). */
+const KIND_LABEL: Record<MemoryKind, string> = {
+  episode: "Conversation",
+  claim: "Claim",
+  procedure: "Procedure",
+  abstraction: "Abstraction",
+};
+
+/**
+ * The drawer's wording for a recorded verification state. "none" (the only
+ * value a grounded item carries) and anything unrecognised get no label: the
+ * drawer shows the kind alone rather than a machine value.
+ */
+const VERIFICATION_LABEL: Record<string, string | undefined> = {
+  unverified: "Unverified",
+  verified: "Verified",
+  refuted: "Refuted",
+};
+
+/** The item's kind and, when a verification is recorded, its state — in words. */
+function KindVerification({
+  kind,
+  verification,
+}: {
+  kind: MemoryKind;
+  verification: string;
+}) {
+  // hasOwn, not `in` or `[]`: verification is an API string, and a prototype
+  // key such as "constructor" must resolve to no label, not to a function.
+  const label = Object.hasOwn(VERIFICATION_LABEL, verification)
+    ? VERIFICATION_LABEL[verification]
+    : undefined;
+  return (
+    <span className="text-sm">
+      {KIND_LABEL[kind]}
+      {label ? ` · ${label}` : null}
+    </span>
+  );
+}
 
 interface Props {
   id: string;
@@ -135,11 +176,14 @@ export function MemoryDrawer({
         ) : current ? (
           <>
             <div className="flex flex-wrap gap-2">
-              <ChannelBadge channel={current.channel} />
+              {showsChannelBadge(current) ? (
+                <ChannelBadge channel={current.channel} />
+              ) : null}
               <LifecycleBadge lifecycle={current.lifecycle} />
-              <span className="text-sm">
-                {current.kind} · {current.verification}
-              </span>
+              <KindVerification
+                kind={current.kind}
+                verification={current.verification}
+              />
             </div>
             <p dir="auto" className="whitespace-pre-wrap break-words">
               {current.content}

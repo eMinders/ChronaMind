@@ -12,8 +12,11 @@ export interface AuthSession {
 
 export interface AuthContextValue {
   auth: AuthSession | null;
-  /** Why the last session ended: `"expired"` after a 401, else `null`. */
-  signedOutReason: "expired" | null;
+  /**
+   * Why the last session ended: `"expired"` after a 401, `"signout"` after a
+   * deliberate sign-out, else `null` (no session, e.g. a fresh visit).
+   */
+  signedOutReason: "expired" | "signout" | null;
   signIn(email: string, password: string): Promise<void>;
   register(email: string, password: string, username?: string): Promise<void>;
   /** Starts a fresh chat session for the signed-in user (used after "Forget me"). */
