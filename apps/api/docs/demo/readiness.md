@@ -4,21 +4,21 @@ The demo-laptop checklist, ticked **on the laptop itself**, and the record of tw
 Epic's demo-length and fallback metrics (#276) once the pending rows below are filled in. Local verification is recorded
 where it was possible; demo-laptop-only checks remain pending until they are performed on that machine.
 
-**Status: locally verified on 2026-12-01 by Codex.** `uv sync`, `npm ci`, `npm run check`, `npm run build:mock` and
-`npm run e2e:mock` passed from a clean checkout. The live-stack checklist and rehearsals require a demo laptop and a
-valid LLM credential, which were unavailable in this verification environment. Those rows are recorded explicitly as
-pending instead of presenting local mock results as live evidence.
+**Demo-laptop verification is pending.** On 2026-12-01 Codex ran `uv sync`, `npm ci`, `npm run check`,
+`npm run build:mock` and `npm run e2e:mock` in a clean local checkout and served `dist-mock` successfully. The local
+stack came up healthy. A placeholder LLM key blocked the chat check. On the same date the reviewer reported three
+consecutive green `npm run e2e:live` runs on a wiped Windows stack with Groq.
 
 ## Laptop checklist
 
-| Item                                                                                             | Checked on | By                                                                                    |
-| ------------------------------------------------------------------------------------------------ | ---------- | ------------------------------------------------------------------------------------- |
-| Docker images pulled; `uv sync` done for root and engine; `npm ci` done in `apps/studio`         | 2026-12-01 | Codex, local checkout                                                                 |
-| `tools/demo/up.py` cold start under 3 min; `tools/demo/check.py` PASS; `tools/demo/seed.py` done | 2026-12-01 | Codex, local checkout: stack health passed; chat check blocked by placeholder LLM key |
-| `npm run e2e:live` green on the demo day                                                         | pending    | Demo-laptop operator: live LLM credential required                                    |
-| Mock build served in a second tab (`npm run build:mock && npx serve -s dist-mock`)               | 2026-12-01 | Codex, local checkout: build passed and `dist-mock` served successfully               |
-| LLM key valid and its quota checked                                                              | pending    | Demo-laptop operator: credential and provider account required                        |
-| Browser zoom between 110 and 125 %, notifications off, other tabs closed                         | pending    | Demo-laptop operator: interactive display check required                              |
+| Item                                                                                             | Checked on | By |
+| ------------------------------------------------------------------------------------------------ | ---------- | -- |
+| Docker images pulled; `uv sync` done for root and engine; `npm ci` done in `apps/studio`         | pending    |    |
+| `tools/demo/up.py` cold start under 3 min; `tools/demo/check.py` PASS; `tools/demo/seed.py` done | pending    |    |
+| `npm run e2e:live` green on the demo day                                                         | pending    |    |
+| Mock build served in a second tab (`npm run build:mock && npx serve -s dist-mock`)               | pending    |    |
+| LLM key valid and its quota checked in the provider account                                      | pending    |    |
+| Browser zoom between 110 and 125 %, notifications off, other tabs closed                         | pending    |    |
 
 ## Rehearsals
 

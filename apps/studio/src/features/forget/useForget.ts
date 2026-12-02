@@ -12,6 +12,7 @@ export function useConfirmWord() {
 export function useForget(userKey: string, onResetConfirm?: () => void) {
   const queryClient = useQueryClient();
   const { newChatSession } = useAuth();
+  const [erasureInFlight, setErasureInFlight] = useState(false);
   const [sessionError, setSessionError] = useState<unknown>(null);
 
   const startFreshSession = useCallback(async () => {
@@ -24,7 +25,14 @@ export function useForget(userKey: string, onResetConfirm?: () => void) {
   }, [newChatSession]);
 
   const mutation = useMutation({
-    mutationFn: () => forgetEverything(),
+    mutationFn: async () => {
+      setErasureInFlight(true);
+      try {
+        return await forgetEverything();
+      } finally {
+        setErasureInFlight(false);
+      }
+    },
     onMutate: () => {
       setSessionError(null);
     },
@@ -39,6 +47,7 @@ export function useForget(userKey: string, onResetConfirm?: () => void) {
 
   return {
     ...mutation,
+    erasureInFlight,
     sessionError,
     retryNewSession: startFreshSession,
   };
