@@ -37,6 +37,28 @@ describe("messageFor", () => {
     ).toBe("That request isn't valid (at in future).");
   });
 
+  it.each([502, 503, 504])(
+    "treats a bare %i without an API error code as a network failure",
+    (status) => {
+      expect(messageFor(new ApiError(status, `http_${status}`, null))).toBe(
+        "Can't reach the server. Is the app running?",
+      );
+      // A proxy's own body ("Bad Gateway") is not an API error code either.
+      expect(
+        messageFor(new ApiError(status, `http_${status}`, "Bad Gateway")),
+      ).toBe("Can't reach the server. Is the app running?");
+    },
+  );
+
+  it("keeps the engine's message for a 502 or 503 that carries an API error code", () => {
+    expect(messageFor(new ApiError(502, "internal_error", null))).toBe(
+      "The memory engine is unavailable.",
+    );
+    expect(
+      messageFor(new ApiError(503, "inspector_not_configured", null)),
+    ).toBe("Memory inspector not configured.");
+  });
+
   it("shows the server's own sentence for auth and chat errors", () => {
     expect(
       messageFor(new ApiError(400, "http_400", "Email already registered")),
