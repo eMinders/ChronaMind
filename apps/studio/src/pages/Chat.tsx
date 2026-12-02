@@ -2,7 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { getHistory, sendMessage } from "@/api/chat";
 import { ApiError } from "@/api/client";
-import { CHAT_REPLY_FAILED_MESSAGE, messageFor } from "@/api/errors";
+import {
+  CHAT_REPLY_FAILED_MESSAGE,
+  isGatewayOutage,
+  messageFor,
+} from "@/api/errors";
 import type { ChatMessage } from "@/api/types";
 import { useAuth, type AuthSession } from "@/auth/context";
 import { ErrorBanner } from "@/components/ErrorBanner";
@@ -69,10 +73,12 @@ function ChatScreen({ session }: { session: AuthSession }) {
     send.error instanceof ApiError && send.error.code === "timeout";
   // The chat route answers a failed send with a 5xx carrying the raw server
   // text ("failed to get llm response after trying all models: …"). Show a
-  // plain sentence instead. A bare 502/503/504 without that text is an outage
-  // (messageFor's network message), not an assistant failure.
+  // plain sentence instead. An outage (isGatewayOutage, the same rule
+  // messageFor uses) is not an assistant failure, so it keeps the network
+  // message even when a proxy put its own sentence in the body.
   const replyFailed =
     send.error instanceof ApiError &&
+    !isGatewayOutage(send.error) &&
     send.error.status >= 500 &&
     send.error.status < 600 &&
     send.error.detail !== null;

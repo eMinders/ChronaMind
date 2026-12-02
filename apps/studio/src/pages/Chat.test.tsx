@@ -208,24 +208,33 @@ describe("Chat", () => {
     expect(screen.getByLabelText("Message")).toHaveValue("Where do I live?");
   });
 
-  it("a bare 503 on send still says the server can't be reached, not an assistant sentence", async () => {
-    chatApi({
-      "POST /api/v1/chatbot/chat": json(503, null),
-    });
-    renderChat();
-    await screen.findByText("Noted, Berlin.");
-    const user = userEvent.setup();
+  it.each([
+    [502, null],
+    [503, null],
+    [502, { detail: "Bad Gateway" }],
+  ])(
+    "a bare %i on send still says the server can't be reached, not an assistant sentence",
+    async (status, body) => {
+      chatApi({
+        "POST /api/v1/chatbot/chat": json(status, body),
+      });
+      renderChat();
+      await screen.findByText("Noted, Berlin.");
+      const user = userEvent.setup();
 
-    await user.type(screen.getByLabelText("Message"), "Where do I live?");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+      await user.type(screen.getByLabelText("Message"), "Where do I live?");
+      await user.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(
-      await screen.findByText("Can't reach the server. Is the app running?"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("The assistant couldn't answer right now. Try again."),
-    ).not.toBeInTheDocument();
-  });
+      expect(
+        await screen.findByText("Can't reach the server. Is the app running?"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "The assistant couldn't answer right now. Try again.",
+        ),
+      ).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("The memory panel", () => {
