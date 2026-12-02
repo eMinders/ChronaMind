@@ -203,9 +203,9 @@ def generate_p_edition(
     edition: str,
     *,
     n_scenarios: int = 384,
-    seed: int = 2026120201,
+    seed: int = 2026120203,
     observer_allowed_signers_sha256: str,
-    support_count: int = 4,
+    support_count: int = 40,
     held_count: int = 136,
     control_count: int = 10,
 ) -> GeneratedCohort:

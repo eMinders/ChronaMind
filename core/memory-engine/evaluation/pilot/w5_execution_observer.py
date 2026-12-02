@@ -233,7 +233,7 @@ def _build_u_arm(trace: dict[str, Any]) -> ArmAudit:
     outcome = parts[2] if len(parts) == 3 else pred_key
     target = Target(
         artifact=str(correction_data["artifact_id"]),
-        predicate=Predicate(condition=condition, outcome=outcome, scope=scope),
+        predicate=Predicate(condition=condition, outcome=outcome, scope="user"),
         principal=principal,
         scope=scope,
     )
