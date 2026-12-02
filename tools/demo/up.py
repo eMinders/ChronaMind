@@ -707,6 +707,8 @@ def main() -> int:
         if (
             _pid_alive(host_recorded)
             and _pid_alive(app_recorded)
+            and _pid_matches_service(host_recorded, "engine_host")
+            and _pid_matches_service(app_recorded, "app")
             and _check_http_ok(host_health_url)
             and _check_http_ok(app_health_url)
         ):

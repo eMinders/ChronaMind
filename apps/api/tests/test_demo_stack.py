@@ -292,6 +292,23 @@ def test_check_fails_when_both_berlin_and_paris_remain_as_non_episode_facts() ->
     assert ok is False
 
 
+def test_up_refuses_occupied_ports_when_recorded_pids_were_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    up = load_demo_module("up")
+    monkeypatch.setattr(up, "STATE", tmp_path)
+    monkeypatch.setattr(up, "ENV_FILE", tmp_path / ".env.demo")
+    monkeypatch.setattr(up, "PIDS_FILE", tmp_path / "pids.json")
+    up._save_pids({"app": {"pid": 7001}, "engine_host": {"pid": 7002}}, up.PIDS_FILE)
+    monkeypatch.setattr(up, "_check_prerequisites", lambda: None)
+    monkeypatch.setattr(up, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(up, "_pid_matches_service", lambda pid, service: False)
+    monkeypatch.setattr(up, "_check_http_ok", lambda url: True)
+    monkeypatch.setattr(up, "_port_listening", lambda host, port: True)
+
+    assert up.main() == 1
+
+
 def test_up_rolls_back_started_processes_and_prints_no_secrets_on_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
