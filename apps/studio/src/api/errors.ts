@@ -21,6 +21,13 @@ const MESSAGES: Record<string, string> = {
   timeout: "The server is taking too long to answer.",
 };
 
+/**
+ * The statuses a dead app (or the proxy in front of it) answers with. A
+ * response with one of these and no API error code means the app is down,
+ * not that the app had something to say.
+ */
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
+
 export const SESSION_EXPIRED_MESSAGE = "Session expired. Please sign in again.";
 
 /** The message to show for any error thrown by the API functions. */
@@ -33,6 +40,14 @@ export function messageFor(error: unknown): string {
   }
   if (error.code in MESSAGES) {
     return MESSAGES[error.code];
+  }
+  // The client's own `http_<status>` code means the body carried no API error
+  // code, so a bare gateway status is an outage, not an app answer.
+  if (
+    GATEWAY_STATUSES.has(error.status) &&
+    error.code === `http_${error.status}`
+  ) {
+    return MESSAGES.network;
   }
   if (error.status === 401) {
     return error.detail ?? SESSION_EXPIRED_MESSAGE;
