@@ -144,10 +144,11 @@ def _poll_facts(
             last_facts = facts
             if predicate(facts):
                 return True, facts
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return False, last_facts
         if poll_interval > 0:
-            time.sleep(min(poll_interval, deadline - time.monotonic()))
+            time.sleep(min(poll_interval, remaining))
 
 
 def _extract_token(body: object) -> str | None:

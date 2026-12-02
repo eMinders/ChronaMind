@@ -272,14 +272,17 @@ def test_check_polling_caps_each_request_to_remaining_deadline() -> None:
             return 200, {"result": {"facts": []}}
         raise AssertionError(url)
 
-    assert check.run_check(
-        app_url="http://127.0.0.1:8000",
-        engine_url="http://127.0.0.1:8100",
-        engine_token="tok",
-        request_fn=fake_request,
-        timeout_seconds=0.01,
-        poll_interval=0.0,
-    ) is False
+    assert (
+        check.run_check(
+            app_url="http://127.0.0.1:8000",
+            engine_url="http://127.0.0.1:8100",
+            engine_token="tok",
+            request_fn=fake_request,
+            timeout_seconds=0.01,
+            poll_interval=0.0,
+        )
+        is False
+    )
     assert request_timeouts[-1] <= 0.01
 
 
