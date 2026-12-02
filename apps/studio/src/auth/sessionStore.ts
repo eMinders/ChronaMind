@@ -14,8 +14,11 @@ export const AUTH_STORAGE_KEY = "chronamind.auth";
 
 export interface SessionSnapshot {
   session: AuthSession | null;
-  /** Why the last session ended: `"expired"` after a 401, else `null`. */
-  signedOutReason: "expired" | null;
+  /**
+   * Why the last session ended: `"expired"` after a 401, `"signout"` after a
+   * deliberate sign-out, else `null` (no session, e.g. a fresh visit).
+   */
+  signedOutReason: "expired" | "signout" | null;
 }
 
 /** Reads the saved session; storage can be blocked (private mode), so failure means "signed out". */
@@ -63,7 +66,7 @@ export const sessionStore = {
     publish({ session, signedOutReason: null });
   },
   signOut(): void {
-    publish({ session: null, signedOutReason: null });
+    publish({ session: null, signedOutReason: "signout" });
   },
   /** A signed-in request answered 401: the session is over. */
   expire(): void {

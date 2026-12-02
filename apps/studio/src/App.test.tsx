@@ -217,4 +217,63 @@ describe("App", () => {
       await screen.findByRole("button", { name: "Send" }),
     ).toBeInTheDocument();
   });
+
+  it("a fresh visitor who opens a held-claim link lands on that claim after signing in", async () => {
+    // A fresh visitor means a new page load (no session in storage, no
+    // sign-out reason) — the previous test's teardown sign-out must not leak
+    // into this one.
+    sessionStore.signOut();
+    sessionStore.reload();
+    const user = userEvent.setup();
+    stubApi({
+      "GET /api/v1/memory/health": json(200, { engine: "up" }),
+      "GET /api/v1/memory/": json(200, EMPTY_MEMORY_VIEW),
+      "GET /api/v1/memory/claim-1": json(200, {
+        id: "claim-1",
+        kind: "claim",
+        channel: "conflicts",
+        lifecycle: "inferred",
+        verification: "none",
+        content: "Layla is thinking of taking a new job in Berlin",
+        sources: [],
+        conflict_sides: [],
+      }),
+      "GET /api/v1/memory/claim-1/provenance": json(200, {
+        edges: [],
+        depth_limited: false,
+      }),
+      "POST /api/v1/auth/login": json(200, {
+        access_token: "user-token-2",
+        token_type: "bearer",
+        expires_at: "2027-01-01T00:00:00Z",
+      }),
+      "POST /api/v1/auth/session": json(200, {
+        session_id: "session-2",
+        name: "",
+        token: {
+          access_token: "session-token-2",
+          expires_at: "2027-01-01T00:00:00Z",
+        },
+      }),
+    });
+
+    // Nobody is signed in: the printed claim link, opened in a fresh tab.
+    renderRoute("/memory/claim-1", false);
+    expect(
+      await screen.findByRole("tablist", { name: "Account" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Sign in" }));
+    await user.type(screen.getByLabelText("Email"), "layla@example.com");
+    await user.type(screen.getByLabelText("Password"), "layla-pass"); // pragma: allowlist secret
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    // The claim's content is only rendered in the detail drawer, so finding
+    // it proves the sign-in returned to /memory/claim-1, not Chat.
+    expect(
+      await screen.findByText(
+        "Layla is thinking of taking a new job in Berlin",
+      ),
+    ).toBeInTheDocument();
+  });
 });
