@@ -11,6 +11,7 @@
  * `npm run typecheck` fails if a fixture no longer matches its generated API type.
  */
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetAndSeedLayla, STUDIO_DIR } from "../e2e/demoStack.ts";
@@ -63,24 +64,62 @@ interface CallOptions {
 
 /** A network failure (not an HTTP error) is reported in one readable line; only a GET is retried, once, since a
  * repeated POST (register, chat) could act twice. */
-async function fetchWithRetry(
+/** The answer of one {@link send}: its status and the decoded body. */
+interface Answer {
+  ok: boolean;
+  status: number;
+  json(): Promise<Json>;
+}
+
+/**
+ * One request on its own connection (`agent: false`), never a kept-alive one. `fetch` reuses an idle socket that
+ * uvicorn may already have closed, and the next request then fails with `UND_ERR_SOCKET` ("other side closed"): seen
+ * on a POST, which cannot be retried safely. A fresh connection per request cannot meet a closed socket.
+ */
+function send(
   url: string,
-  init: RequestInit,
-): Promise<Response> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await fetch(url, init);
-    } catch (error) {
-      if (attempt >= 2 || init.method !== "GET") {
-        const cause = (error as { cause?: { code?: string } }).cause?.code;
-        throw new Error(
-          `request to ${init.method} ${new URL(url).pathname} failed: ${cause ?? String(error)}`,
+  init: { method: string; headers: Record<string, string>; body?: string },
+): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      url,
+      {
+        method: init.method,
+        headers:
+          init.body === undefined
+            ? init.headers
+            : {
+                ...init.headers,
+                "Content-Length": String(Buffer.byteLength(init.body)),
+              },
+        agent: false,
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => {
+          const status = response.statusCode ?? 0;
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            json: () => Promise.resolve(JSON.parse(text) as Json),
+          });
+        });
+        response.on("error", reject);
+      },
+    );
+    request.on("error", (error) =>
+      reject(
+        new Error(
+          `request to ${init.method} ${new URL(url).pathname} failed: ${error.message}`,
           { cause: error },
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
-    }
-  }
+        ),
+      ),
+    );
+    if (init.body !== undefined) request.write(init.body);
+    request.end();
+  });
 }
 
 /** One API call; with `step`, its scrubbed response is written as `<step>.json`. */
@@ -100,7 +139,7 @@ async function call(
     body = new URLSearchParams(options.form).toString();
   }
   const method = options.method ?? (body ? "POST" : "GET");
-  const response = await fetchWithRetry(APP_URL + path, {
+  const response = await send(APP_URL + path, {
     method,
     headers,
     body,
@@ -161,7 +200,7 @@ const has = (view: View, pattern: RegExp) =>
 
 async function main(): Promise<void> {
   const email = `demo-${Date.now()}@example.com`;
-  const password = "Demo-Pass-2026!";
+  const password = "Demo-Pass-2026!"; // pragma: allowlist secret
 
   // J1: register, sign in, chat Berlin then Paris; one current fact, both sentences in the record
   await call("/api/v1/memory/health", {}, "health");
