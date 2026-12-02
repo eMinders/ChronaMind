@@ -67,7 +67,7 @@ function renderChat() {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/chat"]}>
-        <AppRoutes devMode={false} />
+        <AppRoutes devMode={false} availability={false} />
       </MemoryRouter>
     </QueryClientProvider>,
   );

@@ -25,6 +25,14 @@ def load_demo_module(name: str) -> ModuleType:
     return module
 
 
+def test_compose_api_healthcheck_uses_a_binary_present_in_the_api_image() -> None:
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+
+    assert "http://localhost:8000/health" in compose
+    assert '"curl"' not in compose
+    assert "        - python\n" in compose
+
+
 def test_demo_secrets_generates_once_and_reuses_across_runs(tmp_path: Path) -> None:
     up = load_demo_module("up")
     env_file = tmp_path / ".env.demo"

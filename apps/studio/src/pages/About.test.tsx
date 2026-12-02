@@ -65,16 +65,14 @@ describe("About page", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders with the app stopped and shows Engine status unknown in the health line", async () => {
+  it("renders with the app stopped and shows Engine down in the health line", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(
       new TypeError("Failed to fetch"),
     );
 
     renderAboutInShell();
 
-    expect(
-      await screen.findByText("Engine status unknown"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Engine down")).toBeInTheDocument();
 
     const main = screen.getByRole("main");
     expect(

@@ -141,6 +141,13 @@ def paired_permutation(
     permutations = 2**n_nonzero if method == "exact" else resamples
     weights = np.asarray(nonzero, dtype=np.float64)
     integer_weights = _integer_weights(nonzero)
+    # Every signed sum lies in [-sum(abs(w)), sum(abs(w))]. When that bound fits,
+    # integer dot products also decide ties exactly, including every intermediate sum.
+    native_weights = (
+        np.asarray(integer_weights, dtype=np.int64)
+        if sum(map(abs, integer_weights)) <= np.iinfo(np.int64).max
+        else None
+    )
     observed_integer = abs(sum(integer_weights))
     observed_float = abs(fsum(nonzero))
     roundoff_bound = fsum(abs(value) for value in nonzero) * np.finfo(np.float64).eps * max(1, n_nonzero) * 4
@@ -157,9 +164,12 @@ def paired_permutation(
         else:
             bits = rng.integers(0, 2, size=(batch, n_nonzero))
         signs = bits * 2 - 1
-        extreme_count += _count_extreme(
-            signs, weights, integer_weights, observed_integer, observed_float, float(roundoff_bound)
-        )
+        if native_weights is not None:
+            extreme_count += int(np.count_nonzero(np.abs(signs @ native_weights) >= observed_integer))
+        else:
+            extreme_count += _count_extreme(
+                signs, weights, integer_weights, observed_integer, observed_float, float(roundoff_bound)
+            )
     p_value = extreme_count / permutations if method == "exact" else (extreme_count + 1) / (permutations + 1)
     return SignFlipResult(
         estimate=exact_mean(original),

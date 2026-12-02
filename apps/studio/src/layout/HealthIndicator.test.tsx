@@ -78,7 +78,7 @@ describe("HealthIndicator", () => {
     );
   });
 
-  it("shows 'Engine status unknown' and never blocks sibling content when polling fails", async () => {
+  it("shows 'Engine down' and never blocks sibling content when polling fails", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network error"));
 
     renderWithQuery(
@@ -89,9 +89,7 @@ describe("HealthIndicator", () => {
     );
 
     expect(screen.getByText("Page remains interactive")).toBeInTheDocument();
-    expect(
-      await screen.findByText("Engine status unknown"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Engine down")).toBeInTheDocument();
   });
 
   it("polls GET /api/v1/memory/health every 15 seconds", async () => {

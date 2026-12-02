@@ -63,7 +63,7 @@ from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger
 from custom_memory_engine.engine.expiry import expiry_instant
 from custom_memory_engine.engine.facet_ledger import derive_facet_ledger
 from custom_memory_engine.engine.refutation import run_refutation_probes
-from custom_memory_engine.engine.relation_ledger import derive_relation_ledger
+from custom_memory_engine.engine.relation_ledger import MAX_RELATION_SOURCES, derive_relation_ledger
 from custom_memory_engine.engine.staleness import compute_closure
 from custom_memory_engine.engine.transactions import CandidateVersionInput, DerivationInput, commit_initial_version
 from custom_memory_engine.model.axes import Retention
@@ -73,7 +73,7 @@ from custom_memory_engine.security.audit_guard import content_free_details
 from custom_memory_engine.soundness.admission import DEFAULT_TAU_CONFIDENCE, DEFAULT_TAU_COVERAGE
 
 _STATEMENT_LIMIT = 20_000
-_MAX_SOURCES = 256
+_MAX_SOURCES = MAX_RELATION_SOURCES
 _LEDGER_FIELDS = ("support", "counter", "undetermined", "opportunity")
 
 

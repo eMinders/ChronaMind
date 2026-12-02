@@ -1,65 +1,65 @@
 {
-  "request_id": "00000000-0000-4000-8000-000000000001",
+  "request_id": "3b492e46-2ebc-47c9-800b-f3885cbf6ff5",
   "known_facts": [
     {
-      "bound": null,
-      "channel": "facts",
-      "conflict_sides": [],
-      "content": "I moved to Cairo",
-      "id": "v_layla_cairo",
+      "id": "v_e61db9782b094d318eada1c37546c9dd",
       "kind": "claim",
-      "label": null,
       "lifecycle": "asserted",
-      "sources": [
-        {
-          "derivation_type": "evidence",
-          "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
-        }
-      ],
-      "support_summary": "",
-      "verification": "none"
-    },
-    {
-      "bound": null,
       "channel": "facts",
-      "conflict_sides": [],
-      "content": "I work at Nile Analytics",
-      "id": "v_layla_work",
-      "kind": "claim",
-      "label": null,
-      "lifecycle": "asserted",
-      "sources": [
-        {
-          "derivation_type": "evidence",
-          "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
-        }
-      ],
-      "support_summary": "",
-      "verification": "none"
-    },
-    {
-      "bound": null,
-      "channel": "facts",
-      "conflict_sides": [],
       "content": "I prefer morning meetings",
-      "id": "v_layla_meetings",
-      "kind": "claim",
+      "verification": "none",
       "label": null,
-      "lifecycle": "asserted",
+      "support_summary": "",
+      "bound": null,
+      "conflict_sides": [],
       "sources": [
         {
-          "derivation_type": "evidence",
           "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
         }
-      ],
+      ]
+    },
+    {
+      "id": "v_082ed953ebcc4511ad3a4b5bef2eac35",
+      "kind": "claim",
+      "lifecycle": "asserted",
+      "channel": "facts",
+      "content": "I work at Nile Analytics",
+      "verification": "none",
+      "label": null,
       "support_summary": "",
-      "verification": "none"
+      "bound": null,
+      "conflict_sides": [],
+      "sources": [
+        {
+          "readable": true,
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
+        }
+      ]
+    },
+    {
+      "id": "v_6b53010839174eba8656ee52e6afc3eb",
+      "kind": "claim",
+      "lifecycle": "asserted",
+      "channel": "facts",
+      "content": "I moved to Cairo",
+      "verification": "none",
+      "label": null,
+      "support_summary": "",
+      "bound": null,
+      "conflict_sides": [],
+      "sources": [
+        {
+          "readable": true,
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
+        }
+      ]
     }
   ],
   "hypotheses": [],
@@ -67,104 +67,104 @@
   "conflicts": [],
   "conversation": [
     {
-      "bound": null,
-      "channel": "facts",
-      "conflict_sides": [],
-      "content": "I live in Alexandria",
-      "id": "v_layla_turn_1",
+      "id": "v_c8f765fdf15240b98b1ce6d08755acd5",
       "kind": "episode",
-      "label": null,
       "lifecycle": "observed",
-      "sources": [
-        {
-          "derivation_type": "evidence",
-          "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
-        }
-      ],
-      "support_summary": "",
-      "verification": "none"
-    },
-    {
-      "bound": null,
       "channel": "facts",
-      "conflict_sides": [],
-      "content": "I moved to Cairo",
-      "id": "v_layla_turn_2",
-      "kind": "episode",
-      "label": null,
-      "lifecycle": "observed",
-      "sources": [
-        {
-          "derivation_type": "evidence",
-          "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
-        }
-      ],
-      "support_summary": "",
-      "verification": "none"
-    },
-    {
-      "bound": null,
-      "channel": "facts",
-      "conflict_sides": [],
-      "content": "I work at Nile Analytics",
-      "id": "v_layla_turn_3",
-      "kind": "episode",
-      "label": null,
-      "lifecycle": "observed",
-      "sources": [
-        {
-          "derivation_type": "evidence",
-          "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
-        }
-      ],
-      "support_summary": "",
-      "verification": "none"
-    },
-    {
-      "bound": null,
-      "channel": "facts",
-      "conflict_sides": [],
-      "content": "I prefer morning meetings",
-      "id": "v_layla_turn_4",
-      "kind": "episode",
-      "label": null,
-      "lifecycle": "observed",
-      "sources": [
-        {
-          "derivation_type": "evidence",
-          "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
-        }
-      ],
-      "support_summary": "",
-      "verification": "none"
-    },
-    {
-      "bound": null,
-      "channel": "facts",
-      "conflict_sides": [],
       "content": "I might switch to a vegetarian diet",
-      "id": "v_layla_turn_5",
-      "kind": "episode",
+      "verification": "none",
       "label": null,
-      "lifecycle": "observed",
+      "support_summary": "",
+      "bound": null,
+      "conflict_sides": [],
       "sources": [
         {
-          "derivation_type": "evidence",
           "readable": true,
-          "ref": "app://session/demo-session",
-          "source_type": "turn"
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
         }
-      ],
+      ]
+    },
+    {
+      "id": "v_d712ad35e0d8472eb5394c065e646d59",
+      "kind": "episode",
+      "lifecycle": "observed",
+      "channel": "facts",
+      "content": "I prefer morning meetings",
+      "verification": "none",
+      "label": null,
       "support_summary": "",
-      "verification": "none"
+      "bound": null,
+      "conflict_sides": [],
+      "sources": [
+        {
+          "readable": true,
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
+        }
+      ]
+    },
+    {
+      "id": "v_985ea3d4689146d2939268c3994dd308",
+      "kind": "episode",
+      "lifecycle": "observed",
+      "channel": "facts",
+      "content": "I work at Nile Analytics",
+      "verification": "none",
+      "label": null,
+      "support_summary": "",
+      "bound": null,
+      "conflict_sides": [],
+      "sources": [
+        {
+          "readable": true,
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
+        }
+      ]
+    },
+    {
+      "id": "v_3e448aa0cbda42ab8578e4c1b702942e",
+      "kind": "episode",
+      "lifecycle": "observed",
+      "channel": "facts",
+      "content": "I moved to Cairo",
+      "verification": "none",
+      "label": null,
+      "support_summary": "",
+      "bound": null,
+      "conflict_sides": [],
+      "sources": [
+        {
+          "readable": true,
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
+        }
+      ]
+    },
+    {
+      "id": "v_975c63c71b1142bba343c27238c5a5d2",
+      "kind": "episode",
+      "lifecycle": "observed",
+      "channel": "facts",
+      "content": "I live in Alexandria",
+      "verification": "none",
+      "label": null,
+      "support_summary": "",
+      "bound": null,
+      "conflict_sides": [],
+      "sources": [
+        {
+          "readable": true,
+          "source_type": "external",
+          "derivation_type": "primary",
+          "ref": "app://session/demo-session"
+        }
+      ]
     }
   ]
 }

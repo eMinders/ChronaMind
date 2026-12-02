@@ -7,6 +7,8 @@ import pytest
 
 from chronamind_cognition.candidates import Predicate, Score
 from custom_memory_engine.api.artifacts import ArtifactStats, canonical_hash
+from custom_memory_engine.api.entry import EntryError
+from custom_memory_engine.api.read_handlers import Artifact, QueryResult
 from custom_memory_engine.api.runtime import DbTargets, Receipt
 from custom_memory_engine.api.wiring import wire_engine
 from evaluation.pilot.w5_public_runtime import Followup, SyntheticScenario, run_g5_trace
@@ -82,8 +84,18 @@ async def replay(engine, scenario, p, x, **kwargs):
     )
 
 
-@pytest.mark.parametrize("case", ["matched_controls", "biased_controls", "inconclusive", "null"])
-async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F811
+@pytest.mark.parametrize(
+    ("case", "relation"),
+    [
+        ("matched_controls", False),
+        ("biased_controls", False),
+        ("inconclusive", False),
+        ("null", False),
+        ("matched_controls", True),
+        ("biased_controls", True),
+    ],
+)
+async def test_paired_discovery_and_public_verdict(database, case, relation):  # noqa: F811
     async with world(database) as (conn, engine, _):
         assert isinstance(engine.resolver, DbTargets)
         engine = wire_engine(
@@ -91,13 +103,22 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
         )
         p, x = Model(), Model()
         follow = None
+        discovery = "When planning, I take notes." if relation else DISCOVERY
+        if relation:
+            control = (
+                "When drafting, it is false that I take notes."
+                if case == "matched_controls"
+                else "When drafting, I take notes."
+            )
+        else:
+            control = CONTROL if case == "matched_controls" else "For context_1, I went with action_1_blue."
         sources = {}
         for user in ("alice", "bob"):
             sources[user] = tuple(
-                [await observe(conn, engine, user, i, 0, DISCOVERY) for i in range(72 if case != "null" else 0)]
+                [await observe(conn, engine, user, i, 0, discovery) for i in range(72 if case != "null" else 0)]
             )
             if case in ("matched_controls", "biased_controls"):
-                held = tuple([await observe(conn, engine, user, 100 + i, i + 1, DISCOVERY) for i in range(80)])
+                held = tuple([await observe(conn, engine, user, 100 + i, i + 1, discovery) for i in range(80)])
                 controls = tuple(
                     [
                         await observe(
@@ -106,7 +127,7 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
                             user,
                             200 + i,
                             i + 81,
-                            CONTROL if case == "matched_controls" else "For context_1, I went with action_1_blue.",
+                            control,
                         )
                         for i in range(8)
                     ]
@@ -135,7 +156,7 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
             assert independent == set(sources["alice"]) - set(proposed[0].provenance)
             assert independent.isdisjoint(follow.held_out + follow.controls)
             assert proposed[-1].followup == follow
-        assert x.calls == [p.calls[0]] and x.calls[0][1] == (DISCOVERY,) * len(free.provenance)
+        assert x.calls == [p.calls[0]] and x.calls[0][1] == (discovery,) * len(free.provenance)
         for ids, user in ((free.provenance, "bob"), (proposed[0].provenance, "alice")):
             assert len(set(ids)) == len(ids) == 32
             assert set(ids) < set(sources[user])
@@ -156,6 +177,54 @@ async def test_paired_discovery_and_public_verdict(database, case):  # noqa: F81
             contaminated = replace(follow, controls=(proposed[1].provenance[0],))
             with pytest.raises(ValueError, match="overlapping_inference_and_followup"):
                 await replay(engine, replace(scenario, followup=contaminated), Model(), Model())
+            if relation:
+                ctx = caller("alice", "B")
+                target = {"artifact_id": proposed[-1].artifact_id}
+                assert stats.verified_on is not None and stats.expires_at is not None
+                assert stats.expires_at == stats.verified_on + timedelta(days=14)
+                current = await engine.call(ctx, "get", target)
+                assert isinstance(current, Artifact) and current.channel == "facts" and current.bound
+                assert current.bound.expires_at == stats.expires_at
+                request = {"request": {"scope": ctx.write_scope, "limit": 256}}
+                page = await engine.call(ctx, "query", request)
+                assert isinstance(page, QueryResult)
+                assert any(row.artifact_id == current.artifact_id and row.bound == current.bound for row in page.facts)
+                await conn.execute("SELECT set_config('app.clock', %s, false)", (stats.expires_at.isoformat(),))
+                expired = await engine.call(ctx, "get", target)
+                assert isinstance(expired, Artifact) and expired.channel == "hypotheses"
+                page = await engine.call(ctx, "query", request)
+                assert isinstance(page, QueryResult) and current.artifact_id not in {
+                    row.artifact_id for row in page.facts
+                }
+                await conn.execute("SELECT set_config('app.clock', '', false)")
+                with pytest.raises(EntryError) as refused:
+                    await engine.call(
+                        replace(ctx, verification_family_limit=1),
+                        "verify",
+                        {
+                            **target,
+                            "verification": {
+                                "outcome": "verified",
+                                "held_out_split_id": "renamed-split",
+                                "negative_control_slice_id": "controls",
+                                "support_context_key": "inference",
+                                "held_out_context_key": "followup",
+                                "support_window": (START, follow.start),
+                                "held_out_window": (follow.start, follow.end),
+                                "support_artifact_ids": proposed[1].provenance,
+                                "held_out_artifact_ids": follow.held_out,
+                                "negative_control_artifact_ids": follow.controls,
+                            },
+                        },
+                    )
+                assert refused.value.detail == "relation_new_verification_evidence_required"
+                source = proposed[1].provenance[-1]
+                cursor = await conn.execute("SELECT memory_key FROM memory_version WHERE id = %s", (source,))
+                source_row = await cursor.fetchone()
+                assert source_row is not None
+                await engine.call(caller("alice"), "delete", {"scope": "memory", "target_ref": source_row[0]})
+                with pytest.raises(EntryError, match="forbidden"):
+                    await engine.call(ctx, "get", target)
 
 
 @pytest.mark.parametrize("failure", ["embed", "propose", "score"])

@@ -1,8 +1,8 @@
 # Demo readiness (APP-10)
 
 The demo-laptop checklist, ticked **on the laptop itself**, and the record of two timed rehearsals. It will close the
-Epic's demo-length and fallback metrics (#276) once the pending rows below are filled in. Local verification is recorded where it was possible; demo-laptop-only
-checks remain pending until they are performed on that machine.
+Epic's demo-length and fallback metrics (#276) once the pending rows below are filled in. Local verification is recorded
+where it was possible; demo-laptop-only checks remain pending until they are performed on that machine.
 
 **Status: not yet run on the demo laptop.** The rows below are ticked only there.
 
@@ -26,7 +26,7 @@ checks remain pending until they are performed on that machine.
 
 Both rehearsals must be under 9 minutes. The switch to the mock build must take under 30 seconds.
 
-In the mock build every chat reply reads "Recorded reply (demo data).", and the J4 question does not appear in
+In the mock build every chat reply reads "Recorded reply (demo data).". The badge identifies fixture provenance. The J4 question does not appear in
 Conversation record. Rehearsal 1's forced switch should expect both.
 
 | #   | Date    | Duration | Forced fallback                             | Switch time | Problems found           | Fixed in / accepted because |
@@ -35,6 +35,15 @@ Conversation record. Rehearsal 1's forced switch should expect both.
 | 2   | pending | pending  | LLM down: run J5 with the seeded Layla only | pending     | Not run on a demo laptop | pending                     |
 
 Recording of rehearsal 2 stored at: pending; no recording was created in this environment
+
+The isolated application-engineering drills are recorded in `apps/studio/README.md`. They used temporary Docker Compose
+project `chronamind-drill-5d3-scabnx`, loopback ports 38441–38445, and a deterministic local model endpoint. They did not
+read or modify the existing demo state. D4 and the 15 captured fixture responses are controlled-stub evidence and do not
+satisfy the designated live-LLM credential acceptance. D2 now passes on Login and all five static routes. The sanitized screenshots are retained in
+`apps/api/docs/demo/evidence/d2/`. Missing-drill screenshots are retained in `apps/api/docs/demo/evidence/missing/`. D1, D3,
+D5, D6, and D7 were captured against isolated real stacks. D4 retains the earlier controlled-stub failure and memory-page
+capture. A clean D4 rerun returned a normal deterministic response because its scratch endpoint was not configured to
+refuse requests, so that rerun is excluded from the failure evidence. No temporary logs or credentials were committed.
 
 ## How to run it
 

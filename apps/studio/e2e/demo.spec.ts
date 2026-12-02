@@ -6,7 +6,21 @@
  * then checks memory, the record, Time Travel, the erasure receipt and the confirmed claim.
  */
 import { expect, type Page, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+const manifest = JSON.parse(
+  readFileSync(
+    new URL("../src/mocks/fixtures/manifest.json", import.meta.url),
+    "utf8",
+  ),
+);
 import { readLayla } from "./demoStack.ts";
+
+const expectedMockBadge =
+  manifest.source === "synthesized"
+    ? "DEMO DATA — synthesized fixtures"
+    : "model_source" in manifest && manifest.model_source === "local_stub"
+      ? "DEMO DATA — recorded with local model stub"
+      : "DEMO DATA — recorded rehearsal";
 
 const email = `demo-${Date.now()}@example.com`;
 const password = "Demo-Pass-2026!";
@@ -43,12 +57,21 @@ function knownFacts() {
 
 test("J1 remember and update: one current fact, both sentences in the record", async () => {
   await page.goto("/login");
+  const mock = test.info().project.metadata.mock === true;
+  if (mock) {
+    await expect(
+      page.getByText(expectedMockBadge, { exact: true }),
+    ).toBeVisible();
+  }
   await page.getByRole("tab", { name: "Register" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL(/\/chat$/);
 
+  await expect(page.locator("[data-demo-mode]")).toHaveText(
+    mock ? expectedMockBadge : "LIVE",
+  );
   await sendChip("I live in Berlin");
   await sendChip("I moved to Paris last week");
 
@@ -99,7 +122,15 @@ test("J3 time travel: Berlin was believed then, Paris is believed now", async ()
 test("J4 forget me: every check passes, and a new session remembers nothing", async () => {
   await page.goto("/forget");
   await page.getByLabel(/to confirm/).fill("DELETE");
-  await page.getByRole("button", { name: "Erase all memory" }).click();
+  const erasures: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/memory/forget")
+    )
+      erasures.push(request.url());
+  });
+  await page.getByRole("button", { name: "Erase all memory" }).dblclick();
 
   const checks = page
     .getByRole("region", { name: "After-erasure checks" })
@@ -112,6 +143,7 @@ test("J4 forget me: every check passes, and a new session remembers nothing", as
     ).toHaveAttribute("data-status", "passed");
   }
 
+  expect(erasures).toHaveLength(1);
   await page.getByRole("button", { name: "Ask the assistant again" }).click();
   await expect(page).toHaveURL(/\/chat$/);
   await sendChip("Where do I live?");
@@ -144,10 +176,19 @@ test("J5 resolve a conflict: only Layla can turn her held claim into a fact", as
   const drawer = page.getByRole("dialog", { name: "Memory detail" });
   await expect(drawer).toContainText(HELD_CLAIM);
   await drawer.getByRole("button", { name: "Confirm", exact: true }).click();
-  await page.getByRole("button", { name: "Confirm claim" }).click();
+  const adjudications: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/adjudicate")
+    )
+      adjudications.push(request.url());
+  });
+  await page.getByRole("button", { name: "Confirm claim" }).dblclick();
   await expect(drawer).toContainText("Confirmed — now a known fact");
   await page.keyboard.press("Escape");
 
   await page.getByRole("tab", { name: /^Known facts/ }).click();
   await expect(page.getByRole("tabpanel")).toContainText(HELD_CLAIM);
+  expect(adjudications).toHaveLength(1);
 });

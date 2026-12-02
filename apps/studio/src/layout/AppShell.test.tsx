@@ -72,7 +72,7 @@ describe("AppShell", () => {
     expect(links[1]).toHaveFocus();
   });
 
-  it("shows LIVE badge by default and DEMO DATA — recorded rehearsal when VITE_DEMO_MODE is mock", async () => {
+  it("shows the live mode and labels synthesized fixtures", async () => {
     vi.stubEnv("VITE_DEMO_MODE", "live");
     const { unmount } = renderShell();
     expect(screen.getByText("LIVE")).toBeInTheDocument();
@@ -82,7 +82,18 @@ describe("AppShell", () => {
     vi.stubEnv("VITE_DEMO_MODE", "mock");
     renderShell();
     expect(
-      screen.getByText("DEMO DATA — recorded rehearsal"),
+      screen.getByText("DEMO DATA — synthesized fixtures"),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["local_stub", "recorded with local model stub"],
+    ["unspecified", "recorded rehearsal"],
+  ])("labels recorded fixtures with model source %s", (model, label) => {
+    vi.stubEnv("VITE_DEMO_MODE", "mock");
+    vi.stubEnv("VITE_FIXTURE_SOURCE", "recorded");
+    vi.stubEnv("VITE_FIXTURE_MODEL", model);
+    renderShell();
+    expect(screen.getByText(`DEMO DATA — ${label}`)).toBeInTheDocument();
   });
 });

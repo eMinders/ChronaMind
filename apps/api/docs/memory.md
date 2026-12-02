@@ -57,14 +57,18 @@ The classifier (`apps/api/app/services/memory_slots.py`) is semantic and languag
 message in whatever language or mix of languages it is written and reports the slot, whether the statement is the
 speaker's current value (not a past fact, a plan, a hypothetical, a denial or a question), and the value as written.
 The app then accepts it only if the value occurs verbatim in the message (after Unicode normalization) and the other
-checks pass. There is no keyword or grammar rule for any language. Only the newest user message of each `add()` is
-classified (one model call per turn). Any model failure, and `MEMORY_SLOT_CLASSIFIER=off`, gives
-`cardinality: "multi"` with no slot: the claim is recorded and supersedes nothing.
+checks pass. There is no keyword or grammar rule for any language. Each user message is classified once per client
+and its typed decision is retained in a bounded identity cache, so whole-history resends do not repeat model calls. A
+fresh client classifies replayed history in session order before asserting, including after a process restart or cache
+eviction. Any model failure, and `MEMORY_SLOT_CLASSIFIER=off`, gives `cardinality: "multi"` with no slot: the claim is
+recorded and supersedes nothing.
 
 **A question is not a claim** (#320): when that same answer confidently says the message only asks something ("Where do
 I live?", "أين أسكن؟"), the message is recorded as an episode and never asserted, so it appears in the Conversation
-record and never under Known facts; a failed or disabled classifier still asserts it as `multi`, so a statement is
-never dropped.
+record and never under Known facts. A failed or disabled classifier still asserts it as `multi`, so a statement is
+never dropped. The classification cache belongs to one client process and stores only message identities and typed
+outcomes. It is bounded and is not a source of durable idempotency. The engine's idempotency keys remain authoritative
+when episode and claim writes are replayed.
 
 | Setting | Default | Meaning |
 |---|---|---|

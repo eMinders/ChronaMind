@@ -50,6 +50,8 @@ def test_g5_all_joint_statuses_and_cp_bounds():
     assert far["estimate"] == far["incidence"] == 0
     assert 0 < far["incidence_upper"] < far["ratio_upper"] < 0.05
     assert r["decision"]["statistical_success"] and not r["decision"]["release_authorized"]
+    cell = next(item for item in r["stratum_metrics"] if item["arm"] == "P")
+    assert cell["numerator"] == 510 and cell["denominator"] == 510 and cell["missing"] == 0
     rows[0] = rows[0].model_copy(
         update={
             "proposed": rows[0].proposed.model_copy(
@@ -68,6 +70,9 @@ def test_g5_no_admissions_and_invalid_grid():
     empty = scenario(511).model_copy(update={"cluster_id": "0"})
     r = p_report([empty])
     assert r["paired_precision"] is r["candidate_far"]["ratio_upper"] is None
+    for cell in r["stratum_metrics"]:
+        assert cell["executed_scenarios"] == cell["scheduled"] == 1
+        assert cell["denominator"] == 0 and cell["missing"] == 1 and cell["value"] is None
     assert r["decision"]["status"] == "inconclusive"
     with pytest.raises(ValueError, match="scenario_grid"):
         analyze_g5(["0", "1"], [empty, empty], iid_scenarios=True, sign_exchangeable=True)
@@ -116,6 +121,11 @@ def test_g5b_whole_users_and_controls():
     assert report["UM10"]["P-5/P-0"]["mean_exposure_gain"] == 5
     assert report["UM10"]["P-5/P-0"]["utility"]["interval"]["low"] == 0.25
     assert report["stale_contrast"]["interval"]["high"] == 0
+    metric = report["per_noise_metrics"]["consistent"]["toy-0/P-10"]
+    assert metric["UM5"] == {"numerator": 15, "denominator": 20, "missing": 0, "value": 0.75}
+    assert metric["UM5_conditional"]["missing"] == 1
+    assert metric["UM10"]["missing"] == 1
+    assert report["unavailable_metrics"]
     # Only the change level fails. Preserve its identity through the paired analysis.
     for i, r in enumerate(rows):
         if r.noise != "change":
@@ -134,6 +144,8 @@ def test_g5b_whole_users_and_controls():
 
 def test_g5b_invalid_grids_undefined_rates_and_intersection():
     users, rows = user_grid()
+    with pytest.raises(ValueError, match="trace_metric_grid"):
+        analyze_g5b(users, rows, sign_exchangeable=True, trace_metrics={})
     with pytest.raises(ValueError, match="user_noise_arm_grid"):
         analyze_g5b(users, rows[21:], sign_exchangeable=True)
     with pytest.raises(ValueError, match="user_noise_arm_grid"):

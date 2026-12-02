@@ -199,6 +199,7 @@ def _score(
         ):
             raise ValueError("sealed_user_roster_mismatch")
         records = []
+        trace_metrics = {}
         for (user, noise), gold in conditions.items():
             budgets = {}
             probe_predicates = set()
@@ -246,12 +247,18 @@ def _score(
                 )
                 record, metrics = score_user_trace(trace, gold)
                 records.append(record)
+                trace_metrics[(user, noise, arm)] = metrics
                 if arm.startswith("P-"):
                     budgets[arm] = trace
                 evidence.append(dict(user=user, noise=noise, arm=arm, metrics=metrics, counts=record.model_dump()))
             for arm in ("P-0", "P-5"):
                 validate_budget_replay(budgets[arm], budgets["P-10"])
-        report = analyze_g5b(label.roster, records, sign_exchangeable=label.sign_exchangeable)
+        report = analyze_g5b(
+            label.roster,
+            records,
+            sign_exchangeable=label.sign_exchangeable,
+            trace_metrics=trace_metrics,
+        )
     if observations.arms:
         raise ValueError("unexpected_observed_arm")
     if grid:
