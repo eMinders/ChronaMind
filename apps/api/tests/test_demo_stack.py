@@ -597,27 +597,25 @@ def test_seed_windows_tiktoken_cache_returns_none_and_cleans_up_on_curl_failure(
     assert list(cache_dir.iterdir()) == []
 
 
-def test_pid_matches_service_checks_windows_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
-    down = load_demo_module("down")
+@pytest.mark.parametrize("script", ["up", "down"])
+def test_pid_matches_service_checks_windows_command_line(script: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    demo = load_demo_module(script)
 
     class Completed:
         def __init__(self, stdout: str, returncode: int = 0) -> None:
             self.stdout = stdout
             self.returncode = returncode
 
-    monkeypatch.setattr(down.os, "name", "nt")
-    monkeypatch.setattr(down.shutil, "which", lambda cmd: "powershell.exe" if cmd == "powershell" else None)
+    monkeypatch.setattr(demo.os, "name", "nt")
+    monkeypatch.setattr(demo.shutil, "which", lambda cmd: None)
+    assert demo._pid_matches_service(4242, "app") is False
 
-    monkeypatch.setattr(
-        down.subprocess,
-        "run",
-        lambda *args, **kw: Completed("python.exe -c \"... uvicorn.Config('app.main:app', ...)\"\n"),
-    )
-    assert down._pid_matches_service(4242, "app") is True
-
-    monkeypatch.setattr(
-        down.subprocess,
-        "run",
-        lambda *args, **kw: Completed("notepad.exe C:\\notes.txt\n"),
-    )
-    assert down._pid_matches_service(4242, "app") is False
+    monkeypatch.setattr(demo.shutil, "which", lambda cmd: "powershell.exe")
+    for result, expected in (
+        (Completed("python.exe -c \"... uvicorn.Config('app.main:app', ...)\""), True),
+        (Completed("notepad.exe"), False),
+        (Completed("", returncode=1), False),
+    ):
+        monkeypatch.setattr(demo.subprocess, "run", lambda *args, result=result, **kw: result)
+        assert demo._pid_matches_service(4242, "app") is expected
+    assert demo._pid_matches_service(4242, "unknown") is False
