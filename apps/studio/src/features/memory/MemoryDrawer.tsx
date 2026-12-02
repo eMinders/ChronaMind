@@ -5,6 +5,7 @@ import { messageFor } from "@/api/errors";
 import { adjudicate, getMemoryItem, getProvenance } from "@/api/memory";
 import type { MemoryItem, MemoryKind } from "@/api/types";
 import { ChannelBadge } from "@/components/ChannelBadge";
+import { showsChannelBadge } from "@/components/memoryItemDisplay";
 import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
 import { Button } from "@/components/ui/button";
@@ -175,7 +176,9 @@ export function MemoryDrawer({
         ) : current ? (
           <>
             <div className="flex flex-wrap gap-2">
-              <ChannelBadge channel={current.channel} />
+              {showsChannelBadge(current) ? (
+                <ChannelBadge channel={current.channel} />
+              ) : null}
               <LifecycleBadge lifecycle={current.lifecycle} />
               <KindVerification
                 kind={current.kind}

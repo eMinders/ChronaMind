@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import type { MemoryItem } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { ChannelBadge } from "./ChannelBadge";
+import { showsChannelBadge } from "./memoryItemDisplay";
 import { LifecycleBadge } from "./LifecycleBadge";
 
 export interface MemoryItemRowProps {
@@ -23,11 +24,7 @@ export function MemoryItemRow({ item, onOpen, className }: MemoryItemRowProps) {
     >
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* A conversation turn (kind "episode") is a record of what was
-              said, not a channel member: its facts-channel membership would
-              render as a green "Facts" badge next to the verbatim text, so
-              the row shows no channel badge for it. */}
-          {item.kind !== "episode" ? (
+          {showsChannelBadge(item) ? (
             <ChannelBadge channel={item.channel} />
           ) : null}
           <LifecycleBadge lifecycle={item.lifecycle} />
