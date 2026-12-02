@@ -236,6 +236,23 @@ async def run_condition_arm(
             )
             latest = receipt.id if isinstance(receipt, Receipt) else None
     correction = await probe(engine, user, agent, methods["probe"], sources[-5:], queue) if model else None
+    if correction is not None:
+        queue.with_suffix(".correction.json").write_text(
+            json.dumps(
+                {
+                    "artifact_id": correction.artifact_id,
+                    "predicate": correction.predicate,
+                    "scope": correction.scope,
+                    "active_constraint": correction.active_constraint,
+                    "cycles": [
+                        {"number": c.number, "outcome": c.outcome, "rederived_id": c.rederived_id}
+                        for c in correction.cycles
+                    ],
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
     rows.append({"snapshots": snapshots, "dissent_targeted": correction is not None, "lift_evidence": False})
     rows.extend([c.rederived_id is not None for c in correction.cycles] if correction else [False] * 7)
     return rows

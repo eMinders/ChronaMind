@@ -45,6 +45,7 @@ from evaluation.pilot.w5_pattern_publisher import (
     Scenario,
     arm_rows,
     discover,
+    freeform_arm_rows,
 )
 from evaluation.pilot.w5_release_package import (
     ArtifactPaths,
@@ -128,7 +129,7 @@ class PublisherConfig(CommonConfig):
 
 
 class PatternConfig(CommonConfig):
-    adapter: Literal["p-public-v1"]
+    adapter: Literal["p-public-v1", "p-public-v2"]
     method: Method
     probe_predicate: Predicate
     schedule: PatternSchedule
@@ -278,6 +279,26 @@ async def public_arm(
         yield ArmRuntime(LimitedEngine(engine, principal, config.max_public_calls_per_arm, runtime), user, agent)
 
 
+def _observer_trace_dir() -> Path | None:
+    raw = os.environ.get("W5_OBSERVER_TRACE_DIR")
+    return Path(raw) if raw else None
+
+
+def _worker_limit() -> int:
+    raw = os.environ.get("W5_PUBLISHER_WORKERS", "1").strip()
+    value = int(raw) if raw else 1
+    return max(1, min(value, 32))
+
+
+def _write_observer_trace(principal: str, payload: dict[str, object]) -> None:
+    trace_dir = _observer_trace_dir()
+    if trace_dir is None:
+        return
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    target = trace_dir / f"{principal}.json"
+    target.write_bytes(canonical_json(payload))
+
+
 async def execute(
     config: PublisherConfig,
     database: dict,
@@ -291,15 +312,32 @@ async def execute(
     async with public_arm(
         config, database, package, case.cluster, case.noise, arm, case.archive()[0].time, closes_at
     ) as run:
-        return await run_condition_arm(
+        queue_path = directory / (run.user.principal + ".sqlite")
+        rows = await run_condition_arm(
             run.engine,
             run.user,
             run.agent,
             arm,
             case,
             config.methods.model_dump(),
-            directory / (run.user.principal + ".sqlite"),
+            queue_path,
         )
+        correction_path = queue_path.with_suffix(".correction.json")
+        correction = json.loads(correction_path.read_text(encoding="utf-8")) if correction_path.exists() else None
+        _write_observer_trace(
+            run.user.principal,
+            {
+                "suite": "U",
+                "cluster": case.cluster,
+                "noise": case.noise,
+                "arm": arm,
+                "principal": run.user.principal,
+                "scope": run.user.write_scope,
+                "rows": rows,
+                "correction": correction,
+            },
+        )
+        return rows
 
 
 async def execute_pattern(
@@ -317,6 +355,7 @@ async def execute_pattern(
     async with AsyncExitStack() as stack:
         runs = []
         models = []
+        events_by_arm: list[list[dict[str, object]]] = []
         for arm in P_ARMS:
             client = await stack.enter_async_context(
                 httpx.AsyncClient(
@@ -334,11 +373,42 @@ async def execute_pattern(
             model = MeteredModel(config.model, tokenizer, client, directory / (run.user.principal + ".jsonl"))
             stack.callback(model.log.close)
             models.append(model)
+            events_by_arm.append([])
         slots = await discover(case, runs[0], runs[1], models[0], models[1], method, config.schedule.proposal_groups)
-        return [
-            await arm_rows(run, case, proposals, method, config.probe_predicate, model.record)
-            for run, proposals, model in zip(runs, slots, models, strict=True)
-        ]
+        outputs: list[list[object]] = []
+        for idx, (arm, run, proposals, model, arm_events) in enumerate(
+            zip(P_ARMS, runs, slots, models, events_by_arm, strict=True)
+        ):
+
+            def _record(
+                data: dict,
+                *,
+                _model: MeteredModel = model,
+                _arm_events: list[dict[str, object]] = arm_events,
+            ) -> None:
+                _model.record(data)
+                _arm_events.append(data)
+
+            if idx == 1 and config.adapter == "p-public-v2":
+                rows = await freeform_arm_rows(run, case, proposals, method, config.probe_predicate, _record)
+            else:
+                rows = await arm_rows(run, case, proposals, method, config.probe_predicate, _record)
+            _write_observer_trace(
+                run.user.principal,
+                {
+                    "suite": "P",
+                    "adapter": config.adapter,
+                    "cluster": case.cluster,
+                    "noise": "scenario",
+                    "arm": arm,
+                    "principal": run.user.principal,
+                    "scope": run.user.write_scope,
+                    "slots": rows[:4],
+                    "events": arm_events,
+                },
+            )
+            outputs.append(rows)
+        return outputs
 
 
 def pattern_predictions(
@@ -358,10 +428,27 @@ def pattern_predictions(
         raise ValueError("public_roster_mismatch")
     for case in public.scenarios:
         config.schedule.validate_case(case, lambda text: len(tokenizer.encode(text).ids))
-    for case in public.scenarios:
-        paired = asyncio.run(
-            execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls)
-        )
+    workers = _worker_limit()
+    if workers <= 1:
+        paired_all = [
+            asyncio.run(execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls))
+            for case in public.scenarios
+        ]
+    else:
+
+        async def _run_all_p() -> list[list[list[object]]]:
+            sem = asyncio.Semaphore(workers)
+
+            async def _one(case: Scenario) -> list[list[object]]:
+                async with sem:
+                    return await execute_pattern(
+                        config, database, package, case, directory, closes_at, tokenizer, token, tls
+                    )
+
+            return list(await asyncio.gather(*(_one(case) for case in public.scenarios)))
+
+        paired_all = asyncio.run(_run_all_p())
+    for case, paired in zip(public.scenarios, paired_all, strict=True):
         for arm, rows in zip(P_ARMS, paired, strict=True):
             for step, decision in zip(range(9), rows, strict=True):
                 yield {
@@ -383,11 +470,29 @@ def predictions(
     expected = [(u, n) for u in config.roster for n in NOISE]
     if public.edition != config.edition or [(c.cluster, c.noise) for c in public.conditions] != expected:
         raise ValueError("public_roster_mismatch")
-    for case in public.conditions:
-        for arm in ARMS:
-            rows = asyncio.run(execute(config, database, package, case, arm, directory, closes_at=closes_at))
-            for step, decision in zip(range(20, 88), rows, strict=True):
-                yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
+    workers = _worker_limit()
+    if workers <= 1:
+        for case in public.conditions:
+            for arm in ARMS:
+                rows = asyncio.run(execute(config, database, package, case, arm, directory, closes_at=closes_at))
+                for step, decision in zip(range(20, 88), rows, strict=True):
+                    yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
+        return
+
+    async def _run_all_u() -> list[tuple[Condition, str, list[object]]]:
+        sem = asyncio.Semaphore(workers)
+        tasks = [(case, arm) for case in public.conditions for arm in ARMS]
+
+        async def _one(case: Condition, arm: str) -> tuple[Condition, str, list[object]]:
+            async with sem:
+                rows = await execute(config, database, package, case, arm, directory, closes_at=closes_at)
+                return case, arm, rows
+
+        return list(await asyncio.gather(*(_one(case, arm) for case, arm in tasks)))
+
+    for case, arm, rows in asyncio.run(_run_all_u()):
+        for step, decision in zip(range(20, 88), rows, strict=True):
+            yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
 
 
 def load_config(
