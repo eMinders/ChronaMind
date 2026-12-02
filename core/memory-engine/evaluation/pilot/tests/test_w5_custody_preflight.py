@@ -56,6 +56,13 @@ async def test_preflight_reports_measured_settings_grants_and_external_gaps(monk
                     assert len(report["roles"]) == 4 and len(report["relations"]) == 7
                     assert report["roles"][0]["relation_privileges"] == []
                     assert len(report["roles"][0]["executable_functions"]) == 4
+                    db.execute("CREATE VIEW w5_pilot.unexpected AS SELECT 1 AS value")
+                    unexpected = preflight.measure(observer, publishers, scorers)
+                    assert "custody_relation_inventory" in unexpected["database_findings"]
+                    db.execute("DROP VIEW w5_pilot.unexpected")
+                    db.execute("CREATE SEQUENCE w5_pilot.unexpected")
+                    unexpected = preflight.measure(observer, publishers, scorers)
+                    assert "custody_relation_inventory" in unexpected["database_findings"]
                     observer.execute("SET synchronous_commit = off")
                     db.execute(
                         sql.SQL("GRANT SELECT (sealed_partition) ON w5_pilot.edition TO {}").format(

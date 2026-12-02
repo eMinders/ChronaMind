@@ -96,6 +96,8 @@ def _query_facts(
     engine_token: str,
     user_id: str,
     request_fn: RequestFn,
+    *,
+    timeout: float = 15.0,
 ) -> tuple[int, list[str]]:
     """Run ``query`` (``current_state``) as ``user_id`` and return ``(status, non_episode_facts)``."""
     status, body = request_fn(
@@ -107,7 +109,7 @@ def _query_facts(
             "arguments": {"request": {"mode": "current_state", "scope": f"/u/{user_id}/", "limit": 200}},
         },
         token=engine_token,
-        timeout=15.0,
+        timeout=timeout,
     )
     if status != 200 or not isinstance(body, dict):
         return status, []
@@ -128,15 +130,25 @@ def _poll_facts(
     deadline = time.monotonic() + timeout_seconds
     last_facts: list[str] = []
     while True:
-        status, facts = _query_facts(engine_url, engine_token, user_id, request_fn)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, last_facts
+        status, facts = _query_facts(
+            engine_url,
+            engine_token,
+            user_id,
+            request_fn,
+            timeout=min(15.0, remaining),
+        )
         if status == 200:
             last_facts = facts
             if predicate(facts):
                 return True, facts
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return False, last_facts
         if poll_interval > 0:
-            time.sleep(poll_interval)
+            time.sleep(min(poll_interval, remaining))
 
 
 def _extract_token(body: object) -> str | None:

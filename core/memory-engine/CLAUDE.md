@@ -18,13 +18,12 @@ Read in this order, and when two disagree, the earlier one is right and the late
 1. **[`PLAN/V2/ARCHITECTURE_V2.md`](PLAN/V2/ARCHITECTURE_V2.md)** — the target model: the axes, the artifacts, the
    closed lifecycle transition table, scope hierarchy, staged retrieval, deletion ordering, and invariants `I1′`–`I17`.
    Normative for implementation.
-2. **[`PLAN/V2/DECISIONS_V2.md`](PLAN/V2/DECISIONS_V2.md)** — `V2-D01`…`V2-D84`: the binding record of what was decided,
+2. **[`PLAN/V2/DECISIONS_V2.md`](PLAN/V2/DECISIONS_V2.md)** — the binding record of what was decided,
    why, and what it supersedes. An amendment here beats the architecture text **only** for the passage it names.
 3. **[`PLAN/V2/INVARIANT_LEDGER.md`](PLAN/V2/INVARIANT_LEDGER.md)** — one row per declared invariant with its enforcement
    status (`ENFORCED` / `PARTIAL` / `UNENFORCED` / `PLANNED`), its `path::symbol` site, its tests, and its honest gap with
    an owner. **This table, not the architecture text, says what is actually enforced today.**
-4. **[`PLAN/V2/THREAT_MODEL.md`](PLAN/V2/THREAT_MODEL.md)** — `T-01`…`T-30`: every path by which a caller could learn
-   that another tenant's memory exists, with its mitigation, test and status.
+4. **[`PLAN/V2/THREAT_MODEL.md`](PLAN/V2/THREAT_MODEL.md)** — the tracked threats, with their mitigations, tests and status.
 5. **[`PLAN/V2/CHANNELS.md`](PLAN/V2/CHANNELS.md)**, **[`DELETION_ORDER.md`](PLAN/V2/DELETION_ORDER.md)**,
    **[`COVERAGE.md`](PLAN/V2/COVERAGE.md)** — channel membership and integrity (`C-P1`…`C-P6`, `R1`…`R5`), the two-phase
    deletion order, and which task owns which architecture element.
@@ -39,12 +38,11 @@ Frozen and checksum-bound (`validation/document_hashes.txt`): `Graduation_Projec
 `PLAN/` outside `V2/`, `PROJECT_ROADMAP.md`, `REFACTORING.md` and `Graduation_Project_Proposal.md`'s phase plan are the
 **superseded v1** record: history, never instruction for new work.
 
-## Current state (verified on `main`, 2026-11-21)
+## Pre-W6 engineering state
 
-- Waves **W0–W3 complete**, gate **G3** signed off; **W3.5** (`E-040`–`E-045`) and **W3.6** (`E-046`–`E-052`) landed. W4
-  and later are **not authorised** without the Project Owner's instruction (`PLAN/V2/APPROVAL.md`, `ROADMAP_V2.md` §4.1).
-  The map is [`PLAN/V2/COMPONENT_MAP.md`](PLAN/V2/COMPONENT_MAP.md).
-- **All 31** contract operations dispatch through `Engine.call`; `api/wiring.UNWIRED_OPERATIONS` is **empty** and
+- W4 and the thirteen W5 implementation tasks landed. Tracker #75 remains open for G5 and G5b. Entry to W6 also
+  requires separate Project Owner authorization. See the [pre-W6 readiness record](evaluation/pilot/W5_PRE_W6_READINESS.md).
+- **All 33** contract operations dispatch through `Engine.call`; `api/wiring.UNWIRED_OPERATIONS` is **empty** and
   asserted. `E-048` (`V2-D97`) wired `stats`, `verify` (`I11`), `dissent`, `expire`, `rebuild_index` and `export`
   (migration 25, an epoch-bound manifest); `E-053` (`V2-D105`) added `lift` (reopen a dissent on *grounded* evidence;
   deleting that evidence re-blocks) and `constraints`, so `I16` is `ENFORCED`. `refute` and `host/` landed in `E-046`.
@@ -61,15 +59,15 @@ Frozen and checksum-bound (`validation/document_hashes.txt`): `Graduation_Projec
   `claude-haiku-5-5` the documented latency fallback; embeddings **locally** (`bge-m3` ONNX), because the provider serves
   no `/embeddings`. Read path: an optional **relevance judge** (`bge-reranker-v2-m3` ONNX, `V2-D104`) gates the fused
   page at a measured floor; no-match false positives 0.125 → 0. BM25 and order-only reranking stay rejected.
-- **Migrations 1–28** applied and registered; rollbacks 25/26 refuse to discard data unless
-  `SET LOCAL cme.rollback_discard` names it. `027` erases orphaned entities; `028` lets a manifest cascade with its user. The suite is **4,520+ passed / 21 skipped** against PostgreSQL 16.15 + pgvector 0.8.7 + `pg_trgm`; the three extensions are
+- **Migrations 1–37** are registered; rollbacks 25/26 refuse to discard data unless
+  `SET LOCAL cme.rollback_discard` names it. `027` erases orphaned entities; `028` lets a manifest cascade with its user. The three extensions are
   bootstrapped into `public` by `migrate.EXTENSIONS`, so the catalog fingerprint never carries another project's
   functions.
 
 ## How it runs
 
-- **One door.** `api/entry.py::Engine.call` authorises, validates argument names against `api/contract.py`'s 29
-  operations, enforces every declared condition code (`CONDITION_CHECKS`, in `CONDITION_ORDER`), dispatches, and maps
+- **One door.** `api/entry.py::Engine.call` authorises, validates argument names against the operations declared in
+  `api/contract.py`, enforces every declared condition code (`CONDITION_CHECKS`, in `CONDITION_ORDER`), dispatches, and maps
   every failure to the seven static codes of `API_V2.md` §1.1. `internal_error` carries no message and is returned only
   by `Engine.call` (`V2-D58`). `api/wiring.py::wire_engine` is the one composition a deployment uses.
 - **One tenant boundary.** Every statement a handler runs goes through `api/runtime.py::Runtime.session`, which enters
@@ -172,7 +170,7 @@ hid answers that keep a stale value. Labels stay in the model's vocabulary; a te
 
 ## Commands
 
-**Pre-W5 verification.** While held-out inputs are closed, run `bash scripts/check_pre_w5.sh`. Full CI stays withheld while its jobs use real split inputs.
+**Pre-W6 verification.** Run `bash scripts/check_pre_w6.sh` for the source-only design rehearsal and paired-runner controls. `bash scripts/check_pre_w5.sh` reproduces the earlier pre-W5 check.
 
 **Iterating:**
 
