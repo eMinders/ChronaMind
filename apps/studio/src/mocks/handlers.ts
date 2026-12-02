@@ -13,6 +13,11 @@
  * Every transition is timestamped, so Time Travel (`/timeline`, `/changes`) answers from what was believed at the asked
  * instant, exactly as the engine does: at the Paris message's marker (its send time) the account still lived in Berlin.
  *
+ * **Chat.** The scripted demo messages get scripted replies ("Where do I live?" answers from the step in force, so it
+ * names Paris once the Paris message has landed); anything else gets the `MOCK_REPLY` fallback. Every message is
+ * recorded as an episode, like the engine's `ingest_episode`, so an account's conversation record is its actual turns;
+ * a persona with no chat history (Layla) keeps the recorded fixture record.
+ *
  * **State lives in `sessionStorage`**, like the real session (`chronamind.auth`): the handlers run in the page, and a
  * navigation reloads the page, so module state alone would forget the conversation between two journeys.
  *
@@ -39,6 +44,23 @@ interface MockState {
 
 export const MOCK_STATE_KEY = "chronamind.mock.state";
 export const MOCK_REPLY = "Demo reply.";
+
+/**
+ * The scripted demo messages get a plausible answer; anything else gets the
+ * fallback. The question is answered from the step in force *after* the move,
+ * so "Where do I live?" names Paris once the Paris message has landed.
+ */
+function replyFor(text: string, step: Step): string {
+  if (/where.*(live|reside)/i.test(text)) {
+    if (step === "paris")
+      return "You told me you moved to Paris last week — so you live in Paris.";
+    if (step === "berlin") return "You told me you live in Berlin.";
+    return "I don't know where you live yet.";
+  }
+  if (/Paris|باريس/i.test(text)) return "Got it — you now live in Paris.";
+  if (/Berlin|برلين/i.test(text)) return "Noted — you live in Berlin.";
+  return MOCK_REPLY;
+}
 const USER_TOKEN = "mock-user:";
 const SESSION_TOKEN = "mock-session:";
 
@@ -105,11 +127,55 @@ function itemsOf(view: MemoryView): MemoryItem[] {
 }
 
 /** An item readable by id in this step: everything listed, plus Layla's held claim while it is held. */
-function findItem(step: Step, id: string): MemoryItem | undefined {
+function findItem(
+  step: Step,
+  id: string,
+  acc?: Account,
+): MemoryItem | undefined {
   if (step === "layla" && id === LAYLA_HELD_CLAIM_ID) {
     return fixtures.laylaHeldClaim;
   }
-  return itemsOf(VIEWS[step]).find((item) => item.id === id);
+  const listed = itemsOf(VIEWS[step]).find((item) => item.id === id);
+  if (listed) return listed;
+  return acc
+    ? conversationOf(acc, step).find((item) => item.id === id)
+    : undefined;
+}
+
+/** One episode per recorded turn, like the engine's `ingest_episode` (every message, user or assistant). */
+function episodeItem(index: number, content: string): MemoryItem {
+  return {
+    id: `mock-episode-${index}`,
+    kind: "episode",
+    lifecycle: "observed",
+    channel: "facts",
+    content,
+    verification: "none",
+    label: null,
+    support_summary: "",
+    bound: null,
+    conflict_sides: [],
+    sources: [
+      {
+        readable: true,
+        source_type: "external",
+        derivation_type: "primary",
+        ref: "app://session/mock",
+      },
+    ],
+  };
+}
+
+/**
+ * The conversation record. The engine records every message of a session as an
+ * episode, so an account with chat history shows its actual turns — a question
+ * like "Where do I live?" is in the record, never under Known facts. An account
+ * with no history (Layla's seeded persona) keeps the recorded fixture record.
+ */
+function conversationOf(acc: Account, step: Step): MemoryItem[] {
+  const turns = Object.values(acc.sessions).flat();
+  if (turns.length === 0) return VIEWS[step].conversation;
+  return turns.map((message, index) => episodeItem(index, message.content));
 }
 
 function bearer(request: Request, prefix: string): string | null {
@@ -236,7 +302,7 @@ export const handlers = [
     const history = [
       ...(acc.sessions[session] ?? []),
       { role: "user", content: text },
-      { role: "assistant", content: MOCK_REPLY },
+      { role: "assistant", content: replyFor(text, stepAt(acc, Date.now())) },
     ] satisfies ChatMessage[];
     acc.sessions[session] = history;
     save(state);
@@ -246,7 +312,9 @@ export const handlers = [
   http.get(`${MEMORY}/`, ({ request }) => {
     const user = signedIn(request);
     if (!user) return unauthorized();
-    return json(VIEWS[stepAt(user.acc, Date.now())]);
+    const step = stepAt(user.acc, Date.now());
+    const view = VIEWS[step];
+    return json({ ...view, conversation: conversationOf(user.acc, step) });
   }),
 
   http.post(`${MEMORY}/search`, async ({ request }) => {
@@ -254,7 +322,8 @@ export const handlers = [
     if (!user) return unauthorized();
     const { text } = (await request.json()) as { text: string };
     const needle = text.toLowerCase();
-    const view = VIEWS[stepAt(user.acc, Date.now())];
+    const step = stepAt(user.acc, Date.now());
+    const view = VIEWS[step];
     const match = (items: MemoryItem[]) =>
       items.filter((item) => item.content.toLowerCase().includes(needle));
     return json({
@@ -263,7 +332,7 @@ export const handlers = [
       hypotheses: match(view.hypotheses),
       procedures: match(view.procedures),
       conflicts: match(view.conflicts),
-      conversation: match(view.conversation),
+      conversation: match(conversationOf(user.acc, step)),
     });
   }),
 
@@ -307,7 +376,8 @@ export const handlers = [
     const user = signedIn(request);
     if (!user) return unauthorized();
     const id = String(params.id);
-    if (!findItem(stepAt(user.acc, Date.now()), id)) return notFound();
+    if (!findItem(stepAt(user.acc, Date.now()), id, user.acc))
+      return notFound();
     return json({ ...fixtures.provenanceParis, id });
   }),
 
@@ -335,7 +405,11 @@ export const handlers = [
   http.get(`${MEMORY}/:id`, ({ request, params }) => {
     const user = signedIn(request);
     if (!user) return unauthorized();
-    const item = findItem(stepAt(user.acc, Date.now()), String(params.id));
+    const item = findItem(
+      stepAt(user.acc, Date.now()),
+      String(params.id),
+      user.acc,
+    );
     if (!item) return notFound();
     return json({ ...item, request_id: fixtures.itemParis.request_id });
   }),

@@ -1,7 +1,7 @@
 /** The mock state machine (WEB-13), driven through its handlers without a browser. */
 import { getResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { MemoryView, TimelineView } from "@/api/types";
+import type { ChatMessage, MemoryView, TimelineView } from "@/api/types";
 import { LAYLA_EMAIL, LAYLA_HELD_CLAIM_ID } from "./fixtures";
 import { handlers, MOCK_STATE_KEY } from "./handlers";
 
@@ -130,5 +130,47 @@ describe("mock mode state machine", () => {
 
   it("refuses a request without a token, like the app", async () => {
     expect((await call("/api/v1/memory/")).status).toBe(401);
+  });
+
+  it("answers the demo question from what it believes, and the turn lands in the record", async () => {
+    const { user, chat } = await signIn("demo@example.com");
+    await say(chat, "I live in Berlin");
+    await say(chat, "I moved to Paris last week");
+    const ask = await call("/api/v1/chatbot/chat", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${chat}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Where do I live?" }],
+      }),
+    });
+    const { messages } = (await ask.json()) as { messages: ChatMessage[] };
+    // Checkpoint A, step 5: the answer to "Where do I live?" names Paris.
+    expect(messages.at(-1)?.content).toContain("Paris");
+
+    const view = await get<MemoryView>(user, "/api/v1/memory/");
+    const record = view.conversation.map((item) => item.content);
+    expect(record).toContain("I live in Berlin");
+    expect(record).toContain("I moved to Paris last week");
+    expect(record).toContain("Where do I live?");
+  });
+
+  it("after forget, a new session's question is in the record and asserts nothing", async () => {
+    const { user, chat } = await signIn("demo@example.com");
+    await say(chat, "I live in Berlin");
+    await call("/api/v1/memory/forget", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${user}` },
+    });
+    const fresh = await signIn("demo@example.com");
+    await say(fresh.chat, "Where do I live?");
+
+    const view = await get<MemoryView>(user, "/api/v1/memory/");
+    expect(facts(view)).toEqual([]);
+    expect(view.conversation.map((item) => item.content)).toContain(
+      "Where do I live?",
+    );
   });
 });
