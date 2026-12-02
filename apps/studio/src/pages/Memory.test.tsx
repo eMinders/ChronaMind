@@ -206,6 +206,33 @@ it("the drawer calls a conversation turn a Conversation, not an episode", async 
   expect(within(dialog).queryByText(/episode/)).not.toBeInTheDocument();
 });
 
+it("the drawer shows no channel badge for a conversation turn, so it cannot read as a fact", async () => {
+  stubApi({
+    "GET /api/v1/memory/health": json(200, { engine: "up" }),
+    "GET /api/v1/memory/": json(200, empty),
+    // A turn arrives with channel "facts": the API moves episodes from the
+    // facts channel into conversation (apps/api memory_view.py).
+    "GET /api/v1/memory/ep-1": json(200, {
+      ...claim,
+      id: "ep-1",
+      kind: "episode",
+      channel: "facts",
+      lifecycle: "observed",
+      verification: "none",
+    }),
+    "GET /api/v1/memory/ep-1/provenance": json(200, {
+      edges: [],
+      depth_limited: false,
+    }),
+  });
+  openExplorer("/memory/ep-1");
+  const dialog = await screen.findByRole("dialog", { name: "Memory detail" });
+  await within(dialog).findByText(claim.content); // the item has loaded
+  expect(within(dialog).getByText("Conversation")).toBeInTheDocument();
+  expect(within(dialog).getByText("Observed")).toBeInTheDocument();
+  expect(within(dialog).queryByText("Facts")).not.toBeInTheDocument();
+});
+
 it("submits only one decision and refreshes the authorized item and Explorer lists", async () => {
   const asserted = { ...claim, channel: "facts", lifecycle: "asserted" };
   let confirmed = false;

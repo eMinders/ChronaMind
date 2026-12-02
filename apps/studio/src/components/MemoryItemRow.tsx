@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import type { MemoryItem } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { ChannelBadge } from "./ChannelBadge";
+import { showsChannelBadge } from "./memoryItemDisplay";
 import { LifecycleBadge } from "./LifecycleBadge";
 
 export interface MemoryItemRowProps {
@@ -23,7 +24,9 @@ export function MemoryItemRow({ item, onOpen, className }: MemoryItemRowProps) {
     >
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <ChannelBadge channel={item.channel} />
+          {showsChannelBadge(item) ? (
+            <ChannelBadge channel={item.channel} />
+          ) : null}
           <LifecycleBadge lifecycle={item.lifecycle} />
           {item.label ? (
             <span className="text-xs font-medium text-muted-foreground">
