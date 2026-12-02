@@ -1,5 +1,5 @@
 {
-  "id": "v_ed1e7bc96d554c18a048e66debc85248",
+  "id": "v_2cc391a69c59471bbcf2a2dd4b094589",
   "kind": "claim",
   "lifecycle": "asserted",
   "channel": "facts",
@@ -17,5 +17,5 @@
       "ref": "app://session/demo-session"
     }
   ],
-  "request_id": "7c78482f-1d82-4618-8a45-ce1012760384"
+  "request_id": "67b089ec-cf10-4123-8207-26306093b7a3"
 }
