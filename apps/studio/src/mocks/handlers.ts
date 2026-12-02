@@ -13,6 +13,13 @@
  * Every transition is timestamped, so Time Travel (`/timeline`, `/changes`) answers from what was believed at the asked
  * instant, exactly as the engine does: at the Paris message's marker (its send time) the account still lived in Berlin.
  *
+ * **Chat.** The scripted demo messages get scripted replies ("Where do I live?" answers from the step in force after the
+ * move, so it names Paris once the Paris message has landed; on Layla's account it answers from her seeded memory, and
+ * a city message there does not acknowledge a move that did not happen); anything else gets the `MOCK_REPLY` fallback.
+ * Every message is recorded as an episode with the instant it landed, like the engine's `ingest_episode`: an account's
+ * conversation record is its actual turns (Layla's seeded record is extended, not replaced), and Time Travel filters it
+ * by the asked instant.
+ *
  * **State lives in `sessionStorage`**, like the real session (`chronamind.auth`): the handlers run in the page, and a
  * navigation reloads the page, so module state alone would forget the conversation between two journeys.
  *
@@ -25,11 +32,16 @@ import { fixtures, LAYLA_EMAIL, LAYLA_HELD_CLAIM_ID } from "./fixtures";
 type Step =
   "empty" | "berlin" | "paris" | "layla" | "layla-confirmed" | "layla-denied";
 
+/** A chat message plus the instant (ms) it landed; Time Travel filters turns by it. Never sent to the app. */
+interface StoredTurn extends ChatMessage {
+  at: number;
+}
+
 interface Account {
   /** The memory step in force, with the instant (ms) each step began; the first entry is the account's creation. */
   steps: { at: number; step: Step }[];
   /** Chat history per chat session token. */
-  sessions: Record<string, ChatMessage[]>;
+  sessions: Record<string, StoredTurn[]>;
 }
 
 interface MockState {
@@ -39,6 +51,28 @@ interface MockState {
 
 export const MOCK_STATE_KEY = "chronamind.mock.state";
 export const MOCK_REPLY = "Demo reply.";
+
+/**
+ * The scripted demo messages get a plausible answer; anything else gets the
+ * fallback. The question is answered from the step in force *after* the move,
+ * so "Where do I live?" names Paris once the Paris message has landed. On
+ * Layla's account it answers from her seeded memory, and a city message does
+ * not acknowledge a move the state machine did not make.
+ */
+function replyFor(text: string, before: Step, after: Step): string {
+  if (/where.*(live|reside)/i.test(text)) {
+    if (after === "paris")
+      return "You told me you moved to Paris last week — so you live in Paris.";
+    if (after === "berlin") return "You told me you live in Berlin.";
+    if (after.startsWith("layla")) return "You told me you moved to Cairo.";
+    return "I don't know where you live yet.";
+  }
+  if (/Paris|باريس/i.test(text) && before !== after && after === "paris")
+    return "Got it — you now live in Paris.";
+  if (/Berlin|برلين/i.test(text) && before === "empty" && after === "berlin")
+    return "Noted — you live in Berlin.";
+  return MOCK_REPLY;
+}
 const USER_TOKEN = "mock-user:";
 const SESSION_TOKEN = "mock-session:";
 
@@ -105,11 +139,79 @@ function itemsOf(view: MemoryView): MemoryItem[] {
 }
 
 /** An item readable by id in this step: everything listed, plus Layla's held claim while it is held. */
-function findItem(step: Step, id: string): MemoryItem | undefined {
+function findItem(
+  step: Step,
+  id: string,
+  acc?: Account,
+): MemoryItem | undefined {
   if (step === "layla" && id === LAYLA_HELD_CLAIM_ID) {
     return fixtures.laylaHeldClaim;
   }
-  return itemsOf(VIEWS[step]).find((item) => item.id === id);
+  const listed = itemsOf(VIEWS[step]).find((item) => item.id === id);
+  if (listed) return listed;
+  return acc
+    ? conversationOf(acc, step).find((item) => item.id === id)
+    : undefined;
+}
+
+/** One episode per recorded turn, like the engine's `ingest_episode` (every message, user or assistant). */
+function episodeItem(id: string, content: string): MemoryItem {
+  return {
+    id,
+    kind: "episode",
+    lifecycle: "observed",
+    channel: "facts",
+    content,
+    verification: "none",
+    label: null,
+    support_summary: "",
+    bound: null,
+    conflict_sides: [],
+    sources: [
+      {
+        readable: true,
+        source_type: "external",
+        derivation_type: "primary",
+        ref: "app://session/mock",
+      },
+    ],
+  };
+}
+
+/**
+ * Every recorded turn of the account, oldest session first. The id is
+ * (session order, position in session), so a turn keeps its id no matter what
+ * later happens in another session.
+ */
+function turnsOf(acc: Account): { at: number; id: string; content: string }[] {
+  return Object.entries(acc.sessions).flatMap(([, history], sessionOrder) =>
+    history.map((turn, index) => ({
+      at: turn.at,
+      id: `mock-episode-${sessionOrder + 1}-${index + 1}`,
+      content: turn.content,
+    })),
+  );
+}
+
+/**
+ * The conversation record as it stood at `at`. The engine records every message
+ * of a session as an episode, so an account with chat history shows its actual
+ * turns — a question like "Where do I live?" is in the record, never under
+ * Known facts. Layla's seeded record comes first and is extended, not replaced,
+ * by her turns; an account with no turns shows only its (empty) fixture record.
+ */
+function conversationOf(
+  acc: Account,
+  step: Step,
+  at = Date.now(),
+): MemoryItem[] {
+  const seeded = step.startsWith("layla") ? VIEWS[step].conversation : [];
+  const turns = turnsOf(acc).filter((turn) => turn.at <= at);
+  if (turns.length === 0) return seeded;
+  return [
+    ...seeded,
+    ...turns.map((turn) => episodeItem(turn.id, turn.content)),
+  ];
 }
 
 function bearer(request: Request, prefix: string): string | null {
@@ -214,7 +316,14 @@ export const handlers = [
     const session = bearer(request, SESSION_TOKEN);
     if (!session) return unauthorized();
     const acc = account(load(), emailOf(session, SESSION_TOKEN));
-    return json({ messages: acc.sessions[session] ?? [] });
+    // the send time is mock-internal; the API message is role and content only
+    const history = acc.sessions[session] ?? [];
+    return json({
+      messages: history.map((turn) => ({
+        role: turn.role,
+        content: turn.content,
+      })),
+    });
   }),
 
   http.post("/api/v1/chatbot/chat", async ({ request }) => {
@@ -224,20 +333,24 @@ export const handlers = [
     const text = messages.at(-1)?.content ?? "";
     const state = load();
     const acc = account(state, emailOf(session, SESSION_TOKEN));
-    const current = stepAt(acc, Date.now());
-    if (current === "empty" && /Berlin|برلين/i.test(text))
-      moveTo(acc, "berlin");
+    const before = stepAt(acc, Date.now());
+    if (before === "empty" && /Berlin|برلين/i.test(text)) moveTo(acc, "berlin");
     if (
-      (current === "empty" || current === "berlin") &&
+      (before === "empty" || before === "berlin") &&
       /Paris|باريس/i.test(text)
     ) {
       moveTo(acc, "paris");
     }
+    const now = Date.now();
     const history = [
       ...(acc.sessions[session] ?? []),
-      { role: "user", content: text },
-      { role: "assistant", content: MOCK_REPLY },
-    ] satisfies ChatMessage[];
+      { role: "user", content: text, at: now },
+      {
+        role: "assistant",
+        content: replyFor(text, before, stepAt(acc, now)),
+        at: now,
+      },
+    ] satisfies StoredTurn[];
     acc.sessions[session] = history;
     save(state);
     return json({ messages: history });
@@ -246,7 +359,9 @@ export const handlers = [
   http.get(`${MEMORY}/`, ({ request }) => {
     const user = signedIn(request);
     if (!user) return unauthorized();
-    return json(VIEWS[stepAt(user.acc, Date.now())]);
+    const step = stepAt(user.acc, Date.now());
+    const view = VIEWS[step];
+    return json({ ...view, conversation: conversationOf(user.acc, step) });
   }),
 
   http.post(`${MEMORY}/search`, async ({ request }) => {
@@ -254,7 +369,8 @@ export const handlers = [
     if (!user) return unauthorized();
     const { text } = (await request.json()) as { text: string };
     const needle = text.toLowerCase();
-    const view = VIEWS[stepAt(user.acc, Date.now())];
+    const step = stepAt(user.acc, Date.now());
+    const view = VIEWS[step];
     const match = (items: MemoryItem[]) =>
       items.filter((item) => item.content.toLowerCase().includes(needle));
     return json({
@@ -263,7 +379,7 @@ export const handlers = [
       hypotheses: match(view.hypotheses),
       procedures: match(view.procedures),
       conflicts: match(view.conflicts),
-      conversation: match(view.conversation),
+      conversation: match(conversationOf(user.acc, step)),
     });
   }),
 
@@ -271,12 +387,14 @@ export const handlers = [
     const user = signedIn(request);
     if (!user) return unauthorized();
     const at = new URL(request.url).searchParams.get("at") ?? "";
-    const view = VIEWS[stepAt(user.acc, Date.parse(at))];
+    const instant = Date.parse(at);
+    const step = stepAt(user.acc, instant);
+    const view = VIEWS[step];
     return json({
       request_id: view.request_id,
       at,
       beliefs: [...view.known_facts, ...view.hypotheses, ...view.conflicts],
-      conversation: view.conversation,
+      conversation: conversationOf(user.acc, step, instant),
     });
   }),
 
@@ -307,8 +425,17 @@ export const handlers = [
     const user = signedIn(request);
     if (!user) return unauthorized();
     const id = String(params.id);
-    if (!findItem(stepAt(user.acc, Date.now()), id)) return notFound();
-    return json({ ...fixtures.provenanceParis, id });
+    const item = findItem(stepAt(user.acc, Date.now()), id, user.acc);
+    if (!item) return notFound();
+    // one edge from the record's own source, so the drawer never shows a
+    // source the record did not declare
+    return json({
+      request_id: fixtures.provenanceParis.request_id,
+      id,
+      depth: 1,
+      depth_limited: false,
+      edges: item.sources.slice(0, 1).map((source) => ({ depth: 1, source })),
+    });
   }),
 
   http.post(`${MEMORY}/:id/adjudicate`, async ({ request, params }) => {
@@ -335,7 +462,11 @@ export const handlers = [
   http.get(`${MEMORY}/:id`, ({ request, params }) => {
     const user = signedIn(request);
     if (!user) return unauthorized();
-    const item = findItem(stepAt(user.acc, Date.now()), String(params.id));
+    const item = findItem(
+      stepAt(user.acc, Date.now()),
+      String(params.id),
+      user.acc,
+    );
     if (!item) return notFound();
     return json({ ...item, request_id: fixtures.itemParis.request_id });
   }),
