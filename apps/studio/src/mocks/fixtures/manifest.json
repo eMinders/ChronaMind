@@ -1,112 +1,112 @@
 {
   "source": "recorded",
-  "model_source": "local_stub",
-  "note": "Captured by npm run record-fixtures against an isolated real FastAPI app, engine and PostgreSQL stack using a deterministic loopback model stub. Not designated live-LLM evidence.",
+  "model_source": "unspecified",
+  "note": "Recorded from the live stack by npm run record-fixtures.",
   "steps": [
     {
       "step": "health",
       "method": "GET",
       "path": "/api/v1/memory/health",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:17.438Z"
+      "recorded_at": "2026-12-02T01:50:50.469Z"
     },
     {
       "step": "auth-register",
       "method": "POST",
       "path": "/api/v1/auth/register",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:17.675Z"
+      "recorded_at": "2026-12-02T01:50:50.770Z"
     },
     {
       "step": "auth-login",
       "method": "POST",
       "path": "/api/v1/auth/login",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:17.908Z"
+      "recorded_at": "2026-12-02T01:50:51.046Z"
     },
     {
       "step": "auth-session",
       "method": "POST",
       "path": "/api/v1/auth/session",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:17.921Z"
+      "recorded_at": "2026-12-02T01:50:51.087Z"
     },
     {
       "step": "memory-empty",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:17.949Z"
+      "recorded_at": "2026-12-02T01:50:51.400Z"
     },
     {
       "step": "memory-after-berlin",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:19.574Z"
+      "recorded_at": "2026-12-02T01:50:56.280Z"
     },
     {
       "step": "memory-after-paris",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:21.190Z"
+      "recorded_at": "2026-12-02T01:50:58.577Z"
     },
     {
       "step": "item-paris",
       "method": "GET",
-      "path": "/api/v1/memory/v_ed1e7bc96d554c18a048e66debc85248",
+      "path": "/api/v1/memory/v_2cc391a69c59471bbcf2a2dd4b094589",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:21.208Z"
+      "recorded_at": "2026-12-02T01:50:58.633Z"
     },
     {
       "step": "provenance-paris",
       "method": "GET",
-      "path": "/api/v1/memory/v_ed1e7bc96d554c18a048e66debc85248/provenance",
+      "path": "/api/v1/memory/v_2cc391a69c59471bbcf2a2dd4b094589/provenance",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:21.223Z"
+      "recorded_at": "2026-12-02T01:50:58.684Z"
     },
     {
       "step": "changes-berlin-paris",
       "method": "GET",
       "path": "/api/v1/memory/changes",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:21.242Z"
+      "recorded_at": "2026-12-02T01:50:58.740Z"
     },
     {
       "step": "forget",
       "method": "POST",
       "path": "/api/v1/memory/forget",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:21.360Z"
+      "recorded_at": "2026-12-02T01:50:59.137Z"
     },
     {
       "step": "layla-memory",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:22.945Z"
+      "recorded_at": "2026-12-02T01:51:03.132Z"
     },
     {
       "step": "layla-held-claim",
       "method": "GET",
-      "path": "/api/v1/memory/v_fc080e9498784f21aca89f1a9c7c8d00",
+      "path": "/api/v1/memory/v_cf9b0aa1fed44a19b70a79852d441e0b",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:22.963Z"
+      "recorded_at": "2026-12-02T01:51:03.196Z"
     },
     {
       "step": "layla-adjudicate",
       "method": "POST",
-      "path": "/api/v1/memory/v_fc080e9498784f21aca89f1a9c7c8d00/adjudicate",
+      "path": "/api/v1/memory/v_cf9b0aa1fed44a19b70a79852d441e0b/adjudicate",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:22.996Z"
+      "recorded_at": "2026-12-02T01:51:03.279Z"
     },
     {
       "step": "layla-memory-confirmed",
       "method": "GET",
       "path": "/api/v1/memory/",
       "status": 200,
-      "recorded_at": "2026-12-01T22:35:23.016Z"
+      "recorded_at": "2026-12-02T01:51:03.332Z"
     }
   ]
 }
