@@ -62,8 +62,6 @@ interface CallOptions {
   form?: Record<string, string>;
 }
 
-/** A network failure (not an HTTP error) is reported in one readable line; only a GET is retried, once, since a
- * repeated POST (register, chat) could act twice. */
 /** The answer of one {@link send}: its status and the decoded body. */
 interface Answer {
   ok: boolean;
