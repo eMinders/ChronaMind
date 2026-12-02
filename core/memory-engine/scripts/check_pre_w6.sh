@@ -14,7 +14,7 @@ else
     echo 'check_pre_w6.sh requires Python 3.12 via uv, python, or python3' >&2
     exit 1
   fi
-  python=$($python -c 'import sys; print(sys.executable)')
+  python=$("$python" -c 'import sys; print(sys.executable)')
 fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
