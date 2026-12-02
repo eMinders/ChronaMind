@@ -3,7 +3,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import { messageFor } from "@/api/errors";
 import { adjudicate, getMemoryItem, getProvenance } from "@/api/memory";
-import type { MemoryItem } from "@/api/types";
+import type { MemoryItem, MemoryKind } from "@/api/types";
 import { ChannelBadge } from "@/components/ChannelBadge";
 import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
@@ -18,6 +18,42 @@ import {
 
 export type Decision = "confirm" | "deny";
 const MAX_DEPTH = 8;
+
+/** The drawer's wording for an item's kind (the API's values are machine names). */
+const KIND_LABEL: Record<MemoryKind, string> = {
+  episode: "Conversation",
+  claim: "Claim",
+  procedure: "Procedure",
+  abstraction: "Abstraction",
+};
+
+/**
+ * The drawer's wording for a recorded verification state. "none" (the only
+ * value a grounded item carries) and anything unrecognised get no label: the
+ * drawer shows the kind alone rather than a machine value.
+ */
+const VERIFICATION_LABEL: Record<string, string | undefined> = {
+  unverified: "Unverified",
+  verified: "Verified",
+  refuted: "Refuted",
+};
+
+/** The item's kind and, when a verification is recorded, its state — in words. */
+function KindVerification({
+  kind,
+  verification,
+}: {
+  kind: MemoryKind;
+  verification: string;
+}) {
+  const label = VERIFICATION_LABEL[verification];
+  return (
+    <span className="text-sm">
+      {KIND_LABEL[kind]}
+      {label ? ` · ${label}` : null}
+    </span>
+  );
+}
 
 interface Props {
   id: string;
@@ -137,9 +173,10 @@ export function MemoryDrawer({
             <div className="flex flex-wrap gap-2">
               <ChannelBadge channel={current.channel} />
               <LifecycleBadge lifecycle={current.lifecycle} />
-              <span className="text-sm">
-                {current.kind} · {current.verification}
-              </span>
+              <KindVerification
+                kind={current.kind}
+                verification={current.verification}
+              />
             </div>
             <p dir="auto" className="whitespace-pre-wrap break-words">
               {current.content}

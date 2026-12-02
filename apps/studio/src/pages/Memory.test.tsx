@@ -147,6 +147,62 @@ it("uses authorized detail and provenance and never displays opaque references",
   ).toBe("Bearer user-token");
 });
 
+it.each([
+  ["none", null],
+  ["unverified", "Unverified"],
+  ["verified", "Verified"],
+  ["refuted", "Refuted"],
+])(
+  "the drawer shows a claim's verification '%s' in words, not raw",
+  async (verification, label) => {
+    stubApi({
+      "GET /api/v1/memory/health": json(200, { engine: "up" }),
+      "GET /api/v1/memory/": json(200, empty),
+      "GET /api/v1/memory/claim-1": json(200, { ...claim, verification }),
+      "GET /api/v1/memory/claim-1/provenance": json(200, {
+        edges: [],
+        depth_limited: false,
+      }),
+    });
+    openExplorer("/memory/claim-1");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Memory detail",
+    });
+    await within(dialog).findByText(claim.content); // the item has loaded
+    if (label) {
+      expect(within(dialog).getByText(`Claim · ${label}`)).toBeInTheDocument();
+    } else {
+      // "none" means no verification record: the drawer shows the kind only.
+      expect(within(dialog).getByText("Claim")).toBeInTheDocument();
+    }
+    expect(within(dialog).queryByText(/claim · /)).not.toBeInTheDocument();
+  },
+);
+
+it("the drawer calls a conversation turn a Conversation, not an episode", async () => {
+  stubApi({
+    "GET /api/v1/memory/health": json(200, { engine: "up" }),
+    "GET /api/v1/memory/": json(200, empty),
+    "GET /api/v1/memory/ep-1": json(200, {
+      ...claim,
+      id: "ep-1",
+      kind: "episode",
+      channel: "none",
+      lifecycle: "observed",
+      verification: "none",
+    }),
+    "GET /api/v1/memory/ep-1/provenance": json(200, {
+      edges: [],
+      depth_limited: false,
+    }),
+  });
+  openExplorer("/memory/ep-1");
+  const dialog = await screen.findByRole("dialog", { name: "Memory detail" });
+  await within(dialog).findByText(claim.content); // the item has loaded
+  expect(within(dialog).getByText("Conversation")).toBeInTheDocument();
+  expect(within(dialog).queryByText(/episode/)).not.toBeInTheDocument();
+});
+
 it("submits only one decision and refreshes the authorized item and Explorer lists", async () => {
   const asserted = { ...claim, channel: "facts", lifecycle: "asserted" };
   let confirmed = false;
