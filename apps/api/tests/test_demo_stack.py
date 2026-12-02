@@ -292,6 +292,23 @@ def test_check_fails_when_both_berlin_and_paris_remain_as_non_episode_facts() ->
     assert ok is False
 
 
+def test_up_refuses_occupied_ports_when_recorded_pids_were_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    up = load_demo_module("up")
+    monkeypatch.setattr(up, "STATE", tmp_path)
+    monkeypatch.setattr(up, "ENV_FILE", tmp_path / ".env.demo")
+    monkeypatch.setattr(up, "PIDS_FILE", tmp_path / "pids.json")
+    up._save_pids({"app": {"pid": 7001}, "engine_host": {"pid": 7002}}, up.PIDS_FILE)
+    monkeypatch.setattr(up, "_check_prerequisites", lambda: None)
+    monkeypatch.setattr(up, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(up, "_pid_matches_service", lambda pid, service: False)
+    monkeypatch.setattr(up, "_check_http_ok", lambda url: True)
+    monkeypatch.setattr(up, "_port_listening", lambda host, port: True)
+
+    assert up.main() == 1
+
+
 def test_up_rolls_back_started_processes_and_prints_no_secrets_on_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -597,27 +614,25 @@ def test_seed_windows_tiktoken_cache_returns_none_and_cleans_up_on_curl_failure(
     assert list(cache_dir.iterdir()) == []
 
 
-def test_pid_matches_service_checks_windows_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
-    down = load_demo_module("down")
+@pytest.mark.parametrize("script", ["up", "down"])
+def test_pid_matches_service_checks_windows_command_line(script: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    demo = load_demo_module(script)
 
     class Completed:
         def __init__(self, stdout: str, returncode: int = 0) -> None:
             self.stdout = stdout
             self.returncode = returncode
 
-    monkeypatch.setattr(down.os, "name", "nt")
-    monkeypatch.setattr(down.shutil, "which", lambda cmd: "powershell.exe" if cmd == "powershell" else None)
+    monkeypatch.setattr(demo.os, "name", "nt")
+    monkeypatch.setattr(demo.shutil, "which", lambda cmd: None)
+    assert demo._pid_matches_service(4242, "app") is False
 
-    monkeypatch.setattr(
-        down.subprocess,
-        "run",
-        lambda *args, **kw: Completed("python.exe -c \"... uvicorn.Config('app.main:app', ...)\"\n"),
-    )
-    assert down._pid_matches_service(4242, "app") is True
-
-    monkeypatch.setattr(
-        down.subprocess,
-        "run",
-        lambda *args, **kw: Completed("notepad.exe C:\\notes.txt\n"),
-    )
-    assert down._pid_matches_service(4242, "app") is False
+    monkeypatch.setattr(demo.shutil, "which", lambda cmd: "powershell.exe")
+    for result, expected in (
+        (Completed("python.exe -c \"... uvicorn.Config('app.main:app', ...)\""), True),
+        (Completed("notepad.exe"), False),
+        (Completed("", returncode=1), False),
+    ):
+        monkeypatch.setattr(demo.subprocess, "run", lambda *args, result=result, **kw: result)
+        assert demo._pid_matches_service(4242, "app") is expected
+    assert demo._pid_matches_service(4242, "unknown") is False

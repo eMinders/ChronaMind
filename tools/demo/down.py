@@ -68,25 +68,28 @@ def _pid_matches_service(pid: int, service: str | None) -> bool:
         return True
     marker = _EXPECTED_CMD_MARKER.get(service)
     if not marker:
-        return True
+        return False
     if os.name == "nt":
         ps_bin = shutil.which("powershell") or shutil.which("pwsh")
         if not ps_bin:
-            return True
-        result = subprocess.run(
-            [
-                ps_bin,
-                "-NoProfile",
-                "-Command",
-                f"(Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}').CommandLine",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=5.0,
-        )
+            return False
+        try:
+            result = subprocess.run(
+                [
+                    ps_bin,
+                    "-NoProfile",
+                    "-Command",
+                    f"(Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}').CommandLine",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5.0,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
         if result.returncode != 0:
-            return True
+            return False
         cmdline = result.stdout.strip()
         return bool(cmdline) and marker in cmdline
     result = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True, check=False)

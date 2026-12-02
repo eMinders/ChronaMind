@@ -17,7 +17,15 @@ from custom_memory_engine.api.relation_predicate import RelationPredicate
 from custom_memory_engine.api.runtime import DbTargets, Receipt, Rejected
 from custom_memory_engine.grounding.sources import canonical_hash
 from custom_memory_engine.scope.access import Selector, resolve_read_set
-from tests.integration.test_api_wiring_structure import HASH, T0, caller, database, forbidden, rows, world  # noqa: F401
+from tests.integration.test_api_wiring_structure import (  # noqa: F401
+    HASH,
+    T0,
+    caller,
+    database,
+    forbidden,
+    rows,
+    world,
+)
 from tests.integration.test_read_path_db import CODING_PROFILE, episode
 
 pytestmark = pytest.mark.integration

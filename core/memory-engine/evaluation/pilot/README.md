@@ -39,6 +39,8 @@ The authorization code rejects missing, placeholder, duplicate, future-dated, un
 
 ## Safe verification while eligibility is under review
 
+From `core/memory-engine`, run `bash scripts/check_pre_w6.sh` for the source-only design rehearsal and paired-runner controls. The script uses the project interpreter from `uv` when available and otherwise accepts `python` or `python3`. It does not read protected inputs or authorize a confirmatory run.
+
 `.github/workflows/prew5-safe.yaml` runs provider-free pilot, guard, statistics and repository checks plus API and Studio checks. It deliberately excludes frozen-split regeneration, benchmark-source loading and confirmatory execution. The full engine workflow remains a separate restricted-data authorization boundary.
 
 ## Research limitations carried into W5
