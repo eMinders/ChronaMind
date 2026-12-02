@@ -39,7 +39,7 @@ Conversation record. Rehearsal 1's forced switch should expect both.
 
 Rehearsal 2 recording location is pending. Keep the recording outside Git.
 
-The designated-provider D4 drill passed on the Groq demo stack on 2026-12-02. With all provider keys invalidated, chat showed an inline error after its 60-second budget and seeded Layla’s memory remained accessible. The Studio README records the earlier isolated runs and the later live results separately. [Chat screenshot](evidence/live/d4-chat-error.png) · [Layla screenshot](evidence/live/d4-layla-memory.png) · [Drill results](../../../studio/README.md#failure-drills) · [Owner’s evidence on #302](https://github.com/eMinders/ChronaMind/issues/302)
+The designated-provider D4 drill passed on the Groq demo stack on 2026-12-02. With all provider keys invalidated, chat showed an inline error after its 60-second budget and seeded Layla’s memory remained accessible. The Studio README records the earlier isolated runs and the later live results separately. [Chat screenshot](evidence/live/d4-chat-error.png) · [Layla screenshot](evidence/live/d4-layla-memory.png) · [Drill results](../../../studio/README.md#failure-drills-web-14) · [Owner’s evidence on #302](https://github.com/eMinders/ChronaMind/issues/302)
 
 ## How to run it
 
