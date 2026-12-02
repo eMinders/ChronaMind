@@ -248,6 +248,41 @@ def test_check_passes_when_paris_supersedes_berlin_and_ignores_episodes(
     assert chat_messages == ["I live in Berlin", "I moved to Paris"]
 
 
+def test_check_polling_caps_each_request_to_remaining_deadline() -> None:
+    check = load_demo_module("check")
+    request_timeouts: list[float] = []
+
+    def fake_request(
+        method: str,
+        url: str,
+        *,
+        json_body: dict[str, object] | None = None,
+        token: str | None = None,
+        timeout: float = 30.0,
+    ) -> tuple[int, object]:
+        del method, json_body, token
+        request_timeouts.append(timeout)
+        if url.endswith("/api/v1/auth/register"):
+            return 200, {"id": 99, "token": {"access_token": "u"}}
+        if url.endswith("/api/v1/auth/session"):
+            return 200, {"session_id": "s", "token": {"access_token": "st"}}
+        if url.endswith("/api/v1/chatbot/chat"):
+            return 200, {"messages": [{"role": "assistant", "content": "ok"}]}
+        if url.endswith("/v1/call"):
+            return 200, {"result": {"facts": []}}
+        raise AssertionError(url)
+
+    assert check.run_check(
+        app_url="http://127.0.0.1:8000",
+        engine_url="http://127.0.0.1:8100",
+        engine_token="tok",
+        request_fn=fake_request,
+        timeout_seconds=0.01,
+        poll_interval=0.0,
+    ) is False
+    assert request_timeouts[-1] <= 0.01
+
+
 def test_check_fails_when_both_berlin_and_paris_remain_as_non_episode_facts() -> None:
     check = load_demo_module("check")
     state = {"turn": 0}
