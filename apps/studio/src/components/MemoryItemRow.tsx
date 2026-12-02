@@ -23,7 +23,13 @@ export function MemoryItemRow({ item, onOpen, className }: MemoryItemRowProps) {
     >
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <ChannelBadge channel={item.channel} />
+          {/* A conversation turn (kind "episode") is a record of what was
+              said, not a channel member: its facts-channel membership would
+              render as a green "Facts" badge next to the verbatim text, so
+              the row shows no channel badge for it. */}
+          {item.kind !== "episode" ? (
+            <ChannelBadge channel={item.channel} />
+          ) : null}
           <LifecycleBadge lifecycle={item.lifecycle} />
           {item.label ? (
             <span className="text-xs font-medium text-muted-foreground">
