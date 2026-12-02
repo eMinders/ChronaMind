@@ -384,7 +384,9 @@ def _custody_bytes(payload: ReleasePayload, suite: SuiteMetadata) -> bytes:
     )
 
 
-def verify_release_package(metadata_path: Path, trust_root: Path, repository: Path) -> tuple[EnrollmentMetadata, ...]:
+def verify_release_package(
+    metadata_path: Path, trust_root: Path, repository: Path, *, selected_suite: Literal["P", "U"] | None = None
+) -> tuple[EnrollmentMetadata, ...]:
     """Validate a package and return immutable enrollment metadata for both suites."""
     metadata = ReleaseMetadata.model_validate_json(metadata_path.read_bytes())
     payload_bytes = _canonical_payload(metadata.payload)
@@ -487,6 +489,10 @@ def verify_release_package(metadata_path: Path, trust_root: Path, repository: Pa
                 immutable_revision=metadata.payload.immutable_revision,
             )
         )
+    if selected_suite is not None:
+        result = [item for item in result if item.suite == selected_suite]
+    if not result or datetime.now(UTC) >= min(item.closes_at for item in result):
+        raise ValueError("enrollment_window_expired")
     return tuple(sorted(result, key=lambda item: item.suite))
 
 
@@ -497,8 +503,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--repository", required=True, type=Path, help="independently provisioned release checkout root"
     )
+    parser.add_argument("--suite", choices=("P", "U"), help="emit only the selected suite for enrollment")
     args = parser.parse_args(argv)
-    enrollments = verify_release_package(args.metadata, args.trust_root, args.repository)
+    enrollments = verify_release_package(args.metadata, args.trust_root, args.repository, selected_suite=args.suite)
     print(json.dumps([item.model_dump(mode="json") for item in enrollments], sort_keys=True, separators=(",", ":")))
     return 0
 

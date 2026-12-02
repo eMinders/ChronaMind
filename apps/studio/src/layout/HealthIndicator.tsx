@@ -52,7 +52,7 @@ export function HealthIndicator({
   if (statusOverride !== undefined) {
     displayState = statusOverride;
   } else if (query.isError || !query.data) {
-    displayState = "unknown";
+    displayState = "down";
   } else if (query.data.engine === "up") {
     displayState = "up";
   } else if (query.data.engine === "down") {

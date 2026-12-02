@@ -1,5 +1,7 @@
 """Single flat tariff projection from reconciled physical-attempt receipts, including failures."""
 
+import hashlib
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat
@@ -40,6 +42,55 @@ class Unit(Record):
     noise: str
     arm: Name
     attempts: list[Attempt]  # Empty represents a fully accounted local trace.
+
+
+class ProviderReceipt(Record):
+    receipt: Name
+    input_tokens: NonNegativeInt
+    output_tokens: NonNegativeInt
+    billed_usd: Annotated[Decimal, Field(ge=0)]
+
+
+class ProviderStatement(Record):
+    """Independently normalized, run-scoped statement under the single flat tariff."""
+
+    provider_model_revision: Name
+    tariff_revision: Name
+    receipts: list[ProviderReceipt]
+
+
+def reconcile_statement(raw: bytes, digest: str, units: list[Unit], tariff: Tariff) -> dict:
+    """Join physical receipt IDs and check exact token counts and unrounded USD per attempt."""
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("provider_statement_digest_mismatch")
+    statement = ProviderStatement.model_validate_json(raw)
+    if (statement.provider_model_revision, statement.tariff_revision) != (
+        tariff.provider_model_revision,
+        tariff.revision,
+    ):
+        raise ValueError("provider_statement_revision_mismatch")
+    receipts = {r.receipt: r for r in statement.receipts}
+    if len(receipts) != len(statement.receipts):
+        raise ValueError("duplicate_provider_receipt")
+    total = Decimal(0)
+    for unit in units:
+        for attempt in unit.attempts:
+            receipt = receipts.pop(attempt.receipt, None)
+            if receipt is None or (receipt.input_tokens, receipt.output_tokens) != (
+                attempt.input_tokens,
+                attempt.output_tokens,
+            ):
+                raise ValueError("unmatched_attempt_or_usage")
+            expected = (
+                attempt.input_tokens * Decimal(str(tariff.input_usd_per_million))
+                + attempt.output_tokens * Decimal(str(tariff.output_usd_per_million))
+            ) / 1_000_000 + Decimal(str(attempt.extra_usd))
+            if receipt.billed_usd != expected:
+                raise ValueError("provider_charge_mismatch")
+            total += receipt.billed_usd
+    if receipts:
+        raise ValueError("unattributed_provider_receipt")
+    return dict(statement_sha256=digest, matched_attempts=len(statement.receipts), observed_billed_usd=str(total))
 
 
 U_ARMS = arms_for("U")

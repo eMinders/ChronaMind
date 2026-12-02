@@ -23,7 +23,7 @@ function renderAt(path: string) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
-        <AppRoutes devMode={false} />
+        <AppRoutes devMode={false} availability={false} />
       </MemoryRouter>
     </QueryClientProvider>,
   );

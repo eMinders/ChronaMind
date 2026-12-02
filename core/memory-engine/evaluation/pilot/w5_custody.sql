@@ -150,7 +150,7 @@ BEGIN
     INSERT INTO w5_pilot.attempt(suite, edition)
     SELECT ed.suite, ed.edition FROM w5_pilot.edition ed
     WHERE ed.suite = s AND ed.edition = e AND package_sha256 = package AND publisher = session_user
-      AND clock_timestamp() BETWEEN opens_at AND closes_at
+      AND tstzrange(opens_at, closes_at, '[)') @> clock_timestamp()
       AND EXISTS (
           SELECT 1 FROM w5_pilot.slot slot WHERE slot.suite = s AND slot.edition = e
           HAVING count(*) = ed.grid_count AND max(slot.ordinal) = ed.grid_count AND
@@ -166,7 +166,7 @@ CREATE FUNCTION w5_pilot.fetch_public(t uuid) RETURNS bytea
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT e.public_partition FROM w5_pilot.edition e JOIN w5_pilot.attempt a USING (suite, edition)
     WHERE a.token = t AND a.claim_xid <> pg_current_xact_id() AND e.publisher = session_user
-      AND clock_timestamp() BETWEEN e.opens_at AND e.closes_at
+      AND tstzrange(e.opens_at, e.closes_at, '[)') @> clock_timestamp()
 $$;
 
 CREATE FUNCTION w5_pilot.apply_chunk(t uuid, first_slot integer, rows_json jsonb) RETURNS void
@@ -175,7 +175,7 @@ DECLARE a w5_pilot.attempt; inserted integer;
 BEGIN
     SELECT attempt.* INTO STRICT a FROM w5_pilot.attempt attempt JOIN w5_pilot.edition ed USING (suite, edition)
     WHERE attempt.token = t AND attempt.claim_xid <> pg_current_xact_id() AND ed.publisher = session_user
-      AND clock_timestamp() BETWEEN ed.opens_at AND ed.closes_at;
+      AND tstzrange(ed.opens_at, ed.closes_at, '[)') @> clock_timestamp();
     IF jsonb_array_length(rows_json) NOT BETWEEN 1 AND 128 THEN RAISE EXCEPTION 'invalid_chunk_size'; END IF;
     INSERT INTO w5_pilot.prediction(token, ordinal, decision)
     SELECT t, s.ordinal, g.decision FROM jsonb_array_elements(rows_json) WITH ORDINALITY g(decision, idx)
@@ -193,7 +193,7 @@ DECLARE s text; e text; predictions bytea; result bytea; expected_count bigint; 
 BEGIN
     SELECT a.suite, a.edition INTO STRICT s, e FROM w5_pilot.attempt a JOIN w5_pilot.edition ed USING (suite, edition)
     WHERE a.token = t AND a.claim_xid <> pg_current_xact_id() AND ed.publisher = session_user
-      AND clock_timestamp() BETWEEN ed.opens_at AND ed.closes_at;
+      AND tstzrange(ed.opens_at, ed.closes_at, '[)') @> clock_timestamp();
     -- append_rows accepts only enrolled ordinals, and the journal key makes
     -- each ordinal unique. Equal cardinality therefore proves full coverage.
     SELECT count(*) INTO expected_count FROM w5_pilot.slot WHERE suite = s AND edition = e;
@@ -207,7 +207,8 @@ END $$;
 CREATE VIEW w5_pilot.scoring_input WITH (security_barrier=true) AS
 SELECT e.suite, e.edition, e.package_sha256, c.payload, c.digest, e.sealed_partition
 FROM w5_pilot.edition e JOIN w5_pilot.attempt a USING (suite, edition)
-JOIN w5_pilot.commitment c USING (token) WHERE e.scorer = session_user;
+JOIN w5_pilot.commitment c USING (token) WHERE e.scorer = session_user
+AND tstzrange(e.opens_at, e.closes_at, '[)') @> clock_timestamp();
 -- Invocable only by the authority's transport login on its independent connection.
 CREATE FUNCTION w5_pilot.record_operation(caller name, op text, s text, e text, receipt uuid, result text)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$

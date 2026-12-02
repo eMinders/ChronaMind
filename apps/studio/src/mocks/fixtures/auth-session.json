@@ -1,0 +1,10 @@
+{
+  "request_id": "a2152885-d118-4cab-b692-612a56d4bbd2",
+  "session_id": "demo-session",
+  "name": "",
+  "token": {
+    "access_token": "mock-token",
+    "token_type": "bearer",
+    "expires_at": "2026-12-31T22:35:17.919953Z"
+  }
+}

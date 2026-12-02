@@ -7,8 +7,8 @@ import. These tests hold both halves of that contract:
   with the arguments the engine accepts;
 * the rendering keeps the four channels' *epistemic labels*, and renders a recorded turn (an ``episode``) as earlier
   conversation rather than as a known fact, because a flat list of "memories" is the defect the engine exists to remove;
-* a user message is single-valued only when the slot classifier names its slot (``V2-D115``), and only the newest
-  user message is classified (``V2-D121``);
+* a user message is single-valued only when the slot classifier names its slot (``V2-D115``), and classifications are
+  replayed from a bounded identity cache across whole-history resends (``V2-D121``);
 * nothing is cached: a second search reflects the engine's current answer (``V2-D116``);
 * nothing on the agent's path imports ``mem0ai`` any more, and a deployment that configures no engine gets no
   long-term memory rather than a silent fallback;
@@ -171,12 +171,8 @@ async def test_a_message_that_is_not_a_clear_state_update_is_multi_and_names_no_
     assert "semantic_slot" not in claim
 
 
-async def test_only_the_newest_user_message_is_classified_and_earlier_ones_replay_as_multi(configured) -> None:  # type: ignore[no-untyped-def]
-    """A resend of the whole history costs one model call, for the one message this call records first (V2-D121).
-
-    The earlier user message was the newest one of an earlier call; its ``assert`` replays by idempotency key, so its
-    arguments are not read again and it is not sent to the model again.
-    """
+async def test_classifications_are_replayed_for_whole_history_resends(configured) -> None:  # type: ignore[no-untyped-def]
+    """Each user message is classified once, then its decision is replayed by identity on later history resends."""
     recorder = Recorder()
     classifier, model = recorded_classifier(
         {"أنا ساكن في برلين": current("residence", "برلين"), "انتقلت إلى باريس": current("residence", "باريس")}
@@ -193,12 +189,24 @@ async def test_only_the_newest_user_message_is_classified_and_earlier_ones_repla
         session_id="s-1",
     )
 
-    assert model.asked == ["انتقلت إلى باريس"]
-    claims = [body["arguments"] for _, body in recorder.requests if body.get("operation") == "assert"]
-    assert [(claim["content"], claim["cardinality"], claim.get("semantic_slot")) for claim in claims] == [
-        ("أنا ساكن في برلين", "multi", None),
+    assert model.asked == ["أنا ساكن في برلين", "انتقلت إلى باريس"]
+    first_asserts = [body["arguments"] for _, body in recorder.requests if body.get("operation") == "assert"]
+    assert [(claim["content"], claim["cardinality"], claim.get("semantic_slot")) for claim in first_asserts] == [
+        ("أنا ساكن في برلين", "single", "residence"),
         ("انتقلت إلى باريس", "single", "residence"),
     ]
+    before = len(model.asked)
+    await client.add(
+        "alice",
+        [
+            {"role": "user", "content": "أنا ساكن في برلين"},
+            {"role": "assistant", "content": "تمام"},
+            {"role": "user", "content": "انتقلت إلى باريس"},
+            {"role": "assistant", "content": "مبروك"},
+        ],
+        session_id="s-1",
+    )
+    assert len(model.asked) == before
 
 
 @pytest.mark.parametrize(("question", "reply"), [("Where do I live?", "Paris"), ("أين أسكن؟", "في باريس")])
@@ -221,11 +229,7 @@ async def test_a_question_is_recorded_as_conversation_but_never_asserted(
 
 
 async def test_a_resent_question_is_still_not_asserted_and_the_statements_around_it_are(configured) -> None:  # type: ignore[no-untyped-def]
-    """J1 of the demo: Berlin, Paris, then "Where do I live?". Every later turn resends the whole history.
-
-    The question was the newest message of its own turn and is an earlier one afterwards, where its ``assert`` would be
-    the first ever written; the client remembers it was withheld. Each statement is still asserted.
-    """
+    """J1 of the demo: Berlin, Paris, then "Where do I live?". Every later turn resends the whole history."""
     recorder = Recorder()
     classifier, model = recorded_classifier(
         {
@@ -250,13 +254,53 @@ async def test_a_resent_question_is_still_not_asserted_and_the_statements_around
     assert "Where do I live?" in episodes
 
 
-async def test_the_withheld_question_belongs_to_its_user_and_session(configured) -> None:  # type: ignore[no-untyped-def]
-    """Control: withholding one session's question does not withhold the same words said as another user's message."""
+async def test_a_fresh_client_classifies_a_replayed_question_before_asserting(configured) -> None:  # type: ignore[no-untyped-def]
+    """A process restart cannot turn a historical question into a claim."""
+    recorder = Recorder()
+    classifier, model = recorded_classifier({"Where do I live?": ASKED})
+    first = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
+    await first.add("alice", [{"role": "user", "content": "Where do I live?"}], session_id="s-1")
+
+    fresh_classifier, fresh_model = recorded_classifier({"Where do I live?": ASKED})
+    fresh = MemoryEngineClient(transport=transport(recorder), slot_classifier=fresh_classifier)
+    await fresh.add("alice", [{"role": "user", "content": "Where do I live?"}], session_id="s-1")
+
+    assert model.asked == ["Where do I live?"]
+    assert fresh_model.asked == ["Where do I live?"]
+    assert [body["operation"] for _, body in recorder.requests] == ["ingest_episode", "ingest_episode"]
+
+
+async def test_a_cache_eviction_reclassifies_a_replayed_question_before_asserting(
+    configured, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    """Evicting a question's decision causes safe reclassification, never an implicit multi-valued claim."""
+    import app.services.memory_engine as module
+
+    monkeypatch.setattr(module, "_CLASSIFICATION_LIMIT", 1)
+    recorder = Recorder()
+    classifier, model = recorded_classifier(
+        {"Where do I live?": ASKED, "I live in Berlin": current("residence", "Berlin")}
+    )
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
+    history = [{"role": "user", "content": "Where do I live?"}, {"role": "user", "content": "I live in Berlin"}]
+    await client.add("alice", history, session_id="s-1")
+    await client.add("alice", [{"role": "user", "content": "Where do I live?"}], session_id="s-1")
+
+    assert model.asked == ["Where do I live?", "I live in Berlin", "Where do I live?"]
+    assert [(body["operation"], body["arguments"]["content"]) for _, body in recorder.requests] == [
+        ("ingest_episode", "Where do I live?"),
+        ("ingest_episode", "I live in Berlin"),
+        ("assert", "I live in Berlin"),
+        ("ingest_episode", "Where do I live?"),
+    ]
+
+
+async def test_question_classification_is_scoped_to_each_user_and_session(configured) -> None:  # type: ignore[no-untyped-def]
+    """Control: each user's same historical question is classified independently."""
     recorder = Recorder()
     classifier, _ = recorded_classifier({"Where do I live?": ASKED})
     client = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
     await client.add("alice", [{"role": "user", "content": "Where do I live?"}], session_id="s-1")
-    # bob's earlier message with the same words was never classified by this process: recorded multi, as before #320
     await client.add(
         "bob",
         [{"role": "user", "content": "Where do I live?"}, {"role": "user", "content": "hi"}],
@@ -269,7 +313,8 @@ async def test_the_withheld_question_belongs_to_its_user_and_session(configured)
         if body.get("operation") == "assert"
     ]
     assert ("alice", "Where do I live?") not in asserted
-    assert ("bob", "Where do I live?") in asserted
+    assert ("bob", "Where do I live?") not in asserted
+    assert ("bob", "hi") in asserted
 
 
 async def test_with_the_classifier_off_a_question_is_asserted_multi_as_before(configured) -> None:  # type: ignore[no-untyped-def]
@@ -468,3 +513,50 @@ def test_only_episodes_render_no_known_facts_heading() -> None:
     rendered = _render({"facts": [{"kind": "episode", "content": "hello"}, {"kind": "episode", "content": "hello"}]})
     assert rendered == "Earlier conversation (verbatim; may be outdated; not confirmed facts):\n* hello"
     assert "Known facts" not in rendered
+
+
+async def test_two_turns_of_one_session_write_in_order_even_when_the_first_classifies_slowly(configured) -> None:  # type: ignore[no-untyped-def]
+    """Each turn's write is a background task; a slow classifier on turn 1 must not let turn 2's claim land first.
+
+    Otherwise turn 1's single-valued Berlin claim is asserted after turn 2's Paris claim and supersedes it.
+    """
+    import asyncio
+
+    recorder = Recorder()
+    classifier, model = recorded_classifier(
+        {"I live in Berlin": current("residence", "Berlin"), "I moved to Paris": current("residence", "Paris")}
+    )
+    release = asyncio.Event()
+    classifying_first = asyncio.Event()
+    answer = model.__call__
+
+    async def slow_on_berlin(messages, config):  # type: ignore[no-untyped-def]
+        if str(messages[-1].content).endswith("I live in Berlin"):
+            classifying_first.set()
+            await release.wait()
+        return await answer(messages, config)
+
+    classifier._extract = slow_on_berlin  # type: ignore[assignment]
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=classifier)
+    first = [{"role": "user", "content": "I live in Berlin"}, {"role": "assistant", "content": "ok"}]
+    second = [*first, {"role": "user", "content": "I moved to Paris"}]
+
+    turn_one = asyncio.create_task(client.add("alice", first, session_id="s-1"))
+    await asyncio.wait_for(classifying_first.wait(), timeout=5)
+    turn_two = asyncio.create_task(client.add("alice", second, session_id="s-1"))
+    try:
+        await asyncio.sleep(0)
+        assert [body.get("operation") for _, body in recorder.requests] == ["ingest_episode"]
+    finally:
+        release.set()
+        await asyncio.gather(turn_one, turn_two)
+
+    singles = [
+        body["arguments"]["content"]
+        for _, body in recorder.requests
+        if body.get("operation") == "assert" and body["arguments"]["cardinality"] == "single"
+    ]
+    assert singles == ["I live in Berlin", "I live in Berlin", "I moved to Paris"]
+    keys = [body["arguments"]["idempotency_key"] for _, body in recorder.requests if body.get("operation") == "assert"]
+    assert keys[0] == keys[1] != keys[2]
+    assert client._turn_locks == {}  # an idle session keeps no lock

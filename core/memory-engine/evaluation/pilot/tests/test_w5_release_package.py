@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from hashlib import sha256
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from evaluation.pilot.w5_release_package import (
     main,
     verify_release_package,
 )
+from evaluation.pilot.w5_release_statement import main as release_statement
 
 
 def _key(root: Path, name: str) -> tuple[str, str]:
@@ -150,7 +151,7 @@ def _package(root: Path, *, wrong_blob: bool = False, expired: bool = False) -> 
                         "scorer_login": "scorer_u",
                         "window": {
                             "opens_at": opens.isoformat(),
-                            "closes_at": (opens + timedelta(hours=2)).isoformat(),
+                            "closes_at": (opens + timedelta(hours=3)).isoformat(),
                         },
                     },
                 ],
@@ -299,6 +300,27 @@ def test_rejects_owner_authorization_after_execution_window(tmp_path: Path) -> N
         verify_release_package(metadata, trust, tmp_path / "repo")
 
 
+def test_enrollment_refuses_a_valid_signature_once_the_window_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metadata, trust, payload = _package(tmp_path)
+
+    class AtClose(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return payload.suites[0].window.closes_at
+
+    monkeypatch.setattr("evaluation.pilot.w5_release_package.datetime", AtClose)
+    with pytest.raises(ValueError, match="enrollment_window_expired"):
+        main([str(metadata), "--trust-root", str(trust), "--repository", str(tmp_path / "repo")])
+    assert capsys.readouterr().out == ""
+    args = [str(metadata), "--trust-root", str(trust), "--repository", str(tmp_path / "repo")]
+    with pytest.raises(ValueError, match="enrollment_window_expired"):
+        main([*args, "--suite", "P"])
+    assert main([*args, "--suite", "U"]) == 0
+    assert [item["suite"] for item in json.loads(capsys.readouterr().out)] == ["U"]
+
+
 def test_checks_committed_blob_even_if_working_file_matches(tmp_path: Path) -> None:
     metadata, trust, _ = _package(tmp_path, wrong_blob=True)
     with pytest.raises(ValueError, match="release_artifact_digest_mismatch"):
@@ -403,3 +425,43 @@ def test_unreconciled_split_gate_blocks_enrollment(tmp_path: Path) -> None:
     (trust / "P.split_gate.json").write_bytes((trust / "U.split_gate.json").read_bytes())
     with pytest.raises(ValueError, match="split_gate_evidence_mismatch"):
         verify_release_package(metadata, trust, tmp_path / "repo")
+
+
+def test_signer_command_emits_verifiable_statements(
+    tmp_path: Path, capsysbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    metadata, trust, payload = _package(tmp_path)
+    package = json.loads(metadata.read_bytes())
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(payload.model_dump_json())
+    release_statement([str(payload_path), "digest"])
+    assert capsysbinary.readouterr().out.decode().strip() == package["package_sha256"]
+    statements = [
+        (["custodian", s.suite], s.custody.identity, "custodian.trust", f"{s.suite}.custodian.sig")
+        for s in payload.suites
+    ]
+    for kind, entries in (("review", package["reviewers"]), ("authorize", package["owner_authorizations"])):
+        for entry in entries:
+            source = tmp_path / (entry["signature_path"] + ".json")
+            source.write_text(json.dumps(entry))
+            statements.append(([kind, str(source)], entry["identity"], entry["trust_path"], entry["signature_path"]))
+    for args, identity, trust_name, sig in statements:
+        release_statement([str(payload_path), *args])
+        subprocess.run(
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                str(trust / trust_name),
+                "-I",
+                identity,
+                "-n",
+                "chronamind-w5-release",
+                "-s",
+                str(metadata.parent / sig),
+            ],
+            input=capsysbinary.readouterr().out,
+            check=True,
+            capture_output=True,
+        )

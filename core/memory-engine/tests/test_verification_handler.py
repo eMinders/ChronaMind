@@ -67,7 +67,11 @@ def test_repeated_hour_is_ordered_by_instant() -> None:
 async def test_verification_batches_all_evidence_pins_with_their_roles() -> None:
     record = _verification_record(verification_payload(outcome="refuted", negative_control_artifact_ids=["control-a"]))
     cursor = AsyncMock()
-    cursor.fetchone.side_effect = [("abstraction", "inferred", None, "/u/a/"), (False,), (record.held_out_window.end,)]
+    cursor.fetchone.side_effect = [
+        ("abstraction", "inferred", None, "/u/a/", None),
+        (False,),
+        (record.held_out_window.end,),
+    ]
     cursor.fetchall.return_value = [
         (i, "/u/a/", "private", "observed") for i in ("support-1", "held-out-1", "control-a")
     ]

@@ -90,6 +90,35 @@ describe("the polling rule", () => {
     expect(state.polling).toBe(true);
   });
 
+  it("keeps polling while only the conversation changed, until the fact itself lands", () => {
+    // Live run 3 on #344: the Paris turn lands first and holds still for longer than STABLE_POLLS polls while the
+    // classifier decides; the claim lands 2-4 s later. Stopping on the turn alone hid the fact until a reload.
+    const turnOnly = memoryView({
+      known_facts: BERLIN.known_facts,
+      conversation: PARIS.conversation,
+    });
+    let state = startPolling(fingerprint(BERLIN));
+    for (let i = 0; i <= STABLE_POLLS + 1; i += 1) {
+      state = observe(state, fingerprint(turnOnly));
+      expect(state.polling).toBe(true);
+    }
+    state = observe(state, fingerprint(PARIS)); // the fact lands
+    for (let i = 0; i < STABLE_POLLS; i += 1) {
+      expect(state.polling).toBe(true);
+      state = observe(state, fingerprint(PARIS));
+    }
+    expect(state.polling).toBe(false);
+    expect(state.noChange).toBe(false);
+  });
+
+  it("a turn that stores no fact still counts as a change when the window closes", () => {
+    const turnOnly = memoryView({ conversation: PARIS.conversation });
+    const state = expire(
+      observe(startPolling(fingerprint(memoryView())), fingerprint(turnOnly)),
+    );
+    expect(state.noChange).toBe(false);
+  });
+
   it("when the window closes with no change, says so", () => {
     const state = expire(
       observe(startPolling(fingerprint(BERLIN)), fingerprint(BERLIN)),

@@ -82,6 +82,82 @@ Open **Memory** to browse five categories and search the signed-in user's memory
 
 Open a row to inspect its lifecycle and provenance. Escape closes the drawer and returns focus to its opener. The drawer can also open from a signed-in link. Layla's seed command prints the link to her held claim. For contested claims, Confirm makes the claim a known fact and Deny retires it. After an uncertain response, the drawer reads the current item before allowing another decision.
 
+## The demo spec, mock mode and failure drills
+
+### End-to-end demo spec (`e2e/demo.spec.ts`, WEB-12)
+
+One serial browser story plays the demo script, journeys J1–J5. No assertion reads the assistant's answer text.
+
+| Journey | What it asserts                                                                                                                                                                              |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| J1      | after "I live in Berlin" and "I moved to Paris last week", Known facts holds exactly one Paris fact and no Berlin fact (polled for up to 20 s), and Conversation record holds both sentences |
+| J2      | the Paris fact's drawer says "asserted" and "From your own message"                                                                                                                          |
+| J3      | at the Paris marker, "Believed then" holds Berlin and "Believed now" holds Paris                                                                                                             |
+| J4      | after Forget, every after-erasure check is passed, and a new session's panel stays empty for 15 s after "Where do I live?"                                                                   |
+| J5      | Layla confirms her held claim, and it is then under Known facts                                                                                                                              |
+
+```bash
+# live: the stack, the seed and Studio must be running (the global setup re-runs reset.py and seed.py)
+uv run --project apps/api python tools/demo/up.py
+uv run --project apps/api python tools/demo/seed.py
+(cd apps/studio && npm run dev)           # in another terminal
+(cd apps/studio && npx playwright install chromium && npm run e2e:live)
+
+# mock: no backend and no LLM (what CI runs)
+(cd apps/studio && npm run build:mock && npm run e2e:mock)
+```
+
+Layla's password is `DEMO_SEED_PASSWORD` if set, otherwise the one `seed.py` saved under `tools/demo/.state/`. On a
+failure, the trace, screenshot and video are kept in `test-results/` (`npx playwright show-trace <trace.zip>`).
+
+### Mock mode (`VITE_DEMO_MODE=mock`, WEB-13)
+
+The on-stage fallback: fixture API responses for J1–J5, replayed by a mock service worker
+(`src/mocks/handlers.ts`) as a small state machine. The badge binds to `src/mocks/fixtures/manifest.json` and shows
+`DEMO DATA — synthesized fixtures` for schema-derived placeholders, `DEMO DATA — recorded with local model stub` for
+controlled local recordings, or `DEMO DATA — recorded rehearsal` for recordings with an unspecified model source. Any email and
+password sign in; `layla.demo@example.com` is Layla.
+
+```bash
+npm run build:mock && npx serve -s dist-mock     # the fallback bundle, served on its own
+npm run record-fixtures                         # re-record src/mocks/fixtures/ from the live stack
+```
+
+`record-fixtures` needs Node 22.18 or later (it runs TypeScript through Node's built-in type stripping) and the live
+stack with a working LLM key; it re-seeds Layla and leaves her claim confirmed, so run
+`reset.py` and `seed.py` again before a live demo. It scrubs tokens, emails and chat-session references, and
+`src/mocks/fixtures.test.ts` fails if any slips through. Each fixture is checked against its generated API type, so a
+schema change that is not re-recorded fails `npm run check`. `src/mocks/fixtures/manifest.json` says whether the fixtures were recorded (`"source": "recorded"`, with
+`recorded_at` per step) or are synthesized placeholders (`"source": "synthesized"`). Recorded fixtures may also name
+`"model_source": "local_stub"`. The live build does not import the mock module or fixture files. A shared `/health` availability query polls once for the whole app, including Login and static routes. It shows an application outage separately from the engine indicator and refreshes engine health after recovery.
+
+### Failure drills (WEB-14)
+
+Run on the live stack (`tools/demo/up.py`, then `tools/demo/seed.py`, then `npm run dev`). Cause each failure, record
+PASS or FAIL with a screenshot, and open a linked fix issue for every FAIL.
+
+| #   | Cause                                                   | Expected                                                                                                                                                                         | Result                                                                                                                          |
+| --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Stop the engine host process                            | Chat replies; the panel and the Explorer show "The memory engine is unavailable" with Retry; the indicator reads "Engine down"; after a restart, Retry recovers without a reload | PASS, isolated disposable stack. [Engine outage capture](../api/docs/demo/evidence/missing/D1-engine-down.png)                  |
+| D2  | Stop the app process                                    | Every page shows the network message, no blank page; recovers after a restart without a reload                                                                                   | PASS, isolated disposable stack, Login and all five static routes, screenshots in `apps/api/docs/demo/evidence/d2/`, 2026-12-01 |
+| D3  | Edit `chronamind.auth` in sessionStorage to a bad token | The next request opens /login with "Session expired"                                                                                                                             | PASS, isolated disposable stack, 2026-12-01                                                                                     |
+| D4  | Restart the app with an invalid LLM key                 | Chat shows its error inline after the app's timeout; memory pages work for the seeded user                                                                                       | PASS with deterministic loopback model refusal, isolated stack, 2026-12-01                                                      |
+| D5  | Restart the app with `MEMORY_ENGINE_USER_TOKEN` empty   | Memory pages show "Memory inspector not configured"; chat works                                                                                                                  | PASS, isolated disposable stack, 2026-12-01                                                                                     |
+| D6  | Pause the engine host for 12 s                          | "The memory engine is slow to answer" after 10 s; clears when the host resumes                                                                                                   | PASS, isolated disposable stack, notice at 10.5 s, 2026-12-01                                                                   |
+| D7  | Double-click Forget and Confirm                         | One request each (network tab)                                                                                                                                                   | PASS, isolated disposable stack. J4 and J5 also count one POST per double-click in the browser spec.                            |
+
+The mock suite passed locally with all five journeys green, including the provenance-bound badge assertion. A controlled
+isolated stack also recorded 15 scrubbed responses using a deterministic loopback model endpoint and passed the real-app
+journeys. The isolated evidence used temporary Docker Compose project `chronamind-drill-5d3-scabnx`, loopback ports
+38441–38445, and state under `/tmp/studio-drill-5d3-scabNX`. D2 used a separate temporary project and ports 38541–38545.
+Neither drill read or modified the existing demo state. D4 proves application handling with a controlled stub and does not
+satisfy designated live-LLM credential acceptance. The D2 screenshots are sanitized local evidence and include signed-in
+route-state assertions before outage, during outage, and after recovery. The earlier duplicate screenshots were removed.
+The missing-drill captures are retained in `apps/api/docs/demo/evidence/missing/`. D1, D3, D5, D6, and D7 were captured
+against isolated real stacks. D4 has a retained prior controlled-stub failure and memory-page capture. A clean rerun of D4
+returned a normal deterministic response because that scratch endpoint was not configured to refuse requests, so the rerun
+is excluded from the D4 failure claim. Neither result substitutes for designated live-laptop evidence.
+
 ## Quality Gates
 
 Run every gate in order (`tsc -b --noEmit`, `eslint .`, `prettier --check .`, `vitest run`):

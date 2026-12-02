@@ -1,0 +1,17 @@
+{
+  "request_id": "15410a71-f88f-4ee9-95d4-a9aa516e1728",
+  "id": "v_ed1e7bc96d554c18a048e66debc85248",
+  "depth": 1,
+  "depth_limited": false,
+  "edges": [
+    {
+      "depth": 1,
+      "source": {
+        "readable": true,
+        "source_type": "external",
+        "derivation_type": "primary",
+        "ref": "app://session/demo-session"
+      }
+    }
+  ]
+}

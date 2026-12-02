@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "@/auth/AuthProvider";
+import { AppAvailabilityBanner } from "@/components/AppAvailabilityBanner";
 import { RequireAuth } from "@/auth/RequireAuth";
 import { AppShell } from "@/layout/AppShell";
 import { About } from "@/pages/About";
@@ -39,11 +40,16 @@ function PlaceholderPage({
 
 export interface AppRoutesProps {
   devMode?: boolean;
+  availability?: boolean;
 }
 
-export function AppRoutes({ devMode = import.meta.env.DEV }: AppRoutesProps) {
+export function AppRoutes({
+  devMode = import.meta.env.DEV,
+  availability = true,
+}: AppRoutesProps) {
   return (
     <AuthProvider>
+      {availability ? <AppAvailabilityBanner /> : null}
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route element={<AppShell />}>
@@ -84,7 +90,7 @@ export function App({ devMode = import.meta.env.DEV }: AppProps) {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AppRoutes devMode={devMode} />
+        <AppRoutes devMode={devMode} availability />
       </BrowserRouter>
     </QueryClientProvider>
   );

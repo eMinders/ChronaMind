@@ -98,6 +98,65 @@ def test_invalid_inputs(fault):
             run(data)
 
 
+@pytest.mark.parametrize(
+    ("fault", "error"),
+    [
+        (None, None),
+        ("absent", "provider_statement_and_digest_required"),
+        ("unbound", "provider_statement_and_digest_required"),
+        ("tamper", "provider_statement_digest_mismatch"),
+        ("model", "provider_statement_revision_mismatch"),
+        ("tariff", "provider_statement_revision_mismatch"),
+        ("missing_failure", "unmatched_attempt_or_usage"),
+        ("usage", "unmatched_attempt_or_usage"),
+        ("price", "provider_charge_mismatch"),
+        ("orphan", "unattributed_provider_receipt"),
+        ("duplicate", "duplicate_provider_receipt"),
+    ],
+)
+def test_metered_evidence_requires_independent_per_attempt_reconciliation(fault, error):
+    data = export()
+    data["evidence"] = "metered_development"  # Exercise the real contract with invented bytes only.
+    receipt = dict(receipt="toy", input_tokens=100, output_tokens=5, billed_usd="0.10011")
+    receipts = [receipt]
+    statement = dict(provider_model_revision="toy", tariff_revision="toy", receipts=receipts)
+    if fault == "model":
+        statement["provider_model_revision"] = "another-model"
+    if fault == "tariff":
+        statement["tariff_revision"] = "another-tariff"
+    if fault == "missing_failure":
+        receipts.clear()
+    if fault == "usage":
+        receipt["output_tokens"] = 6
+    if fault == "price":
+        receipt["billed_usd"] = "0.10012"
+    if fault in ("orphan", "duplicate"):
+        receipts.append({**receipt, "receipt": "other" if fault == "orphan" else "toy"})
+    provider_bytes = json.dumps(statement).encode()
+    digest = hashlib.sha256(provider_bytes).hexdigest()
+    if fault != "unbound":
+        data["provider_statement_sha256"] = digest
+    if fault == "tamper":
+        provider_bytes += b" "
+    raw = json.dumps(data).encode()
+
+    def analyze_fixture():
+        return analyze(
+            raw,
+            hashlib.sha256(raw).hexdigest(),
+            draws=2,
+            provider_statement=None if fault == "absent" else provider_bytes,
+        )
+
+    if error:
+        with pytest.raises(ValueError, match=error):
+            analyze_fixture()
+    else:
+        assert analyze_fixture()["budget"]["reconciliation"] == dict(
+            statement_sha256=digest, matched_attempts=1, observed_billed_usd="0.10011"
+        )
+
+
 def test_adverse_and_over_cap_inputs_are_retained():
     data = export()
     for user in data["users"]:

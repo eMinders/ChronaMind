@@ -16,6 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ModeBadge } from "@/layout/AppShell";
 import { cn } from "@/lib/utils";
 
 type Mode = "register" | "signin";
@@ -137,6 +138,9 @@ export function Login() {
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>ChronaMind Studio</CardTitle>
+          {import.meta.env.VITE_DEMO_MODE === "mock" && (
+            <ModeBadge mode="mock" />
+          )}
           <CardDescription>
             Chat with the agent and see what its memory knows about you.
           </CardDescription>

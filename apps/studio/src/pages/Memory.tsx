@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { MEMORY_LIST_LIMIT, listMemory, searchMemory } from "@/api/memory";
 import { messageFor } from "@/api/errors";
 import { useAuth } from "@/auth/context";
+import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
 import { MemoryItemRow } from "@/components/MemoryItemRow";
 import { Button } from "@/components/ui/button";
 import { MemoryDrawer, type Decision } from "@/features/memory/MemoryDrawer";
@@ -139,6 +140,7 @@ function Explorer({ userKey }: { userKey: string }) {
           </Button>
         ))}
       </div>
+      {query.isFetching && <SlowMemoryNotice key={searching ? term : ""} />}
       {notice && !id && <p role="status">{notice}</p>}
       <div
         id="memory-results"

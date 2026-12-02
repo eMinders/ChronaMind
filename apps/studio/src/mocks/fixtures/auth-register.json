@@ -1,0 +1,11 @@
+{
+  "request_id": "eab687e1-0769-475d-b5e9-1aa44fae157e",
+  "id": 6,
+  "email": "demo@example.com",
+  "username": null,
+  "token": {
+    "access_token": "mock-token",
+    "token_type": "bearer",
+    "expires_at": "2026-12-31T22:35:17.674246Z"
+  }
+}

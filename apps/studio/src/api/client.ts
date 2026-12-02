@@ -157,9 +157,11 @@ export async function request<T>(
     response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
     const error = errorFrom(response.status, payload);
-    // Only a 401 on a signed-in call means the session is over. A 401 from the
-    // login form itself ("Incorrect email or password") is a form error.
-    if (response.status === 401 && auth !== "none") {
+    // The auth dependency also issues a Bearer challenge with 422 for a malformed token.
+    const invalidToken =
+      response.status === 422 &&
+      response.headers.get("WWW-Authenticate") === "Bearer";
+    if (auth !== "none" && (response.status === 401 || invalidToken)) {
       onUnauthorized();
     }
     throw error;

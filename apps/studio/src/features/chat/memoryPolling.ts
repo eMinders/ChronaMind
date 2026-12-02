@@ -4,9 +4,12 @@
  * The app writes memory in the background *after* it replies, and it first
  * asks the model whether the message states a current fact ("I moved to
  * Paris"), so a new fact lands a few seconds after the answer. The panel
- * therefore polls after every reply until the memory has changed and then
- * stayed the same for two polls in a row, or until the window closes (a timer
- * in the hook calls `expire`).
+ * therefore polls after every reply until what is *believed* (facts,
+ * hypotheses, procedures, conflicts) has changed and then stayed the same for
+ * two polls in a row, or until the window closes (a timer in the hook calls
+ * `expire`). A new conversation turn alone does not stop it: the turn is
+ * written first and the fact only after the classifier, 2-4 s later, so
+ * stopping on the turn would hide the fact until a reload.
  *
  * Pure functions, so the rule is tested exactly without timers.
  */
@@ -22,28 +25,39 @@ export interface PollState {
   baseline: string;
   /** What the last poll saw. */
   last: string;
-  /** How many polls in a row saw the same changed memory. */
+  /** How many polls in a row saw the same memory, with what is believed changed. */
   stable: number;
   polling: boolean;
   /** True when the window closed without any change. */
   noChange: boolean;
 }
 
-/** A stable identity for "what the memory holds": every item id, sorted. */
+const ids = (items: { id: string }[]) =>
+  items
+    .map((item) => item.id)
+    .sort()
+    .join(",");
+
+/**
+ * A stable identity for "what the memory holds": the sorted ids of what is
+ * believed, then (after `|`) the sorted ids of the conversation record.
+ */
 export function fingerprint(view: MemoryView | undefined): string {
   if (!view) {
     return "";
   }
-  return [
+  const believed = [
     ...view.known_facts,
     ...view.hypotheses,
     ...view.procedures,
     ...view.conflicts,
-    ...view.conversation,
-  ]
-    .map((item) => item.id)
-    .sort()
-    .join(",");
+  ];
+  return `${ids(believed)}|${ids(view.conversation)}`;
+}
+
+/** The believed part of a fingerprint: the conversation record left out. */
+function believed(print: string): string {
+  return print.split("|")[0];
 }
 
 export function startPolling(baseline: string): PollState {
@@ -56,12 +70,12 @@ export function startPolling(baseline: string): PollState {
   };
 }
 
-/** One poll's result: polling stops once a change has held for `STABLE_POLLS` polls. */
+/** One poll's result: polling stops once a change to what is believed has held for `STABLE_POLLS` polls. */
 export function observe(state: PollState, seen: string): PollState {
   if (!state.polling) {
     return state;
   }
-  const changed = seen !== state.baseline;
+  const changed = believed(seen) !== believed(state.baseline);
   const stable = changed && seen === state.last ? state.stable + 1 : 0;
   return { ...state, last: seen, stable, polling: stable < STABLE_POLLS };
 }

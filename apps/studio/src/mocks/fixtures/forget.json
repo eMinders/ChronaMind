@@ -1,0 +1,21 @@
+{
+  "request_id": "d9ba6314-75b9-4c05-b5ae-487ece38dd78",
+  "receipt": {
+    "deletion_epoch": 1,
+    "deleted_versions": 7,
+    "dependents": 0,
+    "rederived_dependents": 0,
+    "retired_dependents": 0,
+    "deleted_turns": 0,
+    "deleted_entities": 0,
+    "deleted_mentions": 0
+  },
+  "cleared_chat_sessions": 1,
+  "failed_chat_sessions": 0,
+  "checks": {
+    "chat_history_cleared": true,
+    "memory_list_empty": true,
+    "export_artifact_count": 0,
+    "old_item_not_found": true
+  }
+}
