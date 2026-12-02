@@ -1,5 +1,5 @@
 {
-  "id": "v_fc080e9498784f21aca89f1a9c7c8d00",
+  "id": "v_cf9b0aa1fed44a19b70a79852d441e0b",
   "kind": "claim",
   "lifecycle": "contested",
   "channel": "conflicts",
@@ -10,7 +10,7 @@
   "bound": null,
   "conflict_sides": [
     {
-      "id": "v_fc080e9498784f21aca89f1a9c7c8d00",
+      "id": "v_cf9b0aa1fed44a19b70a79852d441e0b",
       "lifecycle": "contested",
       "text": "I might switch to a vegetarian diet"
     }
@@ -23,5 +23,5 @@
       "ref": "app://session/demo-session"
     }
   ],
-  "request_id": "c13891a5-e6fd-4259-bdf2-e2773131be3a"
+  "request_id": "7de6c019-e5c1-40ff-b730-56762ffb8b67"
 }

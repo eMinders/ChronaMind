@@ -1,13 +1,39 @@
 {
-  "request_id": "78a7017d-e591-460d-9f61-a299d49f8a19",
-  "start": "2026-12-01T22:35:18.574000Z",
-  "end": "2026-12-01T22:35:21.223000Z",
+  "request_id": "d5152265-a0d7-4eb5-bdcb-25ab7d8a4641",
+  "start": "2026-12-02T01:50:55.280000Z",
+  "end": "2026-12-02T01:50:58.684000Z",
   "changes": [
+    {
+      "outcome": "added",
+      "previous": [],
+      "current": [
+        {
+          "id": "v_1b785870ca2d45099f3a5455aa8c651e",
+          "kind": "episode",
+          "lifecycle": "observed",
+          "channel": "facts",
+          "content": "I moved to Paris last week",
+          "verification": "none",
+          "label": null,
+          "support_summary": "",
+          "bound": null,
+          "conflict_sides": [],
+          "sources": [
+            {
+              "readable": true,
+              "source_type": "external",
+              "derivation_type": "primary",
+              "ref": "app://session/demo-session"
+            }
+          ]
+        }
+      ]
+    },
     {
       "outcome": "changed",
       "previous": [
         {
-          "id": "v_2a1842930abb49debe22756dc8038acf__reissued",
+          "id": "v_a7d67907a1d9441096d8929d1891db30__reissued",
           "kind": "claim",
           "lifecycle": "asserted",
           "channel": "facts",
@@ -29,7 +55,7 @@
       ],
       "current": [
         {
-          "id": "v_ed1e7bc96d554c18a048e66debc85248",
+          "id": "v_2cc391a69c59471bbcf2a2dd4b094589",
           "kind": "claim",
           "lifecycle": "asserted",
           "channel": "facts",
@@ -55,37 +81,11 @@
       "previous": [],
       "current": [
         {
-          "id": "v_7f7472e3c3644046adb636d12ccafb81",
+          "id": "v_9da77f9e438947ee857cc5541b1b6be4",
           "kind": "episode",
           "lifecycle": "observed",
           "channel": "facts",
-          "content": "I moved to Paris last week",
-          "verification": "none",
-          "label": null,
-          "support_summary": "",
-          "bound": null,
-          "conflict_sides": [],
-          "sources": [
-            {
-              "readable": true,
-              "source_type": "external",
-              "derivation_type": "primary",
-              "ref": "app://session/demo-session"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "outcome": "added",
-      "previous": [],
-      "current": [
-        {
-          "id": "v_b1fb1ddc062247ccb96456827ffee7ef",
-          "kind": "episode",
-          "lifecycle": "observed",
-          "channel": "facts",
-          "content": "Demo response.",
+          "content": "Welcome to Paris! 🎉 I hope the move went smoothly and you’re settling in nicely. If you’d like any tips—whether it’s finding a good bakery in your neighborhood, navigating the Metro, discovering must‑see sights, or getting acquainted with local customs—just let me know. I’m happy to help!",
           "verification": "none",
           "label": null,
           "support_summary": "",
