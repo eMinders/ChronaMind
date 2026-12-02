@@ -4,13 +4,13 @@ The demo-laptop checklist, ticked **on the laptop itself**, and the record of tw
 Epic's demo-length and fallback metrics (#276) once the pending rows below are filled in. Local verification is recorded
 where it was possible; demo-laptop-only checks remain pending until they are performed on that machine.
 
-**Status: not yet run on the demo laptop.** The rows below are ticked only there.
+**Demo-laptop acceptance is pending.** Before the team run, the owners must agree on the laptop, presenter, attendees and private recording location. Record the date, commit and operator with the checklist. [APP-10 handover](https://github.com/eMinders/ChronaMind/issues/303)
 
 > Note, not a tick: on 2026-12-01 a local checkout (Codex) passed `uv sync`, `npm ci`, `npm run check`,
 > `npm run build:mock` and `npm run e2e:mock`, and served `dist-mock`; the local stack came up healthy, and its chat
 > check was blocked by a placeholder LLM key. The same day the reviewer reported three consecutive green
 > `npm run e2e:live` runs on a wiped Windows stack with Groq. On 2026-12-02 the reviewer ran `npm run e2e:live` on the
-> merged W6 code (`9bbaefe`), on a wiped Windows stack with Groq, and it passed 5/5. The same run recorded the
+> merged Studio code (`9bbaefe`), on a wiped Windows stack with Groq, and it passed 5/5. The same run recorded the
 > real-LLM fixtures and the D1–D4, D6 and D7 drill evidence (#355). All of this is context for the demo-laptop checks,
 > not a substitute for them.
 
@@ -37,16 +37,9 @@ Conversation record. Rehearsal 1's forced switch should expect both.
 | 1   | pending | pending  | Switch to the mock build mid-demo           | pending     | Not run on a demo laptop | pending                     |
 | 2   | pending | pending  | LLM down: run J5 with the seeded Layla only | pending     | Not run on a demo laptop | pending                     |
 
-Recording of rehearsal 2 stored at: pending; no recording was created in this environment
+Rehearsal 2 recording location is pending. Keep the recording outside Git.
 
-The isolated application-engineering drills are recorded in `apps/studio/README.md`. They used temporary Docker Compose
-project `chronamind-drill-5d3-scabnx`, loopback ports 38441–38445, and a deterministic local model endpoint. They did not
-read or modify the existing demo state. D4 and the 15 captured fixture responses are controlled-stub evidence and do not
-satisfy the designated live-LLM credential acceptance. D2 now passes on Login and all five static routes. The sanitized screenshots are retained in
-`apps/api/docs/demo/evidence/d2/`. Missing-drill screenshots are retained in `apps/api/docs/demo/evidence/missing/`. D1, D3,
-D5, D6, and D7 were captured against isolated real stacks. D4 retains the earlier controlled-stub failure and memory-page
-capture. A clean D4 rerun returned a normal deterministic response because its scratch endpoint was not configured to
-refuse requests, so that rerun is excluded from the failure evidence. No temporary logs or credentials were committed.
+The designated-provider D4 drill passed on the Groq demo stack on 2026-12-02. With all provider keys invalidated, chat showed an inline error after its 60-second budget and seeded Layla’s memory remained accessible. The Studio README records the earlier isolated runs and the later live results separately. [Chat screenshot](evidence/live/d4-chat-error.png) · [Layla screenshot](evidence/live/d4-layla-memory.png) · [Drill results](../../../studio/README.md#failure-drills) · [Owner’s evidence on #302](https://github.com/eMinders/ChronaMind/issues/302)
 
 ## How to run it
 
