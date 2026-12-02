@@ -153,8 +153,10 @@ journeys. The isolated evidence used temporary Docker Compose project `chronamin
 Neither drill read or modified the existing demo state. D4 proves application handling with a controlled stub and does not
 satisfy designated live-LLM credential acceptance. The D2 screenshots are sanitized local evidence and include signed-in
 route-state assertions before outage, during outage, and after recovery. The earlier duplicate screenshots were removed.
-D1, D3, D4, D5, D6, and D7 remain behaviorally verified from isolated drills, but their screenshots were not retained in
-this corrective run. Neither result substitutes for designated live-laptop evidence.
+The missing-drill captures are retained in `apps/api/docs/demo/evidence/missing/`. D1, D3, D5, D6, and D7 were captured
+against isolated real stacks. D4 has a retained prior controlled-stub failure and memory-page capture. A clean rerun of D4
+returned a normal deterministic response because that scratch endpoint was not configured to refuse requests, so the rerun
+is excluded from the D4 failure claim. Neither result substitutes for designated live-laptop evidence.
 
 ## Quality Gates
 

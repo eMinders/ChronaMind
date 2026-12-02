@@ -38,7 +38,10 @@ The isolated application-engineering drills are recorded in `apps/studio/README.
 project `chronamind-drill-5d3-scabnx`, loopback ports 38441–38445, and a deterministic local model endpoint. They did not
 read or modify the existing demo state. D4 and the 15 captured fixture responses are controlled-stub evidence and do not
 satisfy the designated live-LLM credential acceptance. D2 now passes on Login and all five static routes. The sanitized screenshots are retained in
-`apps/api/docs/demo/evidence/d2/`. No temporary logs or credentials were committed.
+`apps/api/docs/demo/evidence/d2/`. Missing-drill screenshots are retained in `apps/api/docs/demo/evidence/missing/`. D1, D3,
+D5, D6, and D7 were captured against isolated real stacks. D4 retains the earlier controlled-stub failure and memory-page
+capture. A clean D4 rerun returned a normal deterministic response because its scratch endpoint was not configured to
+refuse requests, so that rerun is excluded from the failure evidence. No temporary logs or credentials were committed.
 
 ## How to run it
 
