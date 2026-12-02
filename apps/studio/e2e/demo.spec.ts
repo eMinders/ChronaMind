@@ -122,7 +122,15 @@ test("J3 time travel: Berlin was believed then, Paris is believed now", async ()
 test("J4 forget me: every check passes, and a new session remembers nothing", async () => {
   await page.goto("/forget");
   await page.getByLabel(/to confirm/).fill("DELETE");
-  await page.getByRole("button", { name: "Erase all memory" }).click();
+  const erasures: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/memory/forget")
+    )
+      erasures.push(request.url());
+  });
+  await page.getByRole("button", { name: "Erase all memory" }).dblclick();
 
   const checks = page
     .getByRole("region", { name: "After-erasure checks" })
@@ -135,6 +143,7 @@ test("J4 forget me: every check passes, and a new session remembers nothing", as
     ).toHaveAttribute("data-status", "passed");
   }
 
+  expect(erasures).toHaveLength(1);
   await page.getByRole("button", { name: "Ask the assistant again" }).click();
   await expect(page).toHaveURL(/\/chat$/);
   await sendChip("Where do I live?");
@@ -167,10 +176,19 @@ test("J5 resolve a conflict: only Layla can turn her held claim into a fact", as
   const drawer = page.getByRole("dialog", { name: "Memory detail" });
   await expect(drawer).toContainText(HELD_CLAIM);
   await drawer.getByRole("button", { name: "Confirm", exact: true }).click();
-  await page.getByRole("button", { name: "Confirm claim" }).click();
+  const adjudications: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/adjudicate")
+    )
+      adjudications.push(request.url());
+  });
+  await page.getByRole("button", { name: "Confirm claim" }).dblclick();
   await expect(drawer).toContainText("Confirmed — now a known fact");
   await page.keyboard.press("Escape");
 
   await page.getByRole("tab", { name: /^Known facts/ }).click();
   await expect(page.getByRole("tabpanel")).toContainText(HELD_CLAIM);
+  expect(adjudications).toHaveLength(1);
 });
