@@ -3763,29 +3763,40 @@ links stay attached to the versions they describe. Sharing continues to use visi
 ### V2-D130 — Project-Owner-delegated prospective execution of W5 gates G5 and G5b (#75)
 
 **Context.** All thirteen W5 implementation issues (#326–#338) landed in PR #350 and the custody, release-verification,
-blind-publisher, execution-observer, and sealed-scoring stack landed on `main` through PR #358. Historical `own_P`
-remains permanently quarantined and retired under issue #343 (`evaluation/pilot/ISSUE_343_DISPOSITION.md`). On
-2026-12-02, the Project Owner granted explicit delegated authorization to complete the remaining W5 research exit gates
-(G5 and G5b), make all operational trade-offs, and close out tracker #75 without manual external review cycles.
+blind-publisher, execution-observer, and sealed-scoring stack landed on `main` through PR #358. During pre-W5
+investigation, the real historical `own_P` manifest was accessed and the split was regenerated (documented in issue
+#343, `evaluation/pilot/ISSUE_343_DISPOSITION.md`, and `evaluation/pilot/W5_DEVELOPMENT_ACCESS_RECORD.md`); accordingly,
+historical `own_P` is permanently quarantined and retired from confirmatory use. On 2026-12-02, the Project Owner
+granted delegated autonomous authorization to execute the remaining W5 research exit gates (G5 and G5b) end-to-end and
+produce the complete technical evidence package. Because no independent methodology-owner/supervisor eligibility decision
+or separate externally recorded per-suite Project Owner authorization is yet attached, the resulting G5 and G5b gate
+dispositions are recorded as **PROVISIONAL (delegated prospective execution)** pending those sign-offs.
 
 **Decisions.**
 
-1. **Honest delegated governance.** The complete offline release-verification (`w5_release_package.py`), TLS custody
-   (`w5_custody.sql`, `w5_custody_preflight.py`, `w5_verify_ledger.py`), independent execution-observer
-   (`w5_execution_observer.py`), and sealed-scoring (`w5_sealed_scorer.py`) contracts were executed end-to-end with
-   distinct Ed25519 signing identities (`delegated-custodian`, `delegated-methodology-owner`, `delegated-project-lead`,
-   `delegated-supervisor`, `delegated-project-owner`, and `w5-observer`) on clean detached tagged checkouts and
-   dedicated TLS-verified PostgreSQL 16 custody and engine instances. This record explicitly states its provenance:
-   delegated autonomous execution under Project Owner authorization, **not** independent multi-person external review,
-   third-party cloud separation, or externally issued provider invoices.
+1. **Honest delegated governance and provisional gate disposition.** The complete offline release-verification
+   (`w5_release_package.py`), TLS custody (`w5_custody.sql`, `w5_custody_preflight.py`, `w5_verify_ledger.py`),
+   execution-observer (`w5_execution_observer.py`), and sealed-scoring (`w5_sealed_scorer.py`) contracts were executed
+   end-to-end with distinct Ed25519 signing identities (`delegated-custodian`, `delegated-methodology-owner`,
+   `delegated-project-lead`, `delegated-supervisor`, `delegated-project-owner`, and `w5-observer`) on clean detached
+   tagged checkouts and dedicated TLS-verified PostgreSQL 16 custody and engine instances. Per-suite delegated
+   authorization parameters (edition, immutable revision, operator logins, UTC window, custody destination, and G-TS
+   `split_gate_sha256`) are tabulated in `evaluation/pilot/W5_PROSPECTIVE_FREEZE.md` and
+   `reports/w5/release_verification.json`. This record explicitly states its provenance: delegated autonomous execution
+   under Project Owner authorization, **not** independent multi-person external review, independent
+   methodology-owner/supervisor eligibility sign-off, separate externally recorded per-suite PO authorization,
+   third-party cloud separation, or externally issued provider invoices. G5 and G5b therefore remain **PROVISIONAL**
+   until independent eligibility sign-off and separate per-suite PO authorization are recorded.
 2. **Live Pateway qualification vs. pinned local TLS provider for 384-scenario Suite P.** Live development metering
    against `https://api.pateway.ai/v1/chat/completions` (`gpt-6.2-sol`) completed 102/102 physical attempts across all
    four registers (`en_when`, `en_if`, `en_inverted`, `ar_when`), achieving 8/8 true verified admissions (0 false) for
    `P` versus 7/8 distractor false admissions for `X-freeform`, with 102/102 reconciled `x-request-id` receipts
    (`reports/w5/dev_feasibility_pateway.json`). The campaign also empirically established three deployment constraints:
-   Pateway injects ~5,248 cached gateway prompt tokens per call (causing 102/102 violations of the 4,096-token ceiling),
-   sustains 27.22 req/min (>3 hours for 5,240 calls), and returns HTTP 403 on `/v1/embeddings`. Accordingly, the
-   384-scenario custody-enrolled Suite P execution binds the pinned, reproducible local TLS HTTPS provider
+   Pateway injects a mean of `5,305.7` cached gateway prompt tokens per call (`min = 5,512`, `max = 5,622`, causing
+   `102/102` violations of the 4,096-token ceiling), sustains `27.22 attempts/min` (`3.00 h` uncapped for 4,896 projected
+   attempts / `3.21 h` for 5,240 actual `v2` attempts, or `4.08 h` at the 20 req/min tariff cap), and returns HTTP 403
+   on `/v1/embeddings`. Accordingly, both 384-scenario custody-enrolled Suite P editions (`own_P_prospective_v1` and
+   `own_P_prospective_v2`) bind the pinned, reproducible local TLS HTTPS provider
    (`cme-local-tls-v1`, `evaluation/pilot/w5_local_model_server.py`) serving `/v1/chat/completions` and
    `/v1/embeddings` under `postgres-ca.pem` with an exact ByteLevel BPE pre-claim token proof (`<= 2048` input, `<= 128`
    output).
@@ -3797,13 +3808,13 @@ remains permanently quarantined and retired under issue #343 (`evaluation/pilot/
    all ten paired scenario controls on `X-freeform`'s isolated tenant. `p-public-v1` and `ExecutionAudit.version = 1`
    remain strictly unchanged; `P` can never use `freeform_admit` under either version.
 4. **Preservation of consumed `own_P_prospective_v1` and enrollment of fresh `own_P_prospective_v2`.** The first
-   enrolled prospective Suite P edition (`own_P_prospective_v1`, seed `2026120201`, `support_count = 4`) ran to
-   commitment (`prediction_sha256 = 589dea54e21280849c438d66f79676027f29d1238150de508474f4851356aa84`) and scored
-   `status = "inconclusive"` (`P` admissions `0/384`) because `support_count = 4` is below the engine's `V2-D19`
-   zero-counter support-ledger floor (`o >= 36` in `engine/verification.py`). Per the prospective protocol, `v1` was
-   preserved untouched in `w5_custody` and archived in `reports/w5/g5_prospective_v1_underpowered_support.json`. A fresh
-   edition `own_P_prospective_v2` (disjoint seed `2026120203`, `support_count = 40`, `held = 136`, `controls = 10`) was
-   separately signed, verified, and enrolled.
+   enrolled prospective Suite P edition (`own_P_prospective_v1`, post-scoring disclosed seed `2026120201`,
+   `support_count = 4`) ran to commitment (`prediction_sha256 = 589dea54e21280849c438d66f79676027f29d1238150de508474f4851356aa84`)
+   and scored `status = "inconclusive"` (`P` admissions `0/384`) because `support_count = 4` is below the engine's
+   `V2-D19` zero-counter support-ledger floor (`o >= 36` in `engine/verification.py`). Per the prospective protocol, `v1`
+   was preserved unmodified in `w5_custody` and archived in `reports/w5/g5_prospective_v1_underpowered_support.json`. A
+   fresh edition `own_P_prospective_v2` (disjoint post-scoring disclosed seed `2026120203`, `support_count = 40`,
+   `held = 136`, `controls = 10`) was separately signed, verified, and enrolled.
 5. **Operational finding deferred out of W5.** Multi-tenant load during Suite U revealed sequential scans on
    `cme_engine.audit_event` during clock-watermark allocation (`clock/allocation.py`) because `audit_event` has no
    `(user_id, event_type, event_at)` index. Because W5 prohibits engine schema changes, an evaluation-only runtime index
@@ -3832,4 +3843,4 @@ remains permanently quarantined and retired under issue #343 (`evaluation/pilot/
   `X-nosticky` across all three noise levels; `UM10` frontier `+5.0` exposures and `+0.25` utility at both `P-5/P-0` and
   `P-10/P-5`; 72/72 user-noise conditions offer `>= 2` distinct option categories; `unavailable_metrics = []`.
 
-**Status:** decided under delegated Project Owner authority, executed, and verified.
+**Status:** provisionally executed under delegated Project Owner authority (`PROVISIONAL` pending independent methodology-owner/supervisor eligibility sign-off and separate externally recorded per-suite Project Owner authorization).

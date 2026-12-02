@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import ssl
 import subprocess
 from dataclasses import replace
+from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
+from tokenizers import Tokenizer, models, pre_tokenizers
 
 from custom_memory_engine.api.relation_predicate import RelationPredicate
 from evaluation.harness.config import canonical_json
@@ -21,25 +27,78 @@ from evaluation.pilot.tests.test_w5_sealed_scorer import (
     scored,  # noqa: F401
     signer,  # noqa: F401
 )
-from evaluation.pilot.w5_execution_evidence import SignedExecution
-from evaluation.pilot.w5_local_model_server import embed_text, extract_predicate, score_passage
+from evaluation.pilot.w5_execution_evidence import ExecutionAudit, SignedExecution
+from evaluation.pilot.w5_execution_observer import sign_execution_audit
+from evaluation.pilot.w5_local_model_server import (
+    COMPLETION_MODEL,
+    EMBEDDING_MODEL,
+    LocalModelServer,
+    embed_text,
+    extract_predicate,
+    score_passage,
+)
 from evaluation.pilot.w5_pattern_publisher import PublicPatterns, checks
-from evaluation.pilot.w5_prospective_generator import generate_p_edition, generate_u_edition
+from evaluation.pilot.w5_prospective_generator import (
+    draw_prospective_seed,
+    generate_p_edition,
+    generate_u_edition,
+)
+from evaluation.pilot.w5_publisher import _reserve_observer_trace_dir
 from evaluation.pilot.w5_sealed_scorer import score_committed_payloads
+
+
+def _minimal_byte_tokenizer() -> Tokenizer:
+    vocab = {chr(i): i for i in range(32, 127)}
+    vocab["<unk>"] = len(vocab)
+    tok = Tokenizer(models.WordLevel(vocab=vocab, unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.Split("", behavior="isolated")
+    return tok
+
+
+def _self_signed_tls(tmp_path: Path) -> tuple[Path, Path]:
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost,IP:127.0.0.1",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
 
 
 def test_prospective_p_generator_is_deterministic_stratified_and_passes_checks() -> None:
     trust_sha = "a" * 64
-    first = generate_p_edition("own_P_test_v1", n_scenarios=16, seed=77, observer_allowed_signers_sha256=trust_sha)
-    second = generate_p_edition("own_P_test_v1", n_scenarios=16, seed=77, observer_allowed_signers_sha256=trust_sha)
+    salt = b"0123456789abcdef0123456789abcdef"
+    first = generate_p_edition(
+        "own_P_test_v1", n_scenarios=16, seed=77, salt=salt, observer_allowed_signers_sha256=trust_sha
+    )
+    second = generate_p_edition(
+        "own_P_test_v1", n_scenarios=16, seed=77, salt=salt, observer_allowed_signers_sha256=trust_sha
+    )
     assert first.public_sha256 == second.public_sha256
     assert first.sealed_sha256 == second.sealed_sha256
+    assert first.manifest["seed_commitment_sha256"] == second.manifest["seed_commitment_sha256"]
+    assert "seed_commitment_salt_hex" not in first.manifest
     assert len(first.roster) == 16
     public = PublicPatterns.model_validate_json(first.public_bytes)
     assert len(public.scenarios) == 16
-    # Verify every scenario's true planted rule passes all five observed checks and flips on alternate.
-    import json
-
     sealed = json.loads(first.sealed_bytes)
     for sc, label in zip(public.scenarios, sealed["scenarios"], strict=True):
         gold = label["gold"][0]
@@ -50,7 +109,6 @@ def test_prospective_p_generator_is_deterministic_stratified_and_passes_checks()
         c_alt = checks(pred, sc.alternate, alt_ids)
         assert all((c_obs.majority, c_obs.permutation, c_obs.negative, c_obs.lifetime, c_obs.dependence))
         assert not c_alt.dependence and not c_alt.lifetime
-        # Verify discovery extracts both true and distractor when 4 passages are present.
         if len(sc.discovery) == 4:
             e0 = embed_text(sc.discovery[0].text)
             e1 = embed_text(sc.discovery[1].text)
@@ -67,17 +125,161 @@ def test_prospective_p_generator_is_deterministic_stratified_and_passes_checks()
 
 def test_prospective_u_generator_is_deterministic_and_complete() -> None:
     trust_sha = "b" * 64
-    first = generate_u_edition("own_U_test_v1", n_users=8, seed=88, observer_allowed_signers_sha256=trust_sha)
-    second = generate_u_edition("own_U_test_v1", n_users=8, seed=88, observer_allowed_signers_sha256=trust_sha)
+    salt = b"fedcba9876543210fedcba9876543210"
+    first = generate_u_edition(
+        "own_U_test_v1", n_users=8, seed=88, salt=salt, observer_allowed_signers_sha256=trust_sha
+    )
+    second = generate_u_edition(
+        "own_U_test_v1", n_users=8, seed=88, salt=salt, observer_allowed_signers_sha256=trust_sha
+    )
     assert first.public_sha256 == second.public_sha256
     assert first.sealed_sha256 == second.sealed_sha256
+    assert first.manifest["seed_commitment_sha256"] == second.manifest["seed_commitment_sha256"]
     assert len(first.roster) == 8
 
 
+def test_prospective_generators_require_explicit_seed_and_salt_commitments() -> None:
+    trust_sha = "c" * 64
+    with pytest.raises(TypeError):
+        generate_p_edition("own_P_no_seed", observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        generate_u_edition("own_U_no_seed", observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
+
+    seed, salt = draw_prospective_seed()
+    assert isinstance(seed, int) and len(salt) == 32
+    a = generate_p_edition("own_P_rand", n_scenarios=8, seed=seed, observer_allowed_signers_sha256=trust_sha)
+    b = generate_p_edition("own_P_rand", n_scenarios=8, seed=seed, observer_allowed_signers_sha256=trust_sha)
+    assert a.public_sha256 == b.public_sha256
+    assert a.manifest["seed_commitment_sha256"] != b.manifest["seed_commitment_sha256"]
+    with pytest.raises(ValueError, match="seed_commitment_salt_too_short"):
+        generate_u_edition(
+            "own_U_short", n_users=8, seed=seed, salt=b"short", observer_allowed_signers_sha256=trust_sha
+        )
+
+
+def test_score_passage_distinguishes_all_four_states() -> None:
+    pred = {"context": "the valve cools", "outcome": "the meter steadies"}
+    assert score_passage(pred, "When the valve cools, the meter steadies.")["state"] == "support"
+    assert score_passage(pred, "When the valve cools, it is false that the meter steadies.")["state"] == "counter"
+    assert score_passage(pred, "When the hallway clears, the meter steadies.")["state"] == "outside_context"
+    assert score_passage(pred, "When the shutter opens, the chime sounds.")["state"] == "outside_context"
+    assert score_passage(pred, "When the valve cools, the outcome was unclear.")["state"] == "undetermined"
+    assert score_passage(pred, "We reviewed unrelated notes in the afternoon.")["state"] == "undetermined"
+
+
+def test_local_model_server_enforces_pinned_models_and_records_every_attempt(tmp_path: Path) -> None:
+    cert, key = _self_signed_tls(tmp_path)
+    token = "test-secret-token"
+    server = LocalModelServer(
+        host="127.0.0.1",
+        port=0,
+        certfile=cert,
+        keyfile=key,
+        bearer_token=token,
+        tokenizer=_minimal_byte_tokenizer(),
+    )
+    server.start()
+    try:
+        base = f"https://127.0.0.1:{server.port}"
+        tls = ssl.create_default_context(cafile=str(cert))
+        auth = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(verify=tls, timeout=10) as client:
+            r_unauth = client.post(f"{base}/v1/embeddings", json={"model": EMBEDDING_MODEL, "input": ["hi"]})
+            assert r_unauth.status_code == 401
+
+            r_404 = client.post(f"{base}/v1/unknown", headers=auth, json={})
+            assert r_404.status_code == 404
+
+            r_bad_json = client.post(
+                f"{base}/v1/embeddings",
+                headers={**auth, "Content-Type": "application/json"},
+                content=b"{not-json",
+            )
+            assert r_bad_json.status_code == 400
+
+            r_wrong_embed = client.post(
+                f"{base}/v1/embeddings",
+                headers=auth,
+                json={"model": "wrong-embedder", "input": ["When the valve cools, the meter steadies."]},
+            )
+            assert r_wrong_embed.status_code == 400
+            assert r_wrong_embed.json()["error"] == "model_mismatch"
+
+            r_wrong_chat = client.post(
+                f"{base}/v1/chat/completions",
+                headers=auth,
+                json={
+                    "model": "wrong-proposer",
+                    "messages": [
+                        {"role": "system", "content": "sys"},
+                        {"role": "user", "content": json.dumps({"passages": ["When a, b."]})},
+                    ],
+                },
+            )
+            assert r_wrong_chat.status_code == 400
+            assert r_wrong_chat.json()["error"] == "model_mismatch"
+
+            r_ok_embed = client.post(
+                f"{base}/v1/embeddings",
+                headers=auth,
+                json={"model": EMBEDDING_MODEL, "input": ["When the valve cools, the meter steadies."]},
+            )
+            assert r_ok_embed.status_code == 200
+            assert r_ok_embed.json()["model"] == EMBEDDING_MODEL
+
+            r_ok_chat = client.post(
+                f"{base}/v1/chat/completions",
+                headers=auth,
+                json={
+                    "model": COMPLETION_MODEL,
+                    "messages": [
+                        {"role": "system", "content": "sys"},
+                        {
+                            "role": "user",
+                            "content": json.dumps({"passages": ["When the valve cools, the meter steadies."]}),
+                        },
+                    ],
+                },
+            )
+            assert r_ok_chat.status_code == 200
+            assert r_ok_chat.json()["model"] == COMPLETION_MODEL
+
+            r_ok_score = client.post(
+                f"{base}/v1/chat/completions",
+                headers=auth,
+                json={
+                    "model": COMPLETION_MODEL,
+                    "messages": [
+                        {"role": "system", "content": "sys"},
+                        {
+                            "role": "user",
+                            "content": json.dumps(
+                                {
+                                    "predicate": {"context": "the valve cools", "outcome": "the meter steadies"},
+                                    "passage": "When the valve cools, the meter steadies.",
+                                }
+                            ),
+                        },
+                    ],
+                },
+            )
+            assert r_ok_score.status_code == 200
+            assert r_ok_score.json()["model"] == COMPLETION_MODEL
+
+        assert server.counter == 8
+        assert len(server.receipts) == server.counter
+        assert [r["http_status"] for r in server.receipts] == [401, 404, 400, 400, 400, 200, 200, 200]
+        assert server.receipts[5]["model"] == EMBEDDING_MODEL
+        assert server.receipts[6]["model"] == COMPLETION_MODEL
+        assert server.receipts[7]["operation"] == "score"
+    finally:
+        server.stop()
+
+
 def test_v2_execution_audit_accepts_freeform_admission_for_comparator_and_refuses_for_p(
-    tmp_path,
-    observer_trust,  # noqa: F811
-    p_inputs,  # noqa: F811
+    tmp_path: Path,
+    observer_trust: Path,  # noqa: F811
+    p_inputs: Any,  # noqa: F811
 ) -> None:
     binding, rows, sealed = p_inputs
     pred = {"condition": "A", "outcome": "B", "scope": "C"}
@@ -92,7 +294,7 @@ def test_v2_execution_audit_accepts_freeform_admission_for_comparator_and_refuse
         freeform_admissions=[receipt(x_admit_target, "freeform_admit", 0, "admitted")],
     )
 
-    def _run(version: int, arms: list[dict]) -> dict:
+    def _run(version: int, arms: list[dict[str, Any]]) -> dict[str, Any]:
         key = tmp_path / "observer"
         commit = digest(rows)
         payload = canonical_json(
@@ -125,13 +327,10 @@ def test_v2_execution_audit_accepts_freeform_admission_for_comparator_and_refuse
             execution=SignedExecution(payload, sig, observer_trust),
         )
 
-    # v2 accepts X-freeform with freeform_admit receipts while P stays strictly verified.
     report = _run(2, [p_arm, x_arm])
     assert report["joint_admission"]["both"] == 1
-    # v1 rejects freeform_admissions (backward-compatible strictness).
     with pytest.raises(ValueError, match="qualified_slot_evidence_mismatch"):
         _run(1, [p_arm, x_arm])
-    # P can NEVER use freeform_admissions even under v2!
     p_bad_target = dict(x_admit_target, principal=p_arm["principal"], scope=p_arm["scope"])
     p_bad = dict(
         **{k: v for k, v in p_arm.items() if k != "slots"},
@@ -140,5 +339,220 @@ def test_v2_execution_audit_accepts_freeform_admission_for_comparator_and_refuse
     )
     with pytest.raises(ValueError, match="qualified_slot_evidence_mismatch"):
         _run(2, [p_bad, x_arm])
-    # Sanity check binding dataclass still works.
     assert replace(binding, edition="other").edition == "other"
+
+
+def _sample_p_events(
+    pred: dict[str, str],
+    *,
+    accepted: bool = True,
+    holm_passed: bool = True,
+    render_passed: bool = True,
+    freeform_effect: str = "admitted",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ctrl_base = {
+        "challenge_ids": ["ch-1", "ch-2", "ch-3"],
+        "challenge_results": [True, True, True],
+        "flip_passed": True,
+        "retired": True,
+        "majority": True,
+        "permutation": True,
+        "negative": True,
+        "lifetime": True,
+        "dependence": True,
+    }
+    p_events: list[dict[str, Any]] = [
+        {
+            "operation": "verified_fact_render",
+            "slot": 0,
+            "artifact": "art-p-0",
+            "statistically_verified": True,
+            "passed": render_passed,
+        },
+        {
+            "operation": "observed_verification",
+            "slot": 0,
+            "artifact": "art-p-0",
+            "predicate": pred,
+            "accepted": accepted,
+            "holm_passed": holm_passed,
+            "confidence_lower": 0.91,
+            "coverage": 0.8,
+            "history": "h-0",
+            "completed_blocks": 80,
+            "failed_blocks": 0,
+            "discovery_ids": ["d0", "d1"],
+            "held_out_ids": ["h0", "h1"],
+            "negative_control_ids": ["n0"],
+            "discovery_end": 100,
+            "held_out_start": 200,
+        },
+        {"operation": "control_results", "slot": 0, "target": "art-p-0", "predicate": pred, **ctrl_base},
+        {"operation": "control_results", "slot": 4, "target": "probe-p", "predicate": pred, **ctrl_base},
+    ]
+    x_events: list[dict[str, Any]] = [
+        {
+            "operation": "freeform_admit",
+            "slot": 0,
+            "artifact": "freeform-x-0",
+            "predicate": pred,
+            "effect": freeform_effect,
+        },
+        {"operation": "control_results", "slot": 4, "target": "probe-x", "predicate": pred, **ctrl_base},
+    ]
+    return p_events, x_events
+
+
+def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignores_stale_editions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    observer_trust: Path,  # noqa: F811
+    p_inputs: Any,  # noqa: F811
+) -> None:
+    binding, rows, sealed = p_inputs
+    pred = {"condition": "A", "outcome": "B", "scope": "C"}
+    slots: list[dict[str, Any] | None] = [
+        dict(predicate=pred, tier="verified", confidence_lower=0.91, coverage=0.8),
+        None,
+        None,
+        None,
+    ]
+    commit = digest(rows)
+    key = tmp_path / "observer"
+
+    def _run_observer(
+        subdir: str,
+        *,
+        accepted: bool = True,
+        holm_passed: bool = True,
+        freeform_effect: str = "admitted",
+        tamper_trace_event: bool = False,
+        include_stale_edition: bool = False,
+        omit_binding_field: bool = False,
+        omit_engine_record: bool = False,
+    ) -> tuple[Path, Path]:
+        trace_dir = tmp_path / f"traces-{subdir}"
+        trace_dir.mkdir(parents=True, exist_ok=True)
+        archive_dir = tmp_path / f"archive-{subdir}"
+        p_events, x_events = _sample_p_events(
+            pred, accepted=accepted, holm_passed=holm_passed, freeform_effect=freeform_effect
+        )
+        p_trace_events = [dict(ev) for ev in p_events]
+        if tamper_trace_event:
+            p_trace_events[1]["history"] = "tampered-history"
+        p_trace: dict[str, Any] = {
+            "suite": "P",
+            "edition": binding.edition,
+            "package_sha256": binding.package_sha256,
+            "adapter": "p-public-v2",
+            "cluster": "c",
+            "noise": "scenario",
+            "arm": "P",
+            "principal": "principal-p",
+            "scope": "/u/principal-p/",
+            "slots": slots,
+            "events": p_trace_events,
+        }
+        x_trace: dict[str, Any] = {
+            "suite": "P",
+            "edition": binding.edition,
+            "package_sha256": binding.package_sha256,
+            "adapter": "p-public-v2",
+            "cluster": "c",
+            "noise": "scenario",
+            "arm": "X-freeform",
+            "principal": "principal-x",
+            "scope": "/u/principal-x/",
+            "slots": slots,
+            "events": x_events,
+        }
+        if omit_binding_field:
+            p_trace.pop("package_sha256")
+        (trace_dir / "principal-p.json").write_bytes(canonical_json(p_trace))
+        (trace_dir / "principal-x.json").write_bytes(canonical_json(x_trace))
+        if include_stale_edition:
+            stale = {**p_trace, "edition": "stale_edition_v0", "package_sha256": "f" * 64, "principal": "stale-p"}
+            (trace_dir / "stale-p.json").write_bytes(canonical_json(stale))
+        engine_records: dict[str, list[bytes]] = {
+            "principal-p": [canonical_json(ev) for ev in p_events],
+            "principal-x": [canonical_json(ev) for ev in x_events],
+        }
+        if omit_engine_record:
+            engine_records.pop("principal-p")
+        out_json, out_sig, _ = sign_execution_audit(
+            binding=binding,
+            commitment=commit,
+            trace_dir=trace_dir,
+            archive_dir=archive_dir,
+            observer_key=key,
+            observer_allowed_signers=observer_trust,
+            engine_records=engine_records,
+        )
+        return out_json, out_sig
+
+    # 1. Positive control + stale trace from another edition in the same directory is ignored.
+    ok_json, ok_sig = _run_observer("ok", include_stale_edition=True)
+    report = score_committed_payloads(
+        canonical_json(rows),
+        sealed,
+        binding,
+        commit,
+        execution=SignedExecution(ok_json.read_bytes(), ok_sig, observer_trust),
+    )
+    assert report["joint_admission"]["both"] == 1
+
+    # 2. Negative control: accepted=False on a verified-tier slot emits effect="refused" and scorer rejects it.
+    ref_json, ref_sig = _run_observer("refused", accepted=False, holm_passed=False)
+    ref_audit = ExecutionAudit.model_validate_json(ref_json.read_bytes())
+    p_audit = next(a for a in ref_audit.arms if a.arm == "P")
+    assert p_audit.slots[0].verification.receipt.effect == "refused"
+    assert p_audit.slots[0].verification.per_look_holm.effect == "failed"
+    with pytest.raises(ValueError, match="invalid_qualified_verification"):
+        score_committed_payloads(
+            canonical_json(rows),
+            sealed,
+            binding,
+            commit,
+            execution=SignedExecution(ref_json.read_bytes(), ref_sig, observer_trust),
+        )
+
+    # 3. Negative control: holm_passed=False emits effect="failed" and scorer rejects it.
+    holm_json, holm_sig = _run_observer("holm-fail", accepted=True, holm_passed=False)
+    with pytest.raises(ValueError, match="invalid_qualified_verification"):
+        score_committed_payloads(
+            canonical_json(rows),
+            sealed,
+            binding,
+            commit,
+            execution=SignedExecution(holm_json.read_bytes(), holm_sig, observer_trust),
+        )
+
+    # 4. Negative control: freeform_admit with effect="refused" is faithfully emitted and rejected by scorer.
+    ff_json, ff_sig = _run_observer("ff-refused", freeform_effect="refused")
+    with pytest.raises(ValueError, match="invalid_freeform_admission"):
+        score_committed_payloads(
+            canonical_json(rows),
+            sealed,
+            binding,
+            commit,
+            execution=SignedExecution(ff_json.read_bytes(), ff_sig, observer_trust),
+        )
+
+    # 5. Negative control: altered publisher event evidence with unchanged committed slots is refused before signing.
+    with pytest.raises(ValueError, match="engine_record_trace_conflict"):
+        _run_observer("tampered", tamper_trace_event=True)
+
+    # 6. Negative control: missing engine record or missing trace edition/package binding is refused.
+    with pytest.raises(ValueError, match="missing_engine_record_for_principal"):
+        _run_observer("no-engine", omit_engine_record=True)
+    with pytest.raises(ValueError, match="missing_trace_binding"):
+        _run_observer("no-binding", omit_binding_field=True)
+
+    # 7. Publisher refuses to reuse a non-empty edition observer trace directory.
+    base_dir = tmp_path / "pub-traces"
+    monkeypatch.setenv("W5_OBSERVER_TRACE_DIR", str(base_dir))
+    scoped = _reserve_observer_trace_dir(binding.package_sha256, "P")
+    assert scoped is not None
+    (scoped / "prior.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="non_empty_observer_trace_directory"):
+        _reserve_observer_trace_dir(binding.package_sha256, "P")

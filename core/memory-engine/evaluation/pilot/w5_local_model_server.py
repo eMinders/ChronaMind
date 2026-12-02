@@ -70,10 +70,10 @@ def score_passage(predicate_dict: dict[str, str], passage: str) -> dict[str, str
     verdict = pred.observation(passage)
     if verdict in ("support", "counter", "undetermined"):
         state = verdict
-    elif pred.observation(passage, other_context=True) is not None:
+    elif pred.observation(passage, other_context=True) is not None or extract_predicate([passage]) is not None:
         state = "outside_context"
     else:
-        state = "outside_context"
+        state = "undetermined"
     quote = passage.strip()
     if len(quote) < 2:
         quote = passage
@@ -138,78 +138,175 @@ class LocalModelServer:
                 self.end_headers()
                 self.wfile.write(raw)
 
+            def _record_receipt(
+                self,
+                req_id: str,
+                *,
+                operation: str,
+                model: str,
+                input_tokens: int,
+                output_tokens: int,
+                http_status: int,
+                error: str | None = None,
+            ) -> None:
+                entry: dict[str, Any] = {
+                    "receipt": req_id,
+                    "operation": operation,
+                    "model": model,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "http_status": http_status,
+                }
+                if error is not None:
+                    entry["error"] = error
+                with server_ref.lock:
+                    server_ref.receipts.append(entry)
+
             def do_POST(self) -> None:
                 with server_ref.lock:
                     server_ref.counter += 1
                     req_id = f"cme-local-{server_ref.counter:06d}"
+                # Always drain the request body so HTTP/1.1 keep-alive connections remain framed on error paths.
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_body = self.rfile.read(length) if length > 0 else b""
                 if self.headers.get("Authorization") != f"Bearer {server_ref.bearer_token}":
+                    self._record_receipt(
+                        req_id,
+                        operation="unauthorized",
+                        model="",
+                        input_tokens=0,
+                        output_tokens=0,
+                        http_status=401,
+                        error="unauthorized",
+                    )
                     self._send_json(401, {"error": "unauthorized"}, req_id)
                     return
-                length = int(self.headers.get("Content-Length", "0"))
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if self.path not in ("/v1/embeddings", "/v1/chat/completions"):
+                    self._record_receipt(
+                        req_id,
+                        operation="not_found",
+                        model="",
+                        input_tokens=0,
+                        output_tokens=0,
+                        http_status=404,
+                        error="not_found",
+                    )
+                    self._send_json(404, {"error": "not_found"}, req_id)
+                    return
+                try:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._record_receipt(
+                        req_id,
+                        operation="bad_request",
+                        model="",
+                        input_tokens=0,
+                        output_tokens=0,
+                        http_status=400,
+                        error="invalid_json",
+                    )
+                    self._send_json(400, {"error": "invalid_json"}, req_id)
+                    return
+                if not isinstance(payload, dict):
+                    self._record_receipt(
+                        req_id,
+                        operation="bad_request",
+                        model="",
+                        input_tokens=0,
+                        output_tokens=0,
+                        http_status=400,
+                        error="invalid_payload",
+                    )
+                    self._send_json(400, {"error": "invalid_payload"}, req_id)
+                    return
+                requested_model = payload.get("model")
                 if self.path == "/v1/embeddings":
+                    if requested_model != EMBEDDING_MODEL:
+                        self._record_receipt(
+                            req_id,
+                            operation="embed",
+                            model=str(requested_model or ""),
+                            input_tokens=0,
+                            output_tokens=0,
+                            http_status=400,
+                            error="model_mismatch",
+                        )
+                        self._send_json(
+                            400,
+                            {"error": "model_mismatch", "expected_model": EMBEDDING_MODEL},
+                            req_id,
+                        )
+                        return
                     texts: list[str] = payload["input"]
                     prompt_tokens = max(1, sum(len(server_ref.tokenizer.encode(t).ids) for t in texts))
                     data = [{"index": i, "embedding": embed_text(t)} for i, t in enumerate(texts)]
                     reply = {
-                        "model": payload["model"],
+                        "model": EMBEDDING_MODEL,
                         "data": data,
                         "usage": {"prompt_tokens": prompt_tokens, "total_tokens": prompt_tokens},
                     }
-                    with server_ref.lock:
-                        server_ref.receipts.append(
-                            {
-                                "receipt": req_id,
-                                "operation": "embed",
-                                "model": payload["model"],
-                                "input_tokens": prompt_tokens,
-                                "output_tokens": 0,
-                            }
-                        )
-                    self._send_json(200, reply, req_id)
-                    return
-
-                if self.path == "/v1/chat/completions":
-                    messages = payload["messages"]
-                    sys_msg = messages[0]["content"]
-                    user_msg = messages[1]["content"]
-                    user_data = json.loads(user_msg)
-                    if "passage" in user_data and "predicate" in user_data:
-                        answer = score_passage(user_data["predicate"], user_data["passage"])
-                        op = "score"
-                    else:
-                        answer = {"predicate": extract_predicate(user_data["passages"])}
-                        op = "chat"
-                    content = json.dumps(answer, separators=(",", ":"), ensure_ascii=False)
-                    prompt_tokens = (
-                        chat_overhead(server_ref.tokenizer)
-                        + len(server_ref.tokenizer.encode(sys_msg).ids)
-                        + len(server_ref.tokenizer.encode(user_msg).ids)
+                    self._record_receipt(
+                        req_id,
+                        operation="embed",
+                        model=EMBEDDING_MODEL,
+                        input_tokens=prompt_tokens,
+                        output_tokens=0,
+                        http_status=200,
                     )
-                    completion_tokens = max(1, len(server_ref.tokenizer.encode(content).ids))
-                    reply = {
-                        "model": payload["model"],
-                        "choices": [{"finish_reason": "stop", "message": {"content": content}}],
-                        "usage": {
-                            "prompt_tokens": prompt_tokens,
-                            "completion_tokens": completion_tokens,
-                            "total_tokens": prompt_tokens + completion_tokens,
-                        },
-                    }
-                    with server_ref.lock:
-                        server_ref.receipts.append(
-                            {
-                                "receipt": req_id,
-                                "operation": op,
-                                "model": payload["model"],
-                                "input_tokens": prompt_tokens,
-                                "output_tokens": completion_tokens,
-                            }
-                        )
                     self._send_json(200, reply, req_id)
                     return
 
-                self._send_json(404, {"error": "not_found"}, req_id)
+                if requested_model != COMPLETION_MODEL:
+                    self._record_receipt(
+                        req_id,
+                        operation="chat",
+                        model=str(requested_model or ""),
+                        input_tokens=0,
+                        output_tokens=0,
+                        http_status=400,
+                        error="model_mismatch",
+                    )
+                    self._send_json(
+                        400,
+                        {"error": "model_mismatch", "expected_model": COMPLETION_MODEL},
+                        req_id,
+                    )
+                    return
+                messages = payload["messages"]
+                sys_msg = messages[0]["content"]
+                user_msg = messages[1]["content"]
+                user_data = json.loads(user_msg)
+                if "passage" in user_data and "predicate" in user_data:
+                    answer = score_passage(user_data["predicate"], user_data["passage"])
+                    op = "score"
+                else:
+                    answer = {"predicate": extract_predicate(user_data["passages"])}
+                    op = "chat"
+                content = json.dumps(answer, separators=(",", ":"), ensure_ascii=False)
+                prompt_tokens = (
+                    chat_overhead(server_ref.tokenizer)
+                    + len(server_ref.tokenizer.encode(sys_msg).ids)
+                    + len(server_ref.tokenizer.encode(user_msg).ids)
+                )
+                completion_tokens = max(1, len(server_ref.tokenizer.encode(content).ids))
+                reply = {
+                    "model": COMPLETION_MODEL,
+                    "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+                    "usage": {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                    },
+                }
+                self._record_receipt(
+                    req_id,
+                    operation=op,
+                    model=COMPLETION_MODEL,
+                    input_tokens=prompt_tokens,
+                    output_tokens=completion_tokens,
+                    http_status=200,
+                )
+                self._send_json(200, reply, req_id)
 
         self._httpd = ThreadingHTTPServer((host, port), Handler)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

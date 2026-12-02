@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -126,6 +127,21 @@ class GeneratedCohort:
     sealed_sha256: str
     roster: tuple[str, ...]
     manifest: dict[str, object]
+    # Sealed custodian-only salt; reveal alongside seed only after scoring.
+    seed_commitment_salt_hex: str
+
+
+def draw_prospective_seed() -> tuple[int, bytes]:
+    """Draw a fresh 64-bit cryptographic cohort seed and 32-byte commitment salt."""
+    return secrets.randbits(64), secrets.token_bytes(32)
+
+
+def _salted_seed_commitment(suite: str, edition: str, seed: int, salt: bytes | None) -> tuple[str, str]:
+    commitment_salt = secrets.token_bytes(32) if salt is None else salt
+    if len(commitment_salt) < 16:
+        raise ValueError("seed_commitment_salt_too_short")
+    digest = hashlib.sha256(commitment_salt + b":" + f"prospective-{suite}:{edition}:{seed}".encode()).hexdigest()
+    return digest, commitment_salt.hex()
 
 
 def _render_p_positive(register: str, context: str, outcome: str, variant: int = 0) -> str:
@@ -202,9 +218,10 @@ def _build_p_trial(
 def generate_p_edition(
     edition: str,
     *,
-    n_scenarios: int = 384,
-    seed: int = 2026120203,
+    seed: int,
     observer_allowed_signers_sha256: str,
+    salt: bytes | None = None,
+    n_scenarios: int = 384,
     support_count: int = 40,
     held_count: int = 136,
     control_count: int = 10,
@@ -333,10 +350,11 @@ def generate_p_edition(
     sealed_bytes = canonical_json(sealed_obj.model_dump(mode="json", by_alias=True))
     public_sha = hashlib.sha256(public_bytes).hexdigest()
     sealed_sha = hashlib.sha256(sealed_bytes).hexdigest()
+    seed_commitment, salt_hex = _salted_seed_commitment("P", edition, seed, salt)
     manifest = {
         "suite": "P",
         "edition": edition,
-        "seed_commitment_sha256": hashlib.sha256(f"prospective-P:{edition}:{seed}".encode()).hexdigest(),
+        "seed_commitment_sha256": seed_commitment,
         "n_scenarios": n_scenarios,
         "registers": list(P_REGISTERS),
         "noise_levels": list(P_NOISE),
@@ -346,7 +364,9 @@ def generate_p_edition(
         "public_sha256": public_sha,
         "sealed_sha256": sealed_sha,
     }
-    return GeneratedCohort("P", edition, public_bytes, sealed_bytes, public_sha, sealed_sha, tuple(roster), manifest)
+    return GeneratedCohort(
+        "P", edition, public_bytes, sealed_bytes, public_sha, sealed_sha, tuple(roster), manifest, salt_hex
+    )
 
 
 def _render_u_implicit(slot: str, value: str, variant: int) -> str:
@@ -361,9 +381,10 @@ def _render_u_explicit(slot: str, value: str) -> str:
 def generate_u_edition(
     edition: str,
     *,
-    n_users: int = 24,
-    seed: int = 2026120202,
+    seed: int,
     observer_allowed_signers_sha256: str,
+    salt: bytes | None = None,
+    n_users: int = 24,
 ) -> GeneratedCohort:
     """Generate an independent prospective U edition across all three noise regimes."""
     if n_users < 8:
@@ -524,13 +545,16 @@ def generate_u_edition(
     sealed_bytes = canonical_json(sealed_obj.model_dump(mode="json"))
     public_sha = hashlib.sha256(public_bytes).hexdigest()
     sealed_sha = hashlib.sha256(sealed_bytes).hexdigest()
+    seed_commitment, salt_hex = _salted_seed_commitment("U", edition, seed, salt)
     manifest = {
         "suite": "U",
         "edition": edition,
-        "seed_commitment_sha256": hashlib.sha256(f"prospective-U:{edition}:{seed}".encode()).hexdigest(),
+        "seed_commitment_sha256": seed_commitment,
         "n_users": n_users,
         "noise_levels": list(NOISE),
         "public_sha256": public_sha,
         "sealed_sha256": sealed_sha,
     }
-    return GeneratedCohort("U", edition, public_bytes, sealed_bytes, public_sha, sealed_sha, tuple(roster), manifest)
+    return GeneratedCohort(
+        "U", edition, public_bytes, sealed_bytes, public_sha, sealed_sha, tuple(roster), manifest, salt_hex
+    )

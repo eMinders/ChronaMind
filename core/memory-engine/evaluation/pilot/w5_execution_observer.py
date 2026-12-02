@@ -1,8 +1,11 @@
-"""Build and sign an independent W5 ExecutionAudit from observed public engine traces.
+"""Build and sign an independent W5 ExecutionAudit from authenticated engine records.
 
-Reads only the observer's recorded public operation traces and the committed
-prediction digest — never sealed gold labels. Validates every receipt against
-the frozen ExecutionAudit contract and signs the canonical JSON bytes with
+Reads independently retained read-only engine/rubric event bytes and reconciles
+them against observed public traces and the committed prediction digest — never
+sealed gold labels. Derives every receipt effect from the retained record (never
+hardcoding ``verified``, ``passed``, or ``admitted``), binds each receipt's
+``transcript_sha256`` directly to the exact retained event bytes, rejects missing
+or conflicting records, and signs the canonical JSON bytes with
 ``ssh-keygen -Y sign -n w5-execution-v1``.
 """
 
@@ -10,10 +13,13 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal
 
+import psycopg
+from psycopg import sql
 from pydantic import TypeAdapter
 
 from evaluation.harness.config import canonical_json
@@ -35,14 +41,49 @@ def _digest(payload: object) -> str:
     return sha256(canonical_json(payload)).hexdigest()
 
 
+def _event_digest(event_bytes: bytes, *discriminator: object) -> str:
+    """Hash exact retained event bytes, adding a role discriminator when one event yields multiple receipts."""
+    digest = sha256(event_bytes)
+    if discriminator:
+        digest.update(b"\x00")
+        digest.update(canonical_json(list(discriminator)))
+    return digest.hexdigest()
+
+
+def load_readonly_engine_records(
+    conn: psycopg.Connection[Any],
+    schema: str,
+    principals: Sequence[str],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Read authoritative artifact verification and lifecycle states in a READ ONLY transaction."""
+    records: dict[str, dict[str, dict[str, Any]]] = {p: {} for p in principals}
+    if not principals:
+        return records
+    with conn.transaction():
+        conn.execute("SET TRANSACTION READ ONLY")
+        rows = conn.execute(
+            sql.SQL(
+                "SELECT user_id, id, lifecycle, verification_status FROM {}.memory_version WHERE user_id = ANY(%s)"
+            ).format(sql.Identifier(schema)),
+            (list(principals),),
+        ).fetchall()
+    for user_id, artifact_id, lifecycle, verification_status in rows:
+        records.setdefault(str(user_id), {})[str(artifact_id)] = {
+            "lifecycle": str(lifecycle),
+            "verification_status": None if verification_status is None else str(verification_status),
+        }
+    return records
+
+
 def _control_receipts(
     target: Target,
     control_event: dict[str, Any],
-    *,
-    tag: str,
+    control_event_bytes: bytes,
 ) -> tuple[Receipt, ...]:
     challenges: list[bool] = list(control_event["challenge_results"])
     challenge_ids: list[str] = list(control_event["challenge_ids"])
+    if len(challenges) != 3 or len(challenge_ids) != 3:
+        raise ValueError("incomplete_control_event")
     outcomes = (
         challenges[0],
         challenges[1],
@@ -65,7 +106,7 @@ def _control_receipts(
                 operation=op,
                 cycle=cycle,
                 target=target,
-                transcript_sha256=_digest([tag, target.model_dump(), op, cycle, effect, list(evidence)]),
+                transcript_sha256=_event_digest(control_event_bytes, op, cycle),
                 effect=effect,
                 evidence_ids=evidence,
             )
@@ -73,7 +114,19 @@ def _control_receipts(
     return tuple(receipts)
 
 
-def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
+def _parse_retained_events(retained_events: Sequence[bytes]) -> list[tuple[bytes, dict[str, Any]]]:
+    parsed: list[tuple[bytes, dict[str, Any]]] = []
+    for raw in retained_events:
+        if not isinstance(raw, (bytes, bytearray)):
+            raise ValueError("retained_event_must_be_bytes")
+        obj = json.loads(bytes(raw).decode("utf-8"))
+        if not isinstance(obj, dict):
+            raise ValueError("retained_event_must_be_object")
+        parsed.append((bytes(raw), obj))
+    return parsed
+
+
+def _build_p_arm(trace: dict[str, Any], retained_events: Sequence[bytes]) -> tuple[ArmAudit, bool]:
     principal = trace["principal"]
     scope = trace["scope"]
     arm = trace["arm"]
@@ -82,27 +135,50 @@ def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
     parsed_slots = tuple(TypeAdapter(Proposal | None).validate_python(s) for s in raw_slots)
     observed_sha = _digest([p.model_dump() if p else None for p in parsed_slots])
 
-    events: list[dict[str, Any]] = trace["events"]
-    obs_by_slot: dict[int, dict[str, Any]] = {}
-    ctrl_by_slot: dict[int, dict[str, Any]] = {}
-    freeform_by_slot: dict[int, dict[str, Any]] = {}
-    for ev in events:
+    retained = _parse_retained_events(retained_events)
+    if "events" in trace:
+        trace_canonical = [canonical_json(ev) for ev in trace["events"]]
+        retained_canonical = [canonical_json(ev) for _, ev in retained]
+        if trace_canonical != retained_canonical:
+            raise ValueError("engine_record_trace_conflict")
+
+    obs_by_slot: dict[int, tuple[bytes, dict[str, Any]]] = {}
+    ctrl_by_slot: dict[int, tuple[bytes, dict[str, Any]]] = {}
+    render_by_slot: dict[int, tuple[bytes, dict[str, Any]]] = {}
+    freeform_by_slot: dict[int, tuple[bytes, dict[str, Any]]] = {}
+    for raw_bytes, ev in retained:
         op = ev.get("operation")
         if op == "observed_verification":
-            obs_by_slot[int(ev["slot"])] = ev
+            slot = int(ev["slot"])
+            if slot in obs_by_slot:
+                raise ValueError("duplicate_slot_event")
+            obs_by_slot[slot] = (raw_bytes, ev)
         elif op == "control_results":
-            ctrl_by_slot[int(ev["slot"])] = ev
+            slot = int(ev["slot"])
+            if slot in ctrl_by_slot:
+                raise ValueError("duplicate_slot_event")
+            ctrl_by_slot[slot] = (raw_bytes, ev)
+        elif op == "verified_fact_render":
+            slot = int(ev["slot"])
+            if slot in render_by_slot:
+                raise ValueError("duplicate_slot_event")
+            render_by_slot[slot] = (raw_bytes, ev)
         elif op == "freeform_admit":
-            freeform_by_slot[int(ev["slot"])] = ev
+            slot = int(ev["slot"])
+            if slot in freeform_by_slot:
+                raise ValueError("duplicate_slot_event")
+            freeform_by_slot[slot] = (raw_bytes, ev)
 
-    probe_ctrl = ctrl_by_slot[4]
+    if 4 not in ctrl_by_slot:
+        raise ValueError("missing_probe_control_event")
+    probe_bytes, probe_ctrl = ctrl_by_slot[4]
     probe_target = Target(
         artifact=str(probe_ctrl["target"]),
         predicate=probe_ctrl["predicate"],
         principal=principal,
         scope=scope,
     )
-    scenario_controls = _control_receipts(probe_target, probe_ctrl, tag=f"{principal}:probe")
+    scenario_controls = _control_receipts(probe_target, probe_ctrl, probe_bytes)
 
     qualified = {
         i: p
@@ -113,7 +189,14 @@ def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
     if adapter == "p-public-v2" and arm == "X-freeform":
         ff_receipts: list[Receipt] = []
         for idx in sorted(qualified):
-            ev = freeform_by_slot[idx]
+            if idx not in freeform_by_slot:
+                raise ValueError("missing_freeform_event")
+            ev_bytes, ev = freeform_by_slot[idx]
+            effect = ev.get("effect")
+            if not isinstance(effect, str) or not effect:
+                raise ValueError("missing_freeform_admission_effect")
+            if Predicate.model_validate(ev["predicate"]) != qualified[idx].predicate:
+                raise ValueError("conflicting_freeform_predicate")
             target = Target(
                 artifact=str(ev["artifact"]),
                 predicate=ev["predicate"],
@@ -125,8 +208,8 @@ def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
                     operation="freeform_admit",
                     cycle=idx,
                     target=target,
-                    transcript_sha256=_digest([principal, "freeform_admit", idx, target.model_dump()]),
-                    effect="admitted",
+                    transcript_sha256=_event_digest(ev_bytes),
+                    effect=effect,
                 )
             )
         return (
@@ -145,8 +228,29 @@ def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
 
     slot_audits: list[SlotAudit] = []
     for idx in sorted(qualified):
-        obs = obs_by_slot[idx]
-        ctrl = ctrl_by_slot[idx]
+        if idx not in obs_by_slot or idx not in ctrl_by_slot:
+            raise ValueError("missing_slot_event")
+        obs_bytes, obs = obs_by_slot[idx]
+        ctrl_bytes, ctrl = ctrl_by_slot[idx]
+        if str(obs["artifact"]) != str(ctrl["target"]):
+            raise ValueError("conflicting_slot_artifact")
+        if (
+            obs["predicate"] != ctrl["predicate"]
+            or Predicate.model_validate(obs["predicate"]) != qualified[idx].predicate
+        ):
+            raise ValueError("conflicting_slot_predicate")
+        accepted = obs.get("accepted")
+        if not isinstance(accepted, bool):
+            raise ValueError("missing_verification_outcome")
+        holm_passed = obs.get("holm_passed")
+        if not isinstance(holm_passed, bool):
+            raise ValueError("missing_per_look_holm_outcome")
+        if accepted:
+            if idx not in render_by_slot:
+                raise ValueError("missing_or_failed_render_event")
+            _, render_ev = render_by_slot[idx]
+            if str(render_ev.get("artifact")) != str(obs["artifact"]) or render_ev.get("passed") is not True:
+                raise ValueError("missing_or_failed_render_event")
         target = Target(
             artifact=str(obs["artifact"]),
             predicate=obs["predicate"],
@@ -157,15 +261,15 @@ def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
             operation="verify",
             cycle=idx,
             target=target,
-            transcript_sha256=_digest([principal, "verify", idx, obs["artifact"], obs["history"]]),
-            effect="verified",
+            transcript_sha256=_event_digest(obs_bytes, "verify"),
+            effect="verified" if accepted else "refused",
         )
         holm_receipt = Receipt(
             operation="per_look_holm",
             cycle=idx,
             target=target,
-            transcript_sha256=_digest([principal, "per_look_holm", idx, obs["artifact"], obs["completed_blocks"]]),
-            effect="passed",
+            transcript_sha256=_event_digest(obs_bytes, "per_look_holm"),
+            effect="passed" if holm_passed else "failed",
         )
         verification = Verification(
             receipt=verify_receipt,
@@ -183,7 +287,7 @@ def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
                 slot=idx,
                 target=target,
                 verification=verification,
-                controls=_control_receipts(target, ctrl, tag=f"{principal}:slot:{idx}"),
+                controls=_control_receipts(target, ctrl, ctrl_bytes),
             )
         )
     return (
@@ -201,7 +305,7 @@ def _build_p_arm(trace: dict[str, Any]) -> tuple[ArmAudit, bool]:
     )
 
 
-def _build_u_arm(trace: dict[str, Any]) -> ArmAudit:
+def _build_u_arm(trace: dict[str, Any], retained_events: Sequence[bytes]) -> ArmAudit:
     principal = trace["principal"]
     scope = trace["scope"]
     arm = trace["arm"]
@@ -216,8 +320,11 @@ def _build_u_arm(trace: dict[str, Any]) -> ArmAudit:
     probe_row = rows[60]
     observed_sha = _digest({**fields, "snapshots": probe_row["snapshots"]})
 
-    correction_data = trace.get("correction")
-    if correction_data is None:
+    retained = _parse_retained_events(retained_events)
+    trace_correction = trace.get("correction")
+    if not retained:
+        if trace_correction is not None:
+            raise ValueError("engine_record_trace_conflict")
         return ArmAudit(
             cluster=trace["cluster"],
             noise=trace["noise"],
@@ -226,6 +333,11 @@ def _build_u_arm(trace: dict[str, Any]) -> ArmAudit:
             scope=scope,
             observed_outputs_sha256=observed_sha,
         )
+    if len(retained) != 1:
+        raise ValueError("duplicate_correction_event")
+    correction_bytes, correction_data = retained[0]
+    if trace_correction is not None and canonical_json(trace_correction) != canonical_json(correction_data):
+        raise ValueError("engine_record_trace_conflict")
 
     pred_key: str = correction_data["predicate"]
     parts = pred_key.split(".")
@@ -242,14 +354,14 @@ def _build_u_arm(trace: dict[str, Any]) -> ArmAudit:
             operation="infer",
             cycle=0,
             target=target,
-            transcript_sha256=_digest([principal, "infer", target.artifact]),
+            transcript_sha256=_event_digest(correction_bytes, "infer"),
             effect="inferred",
         ),
         Receipt(
             operation="dissent",
             cycle=0,
             target=target,
-            transcript_sha256=_digest([principal, "dissent", target.artifact]),
+            transcript_sha256=_event_digest(correction_bytes, "dissent"),
             effect="retired",
         ),
     ]
@@ -267,7 +379,7 @@ def _build_u_arm(trace: dict[str, Any]) -> ArmAudit:
                 operation="reflection",
                 cycle=cycle_no,
                 target=target,
-                transcript_sha256=_digest([principal, "reflection", cycle_no, target.artifact, rederived_id]),
+                transcript_sha256=_event_digest(correction_bytes, "reflection", cycle_no, c),
                 effect=effect,
                 result_target=result_target,
             )
@@ -291,22 +403,37 @@ def sign_execution_audit(
     archive_dir: Path,
     observer_key: Path,
     observer_allowed_signers: Path,
+    engine_records: Mapping[str, Sequence[bytes]],
 ) -> tuple[Path, Path, str]:
-    """Assemble, validate, archive, and sign ExecutionAudit from recorded observer traces."""
+    """Assemble, validate, archive, and sign ExecutionAudit from authenticated engine records."""
     trust_bytes = observer_allowed_signers.read_bytes()
     trust_sha = sha256(trust_bytes).hexdigest()
+    scoped_dir = trace_dir / f"{binding.package_sha256}-{binding.suite}"
+    search_dir = scoped_dir if scoped_dir.is_dir() else trace_dir
     arms: list[ArmAudit] = []
     use_v2 = False
-    for path in sorted(trace_dir.glob("*.json")):
+    for path in sorted(search_dir.glob("*.json")):
         trace = json.loads(path.read_text(encoding="utf-8"))
-        if trace.get("suite") != binding.suite:
+        if not trace.get("edition") or not trace.get("package_sha256"):
+            raise ValueError("missing_trace_binding")
+        if (trace.get("suite"), trace.get("edition"), trace.get("package_sha256")) != (
+            binding.suite,
+            binding.edition,
+            binding.package_sha256,
+        ):
             continue
+        principal = str(trace["principal"])
+        if principal not in engine_records:
+            raise ValueError("missing_engine_record_for_principal")
+        retained = engine_records[principal]
         if binding.suite == "P":
-            arm_audit, v2 = _build_p_arm(trace)
+            arm_audit, v2 = _build_p_arm(trace, retained)
             use_v2 |= v2
             arms.append(arm_audit)
         else:
-            arms.append(_build_u_arm(trace))
+            arms.append(_build_u_arm(trace, retained))
+    if not arms:
+        raise ValueError("no_matching_observer_traces")
     arms.sort(key=lambda a: (a.cluster, a.noise, a.arm))
     version: Literal[1, 2] = 2 if (binding.suite == "P" and use_v2) else 1
     audit = ExecutionAudit(

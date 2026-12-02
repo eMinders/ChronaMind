@@ -514,6 +514,7 @@ async def trial_rows(
                 artifact=target,
                 predicate=dict(condition=p.context, outcome=p.outcome, scope="scenario"),
                 accepted=accepted,
+                holm_passed=bool(accepted and normal.lifetime and normal.dependence),
                 confidence_lower=decision["confidence_lower"],
                 coverage=decision["coverage"],
                 history=normal.history,

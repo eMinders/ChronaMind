@@ -290,13 +290,37 @@ def _worker_limit() -> int:
     return max(1, min(value, 32))
 
 
-def _write_observer_trace(principal: str, payload: dict[str, object]) -> None:
+def _reserve_observer_trace_dir(package: str, suite: str) -> Path | None:
+    trace_dir = _observer_trace_dir()
+    if trace_dir is None:
+        return None
+    scoped = trace_dir / f"{package}-{suite}"
+    if scoped.exists() and any(scoped.glob("*.json")):
+        raise ValueError("non_empty_observer_trace_directory")
+    scoped.mkdir(parents=True, exist_ok=True)
+    return scoped
+
+
+def _write_observer_trace(
+    principal: str,
+    payload: dict[str, object],
+    *,
+    edition: str,
+    package_sha256: str,
+    suite: str,
+) -> None:
     trace_dir = _observer_trace_dir()
     if trace_dir is None:
         return
-    trace_dir.mkdir(parents=True, exist_ok=True)
-    target = trace_dir / f"{principal}.json"
-    target.write_bytes(canonical_json(payload))
+    scoped = trace_dir / f"{package_sha256}-{suite}"
+    scoped.mkdir(parents=True, exist_ok=True)
+    bound_payload: dict[str, object] = {
+        "edition": edition,
+        "package_sha256": package_sha256,
+        **payload,
+    }
+    target = scoped / f"{principal}.json"
+    target.write_bytes(canonical_json(bound_payload))
 
 
 async def execute(
@@ -336,6 +360,9 @@ async def execute(
                 "rows": rows,
                 "correction": correction,
             },
+            edition=config.edition,
+            package_sha256=package,
+            suite="U",
         )
         return rows
 
@@ -406,6 +433,9 @@ async def execute_pattern(
                     "slots": rows[:4],
                     "events": arm_events,
                 },
+                edition=config.edition,
+                package_sha256=package,
+                suite="P",
             )
             outputs.append(rows)
         return outputs
@@ -428,6 +458,7 @@ def pattern_predictions(
         raise ValueError("public_roster_mismatch")
     for case in public.scenarios:
         config.schedule.validate_case(case, lambda text: len(tokenizer.encode(text).ids))
+    _reserve_observer_trace_dir(package, "P")
     workers = _worker_limit()
     if workers <= 1:
         paired_all = [
@@ -470,6 +501,7 @@ def predictions(
     expected = [(u, n) for u in config.roster for n in NOISE]
     if public.edition != config.edition or [(c.cluster, c.noise) for c in public.conditions] != expected:
         raise ValueError("public_roster_mismatch")
+    _reserve_observer_trace_dir(package, "U")
     workers = _worker_limit()
     if workers <= 1:
         for case in public.conditions:
