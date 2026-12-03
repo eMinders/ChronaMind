@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# From anywhere in the checkout. Supply a new results directory.
+set -euo pipefail
+engine=$(cd "$(dirname "$0")/.." && pwd)
+root=$(realpath -m "${1:?supply a new results directory}")
+mkdir -m 700 "$root"
+rev=977686195934e3f94f7e093e6c1f1004890c0a7e
+frozen=$(mktemp -d)
+image=pgvector/pgvector:0.8.7-pg16-bookworm
+export POSTGRES_PASSWORD
+POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+container=$(docker run --pull=never --rm -d -e POSTGRES_PASSWORD -e POSTGRES_USER=cme_test -e POSTGRES_DB=cme_compatibility -p 127.0.0.1::5432 "$image")
+trap 'docker rm -fv "$container" >/dev/null; rm -rf "$frozen"' EXIT
+until docker exec "$container" pg_isready -q -U cme_test -d cme_compatibility; do sleep 1; done
+port=$(docker port "$container" 5432/tcp)
+export CME_TEST_DATABASE_URL="postgresql://cme_test:${POSTGRES_PASSWORD}@127.0.0.1:${port##*:}/cme_compatibility"
+unset POSTGRES_PASSWORD CME_TEST_PREMIGRATED_DATABASE PYTEST_XDIST_WORKER
+source_tree=$(git -C "$engine" rev-parse --show-toplevel)
+git -C "$source_tree" archive "$rev" core/memory-engine | tar -x -C "$frozen"
+cd "$frozen/core/memory-engine"
+cp "$engine/evaluation/pilot/internal_g5b.py" evaluation/pilot/
+export PYTHONPATH="$PWD/src:$PWD" UV_OFFLINE=1
+{
+    date -u --iso-8601=seconds
+    docker inspect --format '{{.Image}}' "$container"
+    docker exec "$container" postgres --version
+    "$engine/.venv/bin/python" --version
+    sha256sum evaluation/pilot/internal_g5b.py uv.lock
+} > "$root/runtime.txt"
+for phase in generate publish commit score; do
+    "$engine/.venv/bin/python" -m evaluation.pilot.internal_g5b "$phase" "$root"
+done
