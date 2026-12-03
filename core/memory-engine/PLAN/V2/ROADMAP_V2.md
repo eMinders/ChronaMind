@@ -639,7 +639,7 @@ model earns its interventions.
 
 **Honest provenance boundary (`V2-D130`).** Both G5 and G5b ran through the mechanical release-verification, TLS custody, observer-signing, and sealed-scoring contracts under Project-Owner-delegated autonomous authority rather than independent multi-person external review or third-party cloud infrastructure, and the 384-scenario Suite P run used the pinned local TLS provider (`cme-local-tls-v1`) after live `gpt-6.2-sol` external-endpoint metering documented 5,305.7 mean cached gateway tokens, 27.22 attempts/min, and missing `/v1/embeddings`. Both gates remain **PROVISIONAL**. The enrolled G5 generator fixed stratum counts, and the G5b generator placed its only change before scoring. The enrolled observer relied on publisher traces. The [gate disposition](../../reports/closure/75-w5-gates.md#disposition) records the remaining scientific and authorization requirements.
 
-**W5 status (`V2-D130`).** All 13 W5 implementation tasks (#326–#338) are merged on `main`. Tracker #75 stays open for confirmatory G5 and G5b evidence. W6 (#76) also requires its own kickoff decision.
+**W5 status (`V2-D130`).** All 13 W5 implementation tasks (#326–#338) are merged on `main`. The `chronamind-research` agent owns ongoing AI-led studies, implementation and verification under [V2-D131](DECISIONS_V2.md#v2-d131--delegate-autonomous-research-operations-to-the-chronamind-research-agent). Tracker #75 stays open for confirmatory G5 and G5b evidence. W6 (#76) also requires its own kickoff decision.
 
 ---
 

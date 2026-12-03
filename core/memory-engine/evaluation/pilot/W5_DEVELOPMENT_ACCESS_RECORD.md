@@ -26,4 +26,6 @@ During the 2026-12-03 W5 remediation and engineering-rehearsal session on PR #36
 
 During the follow-up review of `d498600`, the U publisher reviewer listed repository file names before filtering the list to its assigned paths. That reviewer reported opening no historical benchmark files and performing no split regeneration or research execution.
 
+During the first AI-led G5 sensitivity study, a delegated researcher reported that an initial repository-wide search surfaced historical benchmark excerpts. The report uses only the named invented PostgreSQL fixtures and fresh arithmetic. Treat that researcher as exposed for independent eligibility. [AI-led G5 study](../../reports/w5/ai_g5_study.md)
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.

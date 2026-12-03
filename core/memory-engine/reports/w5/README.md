@@ -1,4 +1,8 @@
-# W5 development metering provenance
+# W5 research evidence
+
+The [research specialist](../../../../.claude/agents/chronamind-research.md) maintains the AI-led studies. Its first investigations measured [G5 sample-size sensitivity and PostgreSQL controls](ai_g5_study.md) and [G5b stale form choices across synthetic schedules](ai_decision_clock.md). Each record identifies the population, measurements, limitations and reproduction command.
+
+## Development metering provenance
 
 `dev_feasibility_live_llm.json` summarizes the historical development run. The `.example` endpoint and the provider and tariff labels in the three `dev_*.json` files are publication aliases. The export records token usage and the numeric reference rates used to price it. The statement reconciles 102 unique request receipts with the export for a total of $1.4469400 at those rates. An externally issued invoice would be needed to verify an actual charge.
 
