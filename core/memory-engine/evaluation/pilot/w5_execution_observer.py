@@ -88,14 +88,16 @@ def _control_receipts(
         challenges[0],
         challenges[1],
         challenges[2],
-        bool(control_event["flip_passed"]),
-        bool(control_event["retired"]),
-        bool(control_event["majority"]),
-        bool(control_event["permutation"]),
-        bool(control_event["negative"]),
-        bool(control_event["lifetime"]),
-        bool(control_event["dependence"]),
+        control_event["flip_passed"],
+        control_event["retired"],
+        control_event["majority"],
+        control_event["permutation"],
+        control_event["negative"],
+        control_event["lifetime"],
+        control_event["dependence"],
     )
+    if any(not isinstance(outcome, bool) for outcome in outcomes):
+        raise ValueError("invalid_control_outcome")
     receipts: list[Receipt] = []
     for i, (op, passed) in enumerate(zip(CONTROLS, outcomes, strict=True)):
         cycle = i + 1 if op == "refute" else 0
@@ -339,6 +341,8 @@ def _build_u_arm(trace: dict[str, Any], retained_events: Sequence[bytes]) -> Arm
     if trace_correction is not None and canonical_json(trace_correction) != canonical_json(correction_data):
         raise ValueError("engine_record_trace_conflict")
 
+    if correction_data.get("scope") != scope:
+        raise ValueError("correction_scope_mismatch")
     pred_key: str = correction_data["predicate"]
     parts = pred_key.split(".")
     condition = parts[1] if len(parts) == 3 else "context_2"
@@ -368,12 +372,14 @@ def _build_u_arm(trace: dict[str, Any], retained_events: Sequence[bytes]) -> Arm
     for c in correction_data["cycles"]:
         cycle_no = int(c["number"])
         rederived_id = c["rederived_id"]
-        if rederived_id is not None:
-            result_target = target.model_copy(update={"artifact": str(rederived_id)})
+        if c.get("outcome") == "completed" and isinstance(rederived_id, str) and rederived_id:
+            result_target = target.model_copy(update={"artifact": rederived_id})
             effect = "rederived"
-        else:
+        elif c.get("outcome") == "suppressed" and rederived_id is None:
             result_target = None
             effect = "suppressed"
+        else:
+            raise ValueError("invalid_reflection_outcome")
         receipts.append(
             Receipt(
                 operation="reflection",

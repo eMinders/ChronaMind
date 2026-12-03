@@ -3843,4 +3843,4 @@ dispositions are recorded as **PROVISIONAL (delegated prospective execution)** p
   `X-nosticky` across all three noise levels; `UM10` frontier `+5.0` exposures and `+0.25` utility at both `P-5/P-0` and
   `P-10/P-5`; 72/72 user-noise conditions offer `>= 2` distinct option categories; `unavailable_metrics = []`.
 
-**Status:** provisionally executed under delegated Project Owner authority (`PROVISIONAL` pending independent methodology-owner/supervisor eligibility sign-off and separate externally recorded per-suite Project Owner authorization).
+**Review disposition.** Both delegated results remain **PROVISIONAL**. Review of the enrolled source identified fixed G5 sampling quotas, a G5b change schedule that ended before scoring, default seeds available before scoring, and gaps in observer provenance. These findings limit the claims supported by the archived measurements. Independent adjudication must use the contemporaneous custody records. Claims that lack the required design or pre-execution authority require fresh, prospectively authorized evidence. See the [W5 gate record](../../reports/closure/75-w5-gates.md#disposition).

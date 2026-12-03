@@ -27,6 +27,7 @@ from evaluation.pilot.w5_input_bounds import chat_overhead
 COMPLETION_MODEL = "cme-local-proposer-v1"
 EMBEDDING_MODEL = "cme-local-embedder-v1"
 EMBEDDING_DIM = 128
+MAX_REQUEST_BYTES = 1024 * 1024
 
 _EXTRACTION_PATTERNS = (
     re.compile(r"^(?:when|whenever)\s+(?P<context>[^,.،]+),\s*(?P<outcome>[^,.،]+)[.]?$", re.IGNORECASE),
@@ -102,6 +103,37 @@ def embed_text(text: str) -> list[float]:
     return [v / norm for v in vec]
 
 
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("invalid_payload")
+    value.encode("utf-8")  # JSON escapes can decode to a lone surrogate.
+    return value
+
+
+def _texts(value: object) -> list[str]:
+    if not isinstance(value, list) or not value:
+        raise ValueError("invalid_payload")
+    return [_text(item) for item in value]
+
+
+def _chat_answer(messages: object) -> tuple[str, str, dict, str]:
+    if not isinstance(messages, list) or len(messages) != 2:
+        raise ValueError("invalid_payload")
+    contents = []
+    for role, message in zip(("system", "user"), messages, strict=True):
+        if not isinstance(message, dict) or message.get("role") != role:
+            raise ValueError("invalid_payload")
+        contents.append(_text(message.get("content")))
+    system, user = contents
+    data = json.loads(user)
+    if isinstance(data, dict):
+        if data.keys() == {"passages"}:
+            return system, user, {"predicate": extract_predicate(_texts(data["passages"]))}, "chat"
+        if data.keys() == {"predicate", "passage"} and isinstance(data["predicate"], dict):
+            return system, user, score_passage(data["predicate"], _text(data["passage"])), "score"
+    raise ValueError("invalid_payload")
+
+
 class LocalModelServer:
     """Thread-safe local TLS HTTPS server recording every physical attempt."""
 
@@ -135,6 +167,8 @@ class LocalModelServer:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("x-request-id", request_id)
+                if self.close_connection:
+                    self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(raw)
 
@@ -166,78 +200,71 @@ class LocalModelServer:
                 with server_ref.lock:
                     server_ref.counter += 1
                     req_id = f"cme-local-{server_ref.counter:06d}"
-                # Always drain the request body so HTTP/1.1 keep-alive connections remain framed on error paths.
-                length = int(self.headers.get("Content-Length", "0"))
-                raw_body = self.rfile.read(length) if length > 0 else b""
-                if self.headers.get("Authorization") != f"Bearer {server_ref.bearer_token}":
+
+                def reject(status: int, error: str, operation: str = "bad_request", expected_model: str = "") -> None:
+                    body = {"error": error}
+                    if expected_model:
+                        body["expected_model"] = expected_model
                     self._record_receipt(
                         req_id,
-                        operation="unauthorized",
+                        operation=operation,
                         model="",
                         input_tokens=0,
                         output_tokens=0,
-                        http_status=401,
-                        error="unauthorized",
+                        http_status=status,
+                        error=error,
                     )
-                    self._send_json(401, {"error": "unauthorized"}, req_id)
+                    self._send_json(status, body, req_id)
+
+                lengths = self.headers.get_all("Content-Length", [])
+                if (
+                    self.headers.get("Transfer-Encoding") is not None
+                    or len(lengths) != 1
+                    or not re.fullmatch(r"[0-9]+", lengths[0])
+                ):
+                    self.close_connection = True
+                    reject(400, "invalid_content_length")
+                    return
+                digits = lengths[0].lstrip("0") or "0"
+                if len(digits) > len(str(MAX_REQUEST_BYTES)) or int(digits) > MAX_REQUEST_BYTES:
+                    self.close_connection = True
+                    reject(413, "body_too_large")
+                    return
+                length = int(digits)
+                try:
+                    self.connection.settimeout(10)
+                    raw_body = self.rfile.read(length)
+                except OSError:
+                    raw_body = b""
+                if len(raw_body) != length:
+                    self.close_connection = True
+                    reject(400, "incomplete_body")
+                    return
+                if self.headers.get("Authorization") != f"Bearer {server_ref.bearer_token}":
+                    reject(401, "unauthorized", "unauthorized")
                     return
                 if self.path not in ("/v1/embeddings", "/v1/chat/completions"):
-                    self._record_receipt(
-                        req_id,
-                        operation="not_found",
-                        model="",
-                        input_tokens=0,
-                        output_tokens=0,
-                        http_status=404,
-                        error="not_found",
-                    )
-                    self._send_json(404, {"error": "not_found"}, req_id)
+                    reject(404, "not_found", "not_found")
                     return
                 try:
                     payload = json.loads(raw_body.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    self._record_receipt(
-                        req_id,
-                        operation="bad_request",
-                        model="",
-                        input_tokens=0,
-                        output_tokens=0,
-                        http_status=400,
-                        error="invalid_json",
-                    )
-                    self._send_json(400, {"error": "invalid_json"}, req_id)
+                except (ValueError, RecursionError):
+                    reject(400, "invalid_json")
                     return
                 if not isinstance(payload, dict):
-                    self._record_receipt(
-                        req_id,
-                        operation="bad_request",
-                        model="",
-                        input_tokens=0,
-                        output_tokens=0,
-                        http_status=400,
-                        error="invalid_payload",
-                    )
-                    self._send_json(400, {"error": "invalid_payload"}, req_id)
+                    reject(400, "invalid_payload")
                     return
-                requested_model = payload.get("model")
-                if self.path == "/v1/embeddings":
-                    if requested_model != EMBEDDING_MODEL:
-                        self._record_receipt(
-                            req_id,
-                            operation="embed",
-                            model=str(requested_model or ""),
-                            input_tokens=0,
-                            output_tokens=0,
-                            http_status=400,
-                            error="model_mismatch",
-                        )
-                        self._send_json(
-                            400,
-                            {"error": "model_mismatch", "expected_model": EMBEDDING_MODEL},
-                            req_id,
-                        )
+                embedding = self.path == "/v1/embeddings"
+                model = EMBEDDING_MODEL if embedding else COMPLETION_MODEL
+                if payload.get("model") != model:
+                    reject(400, "model_mismatch", "embed" if embedding else "chat", model)
+                    return
+                if embedding:
+                    try:
+                        texts = _texts(payload.get("input"))
+                    except ValueError:
+                        reject(400, "invalid_payload")
                         return
-                    texts: list[str] = payload["input"]
                     prompt_tokens = max(1, sum(len(server_ref.tokenizer.encode(t).ids) for t in texts))
                     data = [{"index": i, "embedding": embed_text(t)} for i, t in enumerate(texts)]
                     reply = {
@@ -256,32 +283,11 @@ class LocalModelServer:
                     self._send_json(200, reply, req_id)
                     return
 
-                if requested_model != COMPLETION_MODEL:
-                    self._record_receipt(
-                        req_id,
-                        operation="chat",
-                        model=str(requested_model or ""),
-                        input_tokens=0,
-                        output_tokens=0,
-                        http_status=400,
-                        error="model_mismatch",
-                    )
-                    self._send_json(
-                        400,
-                        {"error": "model_mismatch", "expected_model": COMPLETION_MODEL},
-                        req_id,
-                    )
+                try:
+                    sys_msg, user_msg, answer, op = _chat_answer(payload.get("messages"))
+                except (ValueError, RecursionError):
+                    reject(400, "invalid_payload")
                     return
-                messages = payload["messages"]
-                sys_msg = messages[0]["content"]
-                user_msg = messages[1]["content"]
-                user_data = json.loads(user_msg)
-                if "passage" in user_data and "predicate" in user_data:
-                    answer = score_passage(user_data["predicate"], user_data["passage"])
-                    op = "score"
-                else:
-                    answer = {"predicate": extract_predicate(user_data["passages"])}
-                    op = "chat"
                 content = json.dumps(answer, separators=(",", ":"), ensure_ascii=False)
                 prompt_tokens = (
                     chat_overhead(server_ref.tokenizer)

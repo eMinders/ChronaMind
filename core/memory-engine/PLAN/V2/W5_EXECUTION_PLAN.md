@@ -73,7 +73,7 @@ C-027 cognition cost accounting is wired with every cognition-producing path and
 
 ## Development verification
 
-Use the required pull-request workflows for engine static checks, PostgreSQL integration, application boundaries, API and Studio. The separate `app-engine-boundary` job exercises live API routes with the engine interpreter and disposable PostgreSQL/pgvector and requires zero skips. Run the safe engine selections in `.github/workflows/custom-memory-engine.yaml`. Restricted verification is disabled pending a prospective protocol and enforced reviewer protection.
+Use the required pull-request workflows for engine static checks, PostgreSQL integration, application boundaries, API and Studio. The separate `app-engine-boundary` job exercises live API routes with the engine interpreter and disposable PostgreSQL/pgvector and requires zero skips. Run the safe engine selections in `.github/workflows/custom-memory-engine.yaml`. Restricted CI verification remains disabled. The prospective protocol and delegated run are recorded in `evaluation/pilot/`. Independent reviewers must resolve the sampling, change-exposure and observer-provenance findings in [the gate record](../../reports/closure/75-w5-gates.md#methodology-and-release-provenance-for-independent-review).
 
 ## W5 lane closure checks after authorization
 
@@ -107,7 +107,7 @@ public API import-boundary and role checks
 - `UM-014`: [#337](https://github.com/eMinders/ChronaMind/issues/337)
 - `C-025`: [#338](https://github.com/eMinders/ChronaMind/issues/338)
 
-PR #350 merged the thirteen W5 implementation tasks into `main` at `9ef4750`. Each child issue is closed with its development acceptance record. PR #364 supplies the prospective G5 and G5b evidence (`reports/w5/`, `reports/closure/75-w5-gates.md`) ready for final Project Owner review, sign-off, and merge to close tracker [#75](https://github.com/eMinders/ChronaMind/issues/75). The [W6 tracker](https://github.com/eMinders/ChronaMind/issues/76) requires both gates on `main` and Project Owner authorization to enter W6.
+PR #350 merged the thirteen W5 implementation tasks into `main` at `9ef4750`. Each child issue is closed with its development acceptance record. PR #364 supplies the prospective G5 and G5b evidence (`reports/w5/`, `reports/closure/75-w5-gates.md`) for independent methodology and supervisor eligibility review, reconciliation of the frozen observer evidence, and separate recorded per-suite Project Owner authorization before closure of tracker [#75](https://github.com/eMinders/ChronaMind/issues/75). The [W6 tracker](https://github.com/eMinders/ChronaMind/issues/76) requires both gates on `main` and Project Owner authorization to enter W6.
 
 ## Pre-W6 execution sequence
 

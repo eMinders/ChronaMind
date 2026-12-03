@@ -29,7 +29,7 @@ from evaluation.pilot.tests.test_w5_sealed_scorer import (
 )
 from evaluation.pilot.w5_dev_feasibility import analyze as analyze_dev_feasibility
 from evaluation.pilot.w5_execution_evidence import ExecutionAudit, SignedExecution
-from evaluation.pilot.w5_execution_observer import sign_execution_audit
+from evaluation.pilot.w5_execution_observer import _build_u_arm, sign_execution_audit
 from evaluation.pilot.w5_local_model_server import (
     COMPLETION_MODEL,
     EMBEDDING_MODEL,
@@ -101,6 +101,7 @@ def test_prospective_p_generator_is_deterministic_stratified_and_passes_checks()
     public = PublicPatterns.model_validate_json(first.public_bytes)
     assert len(public.scenarios) == 16
     sealed = json.loads(first.sealed_bytes)
+    assert sealed["iid_scenarios"] is False
     for sc, label in zip(public.scenarios, sealed["scenarios"], strict=True):
         gold = label["gold"][0]
         pred = RelationPredicate(context=gold["condition"], outcome=gold["outcome"])
@@ -427,6 +428,7 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
         accepted: bool = True,
         holm_passed: bool = True,
         freeform_effect: str = "admitted",
+        malformed_controls: bool = False,
         tamper_trace_event: bool = False,
         include_stale_edition: bool = False,
         omit_binding_field: bool = False,
@@ -438,6 +440,8 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
         p_events, x_events = _sample_p_events(
             pred, accepted=accepted, holm_passed=holm_passed, freeform_effect=freeform_effect
         )
+        if malformed_controls:
+            p_events[-1]["flip_passed"] = "false"
         p_trace_events = [dict(ev) for ev in p_events]
         if tamper_trace_event:
             p_trace_events[1]["history"] = "tampered-history"
@@ -543,6 +547,9 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
     with pytest.raises(ValueError, match="engine_record_trace_conflict"):
         _run_observer("tampered", tamper_trace_event=True)
 
+    with pytest.raises(ValueError, match="invalid_control_outcome"):
+        _run_observer("malformed-control", malformed_controls=True)
+
     # 6. Negative control: missing engine record or missing trace edition/package binding is refused.
     with pytest.raises(ValueError, match="missing_engine_record_for_principal"):
         _run_observer("no-engine", omit_engine_record=True)
@@ -557,6 +564,26 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
     (scoped / "prior.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="non_empty_observer_trace_directory"):
         _reserve_observer_trace_dir(binding.package_sha256, "P")
+
+
+def test_user_observer_requires_a_completed_or_suppressed_reflection_in_the_recorded_scope() -> None:
+    trace = {
+        "principal": "user-a",
+        "scope": "/u/user-a/",
+        "arm": "P-10",
+        "cluster": "cluster-a",
+        "noise": "consistent",
+        "rows": [{} for _ in range(60)] + [{"snapshots": []}],
+    }
+    cycle = {"number": 1, "outcome": "suppressed", "rederived_id": None}
+    record = {"artifact_id": "a", "predicate": "preference.context_2.blue", "scope": trace["scope"], "cycles": [cycle]}
+    assert _build_u_arm(trace, [canonical_json(record)]).correction[-1].effect == "suppressed"
+    for outcome, artifact in (("failed", None), ("completed", None), ("suppressed", "b")):
+        conflicting = {**record, "cycles": [{**cycle, "outcome": outcome, "rederived_id": artifact}]}
+        with pytest.raises(ValueError, match="invalid_reflection_outcome"):
+            _build_u_arm(trace, [canonical_json(conflicting)])
+    with pytest.raises(ValueError, match="correction_scope_mismatch"):
+        _build_u_arm(trace, [canonical_json({**record, "scope": "/u/user-b/"})])
 
 
 def test_committed_w5_artifacts_are_complete_and_reconciled() -> None:

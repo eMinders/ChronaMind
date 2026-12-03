@@ -42,8 +42,9 @@ Frozen and checksum-bound (`validation/document_hashes.txt`): `Graduation_Projec
 
 - W4 and the thirteen W5 implementation tasks (#326–#338) are merged on `main`. Prospective G5/G5b runs executed under
   Project-Owner-delegated autonomous authority (`V2-D130`, `reports/w5/`, `reports/closure/75-w5-gates.md`) are recorded
-  as **PROVISIONAL** pending independent methodology-owner/supervisor eligibility sign-off (#343) and separate recorded
-  per-suite Project Owner authorization; entry to W6 (#76) still requires separate Project Owner kickoff authorization.
+  as **PROVISIONAL**. The published sampling design, timing of preference changes, and observer provenance leave both
+  research gates open. The [gate disposition](reports/closure/75-w5-gates.md#disposition) records what requires a fresh
+  edition, independent review and prospective per-suite authorization. W6 (#76) requires a separate kickoff decision.
   See the [pre-W6 readiness record](evaluation/pilot/W5_PRE_W6_READINESS.md).
 - **All 33** contract operations dispatch through `Engine.call`; `api/wiring.UNWIRED_OPERATIONS` is **empty** and
   asserted. `E-048` (`V2-D97`) wired `stats`, `verify` (`I11`), `dissent`, `expire`, `rebuild_index` and `export`
