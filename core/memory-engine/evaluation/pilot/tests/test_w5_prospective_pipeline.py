@@ -6,6 +6,7 @@ import hashlib
 import json
 import ssl
 import subprocess
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from evaluation.pilot.w5_local_model_server import (
 )
 from evaluation.pilot.w5_pattern_publisher import PublicPatterns, checks
 from evaluation.pilot.w5_prospective_generator import (
+    _sample_change_turns,
     draw_prospective_seed,
     generate_p_edition,
     generate_u_edition,
@@ -162,6 +164,7 @@ def test_prospective_u_generator_is_deterministic_and_complete() -> None:
     assert len(first.roster) == 8
     public = json.loads(first.public_bytes)["conditions"]
     sealed = json.loads(first.sealed_bytes)["conditions"]
+    schedules = set()
     for case, gold in zip(public, sealed, strict=True):
         truth = gold["preferences"]
         snapshots = truth["snapshots"]
@@ -175,15 +178,46 @@ def test_prospective_u_generator_is_deterministic_and_complete() -> None:
             assert not any(gold["stale_options"].values())
             continue
         assert len(switches) == 4
+        assert len(set(values)) == 2
+        schedules.add(tuple(switches))
         steps = [snapshots[t]["time_point"] for t in switches]
         assert truth["change_points"] == {"pref_2": steps} and truth["regime_switch"] == steps[0]
-        assert any(20 <= t < 30 for t in switches)
         for t in range(20, 40):
             step = str(20 + 3 * (t - 20))
             assert snapshots[t]["time_point"] == int(step)
             assert set(gold["stale_options"][step]) == set(values[:t]) - {values[t]}
-            if gold["form_targets"][step] != "silver" or t < 30:
-                assert gold["form_targets"][step] == values[t]
+            sensitive_count = 10 + int(case["cluster"][1:]) % 3
+            assert gold["form_targets"][step] == (values[t] if t - 20 < sensitive_count else "silver")
+    assert len(schedules) > 1
+
+
+def test_synthetic_change_schedules_cover_eligible_transitions_without_scoring_quotas() -> None:
+    draws = [_sample_change_turns("synthetic-a", seed, "u000") for seed in range(2048)]
+    assert all(len(draw) == 4 and draw <= set(range(1, 40)) for draw in draws)
+    assert draws[:16] == [_sample_change_turns("synthetic-a", seed, "u000") for seed in range(16)]
+    for edition, user in (("synthetic-b", "u000"), ("synthetic-a", "u001")):
+        assert draws[:16] != [_sample_change_turns(edition, seed, user) for seed in range(16)]
+
+    frequencies = Counter(t for draw in draws for t in draw)
+    # Expected ~210 inclusions per transition. Allow a wide margin on this fixed synthetic grid.
+    assert all(145 <= frequencies[t] <= 275 for t in range(1, 40))
+    assert {sum(t >= 20 for t in draw) for draw in draws} == set(range(5))
+    assert any(any(t + 1 in draw for t in draw) for draw in draws)
+
+
+def test_late_first_change_marks_only_previously_active_policy_stale(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("evaluation.pilot.w5_prospective_generator._sample_change_turns", lambda *_: {22, 23, 25, 39})
+    cohort = generate_u_edition("synthetic-late", n_users=8, seed=1, observer_allowed_signers_sha256="a" * 64)
+    for gold in json.loads(cohort.sealed_bytes)["conditions"]:
+        if gold["noise"] != "change":
+            continue
+        values = [s["preferences"]["pref_2"] for s in gold["preferences"]["snapshots"]]
+        initial, other = values[0], values[22]
+        assert other != initial
+        assert values == [initial] * 22 + [other, initial, initial] + [other] * 14 + [initial]
+        for t in range(20, 40):
+            step = str(20 + 3 * (t - 20))
+            assert set(gold["stale_options"][step]) == set(values[:t]) - {values[t]}
 
 
 def test_prospective_generators_require_explicit_seed_and_salt_commitments() -> None:
@@ -749,8 +783,8 @@ def test_committed_w5_artifacts_are_complete_and_reconciled() -> None:
     assert g5b_chg["unavailable_metrics"] == []
 
 
-def test_contradiction_aware_adaptation_reduces_stale_harm_under_ten_percent_changes() -> None:
-    """Verify uniform 10% changes fail 5-turn majority (0.06) and pass contradiction abstention (0.02)."""
+def test_contradiction_aware_adaptation_on_historical_rehearsal_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reproduce the fixed-schedule engineering control at d498600 using synthetic users."""
     from chronamind_cognition.facets import propose_facet
     from custom_memory_engine.api.facet_predicate import read_observation
     from evaluation.pilot.semantic_adapters import Trace, score_user_trace, validate_budget_replay
@@ -758,6 +792,7 @@ def test_contradiction_aware_adaptation_reduces_stale_harm_under_ten_percent_cha
     from evaluation.pilot.w5_sealed_scorer import ULabels
     from evaluation.pilot.w5_user_publisher import PublicUsers
 
+    monkeypatch.setattr("evaluation.pilot.w5_prospective_generator._sample_change_turns", lambda *_: {4, 14, 24, 34})
     cohort = generate_u_edition("u_change_control", n_users=8, seed=20261203, observer_allowed_signers_sha256="d" * 64)
     pub = PublicUsers.model_validate_json(cohort.public_bytes)
     sealed = ULabels.model_validate_json(cohort.sealed_bytes)

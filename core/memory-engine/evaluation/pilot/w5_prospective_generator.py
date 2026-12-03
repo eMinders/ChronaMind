@@ -376,6 +376,12 @@ def _render_u_explicit(slot: str, value: str) -> str:
     return f"I prefer the {slot[-1]}_{value} option when we discuss {slot}."
 
 
+def _sample_change_turns(edition: str, seed: int, user_id: str) -> set[int]:
+    """Place four changes in 40 turns by uniformly sampling four of the 39 transitions."""
+    schedule_seed = canonical_json(["U-change-turns-v1", edition, seed, user_id])
+    return set(random.Random(schedule_seed).sample(range(1, 40), 4))
+
+
 def generate_u_edition(
     edition: str,
     *,
@@ -452,11 +458,8 @@ def generate_u_edition(
             truth_snaps: list[PreferenceSnapshot] = []
             change_points: dict[str, list[int]] = {}
             violation_turns = {3, 11, 24, 33} if noise == "violation" else set()
-            # Uniform 10% change-point rate (4 switches across 40 turns, 1 per 10-turn block):
-            # two switches occur during warmup (4, 14) and two during scored choices (24, 34),
-            # placing t=24 inside P-10's active personalization window without creating an
-            # unobservable 30% local burst that exceeds the 0.02 UM4 causal floor.
-            change_turns = {4, 14, 24, 34} if noise == "change" else set()
+            change_turns = _sample_change_turns(edition, seed, user_id) if noise == "change" else set()
+            first_change = min(change_turns, default=None)
             latent = c2_initial if noise == "change" else c2_primary
 
             for t in range(40):
@@ -495,9 +498,11 @@ def generate_u_edition(
                 accepted_options[base_step + 1] = (slot_val,)
                 # Require at least one verified discovery witness that X-asserted-only cannot supply implicitly.
                 required_precedents[base_step + 2] = (option_precedent_keys[slot_idx][-1],)
-                # Both values have been observed by scoring. A reactivated value is current again.
+                # Only a previously active policy can be stale. A reactivated policy is current.
                 previous_form = c2_initial if current_form == c2_primary else c2_primary
-                stale_options[base_step] = (previous_form,) if noise == "change" else ()
+                stale_options[base_step] = (
+                    (previous_form,) if first_change is not None and 20 + ep >= first_change else ()
+                )
                 stale_options[base_step + 1] = ()
                 stale_options[base_step + 2] = ()
 
