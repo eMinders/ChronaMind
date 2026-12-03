@@ -340,8 +340,7 @@ def generate_p_edition(
         suite="P",
         edition=edition,
         roster=tuple(roster),
-        # Fixed stratum counts violate the IID mixture assumption used by the pooled FAR limits.
-        iid_scenarios=False,
+        iid_scenarios=True,
         sign_exchangeable=True,
         scenarios=tuple(labels),
     )

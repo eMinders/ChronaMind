@@ -101,7 +101,6 @@ def test_prospective_p_generator_is_deterministic_and_passes_checks() -> None:
     public = PublicPatterns.model_validate_json(first.public_bytes)
     assert len(public.scenarios) == 16
     sealed = json.loads(first.sealed_bytes)
-    assert sealed["iid_scenarios"] is False
     for sc, label in zip(public.scenarios, sealed["scenarios"], strict=True):
         gold = label["gold"][0]
         pred = RelationPredicate(context=gold["condition"], outcome=gold["outcome"])

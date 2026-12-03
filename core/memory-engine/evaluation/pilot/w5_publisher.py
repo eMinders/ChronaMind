@@ -7,12 +7,13 @@ import asyncio
 import json
 import os
 import ssl
-from collections.abc import Iterator, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import Callable, Coroutine, Generator, Iterable, Iterator, Mapping
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
+from itertools import batched
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -290,14 +291,37 @@ def _worker_limit() -> int:
     return max(1, min(value, 32))
 
 
+@contextmanager
+def _trace_directory(path: Path, *, create: bool = False) -> Iterator[int]:
+    """Open each component by descriptor so a replaced ancestor cannot redirect writes through a link."""
+    absolute = path.absolute()
+    if ".." in absolute.parts:
+        raise ValueError("parent_traversal_not_allowed")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        fd = os.open(absolute.anchor, flags)
+        stack.callback(os.close, fd)
+        for component in absolute.parts[1:]:
+            if create:
+                try:
+                    os.mkdir(component, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            fd = os.open(component, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+        yield fd
+
+
 def _reserve_observer_trace_dir(package: str, suite: str) -> Path | None:
     trace_dir = _observer_trace_dir()
     if trace_dir is None:
         return None
     scoped = trace_dir / f"{package}-{suite}"
-    if scoped.exists() and any(scoped.glob("*.json")):
-        raise ValueError("non_empty_observer_trace_directory")
-    scoped.mkdir(parents=True, exist_ok=True)
+    with _trace_directory(trace_dir, create=True) as parent:
+        try:
+            os.mkdir(scoped.name, 0o700, dir_fd=parent)
+        except FileExistsError as exc:
+            raise ValueError("non_empty_observer_trace_directory") from exc
     return scoped
 
 
@@ -313,14 +337,20 @@ def _write_observer_trace(
     if trace_dir is None:
         return
     scoped = trace_dir / f"{package_sha256}-{suite}"
-    scoped.mkdir(parents=True, exist_ok=True)
     bound_payload: dict[str, object] = {
         "edition": edition,
         "package_sha256": package_sha256,
         **payload,
     }
-    target = scoped / f"{principal}.json"
-    target.write_bytes(canonical_json(bound_payload))
+    data = canonical_json(bound_payload)
+    with _trace_directory(scoped) as directory:
+        metadata = os.fstat(directory)
+        if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+            raise ValueError("private_observer_trace_directory_required")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(f"{principal}.json", flags, 0o600, dir_fd=directory)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
 
 
 async def execute(
@@ -441,6 +471,24 @@ async def execute_pattern(
         return outputs
 
 
+def _ordered_results[Unit, Result](
+    units: Iterable[Unit], execute_unit: Callable[[Unit], Coroutine[object, object, Result]]
+) -> Generator[tuple[Unit, Result], None, None]:
+    """Keep one worker window in flight and yield results in signed order."""
+    workers = _worker_limit()
+    with asyncio.Runner() as runner:
+        loop = runner.get_loop()
+        for window in batched(units, workers):
+            tasks = [loop.create_task(execute_unit(unit)) for unit in window]
+            try:
+                for unit, task in zip(window, tasks, strict=True):
+                    yield unit, loop.run_until_complete(task)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+
+
 def pattern_predictions(
     raw: bytes,
     config: PatternConfig,
@@ -459,33 +507,16 @@ def pattern_predictions(
     for case in public.scenarios:
         config.schedule.validate_case(case, lambda text: len(tokenizer.encode(text).ids))
     _reserve_observer_trace_dir(package, "P")
-    workers = _worker_limit()
-    if workers <= 1:
-        paired_all = [
-            asyncio.run(execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls))
-            for case in public.scenarios
-        ]
-    else:
 
-        async def _run_all_p() -> list[list[list[object]]]:
-            sem = asyncio.Semaphore(workers)
+    async def run(case: Scenario) -> list[list[object]]:
+        return await execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls)
 
-            async def _one(case: Scenario) -> list[list[object]]:
-                async with sem:
-                    return await execute_pattern(
-                        config, database, package, case, directory, closes_at, tokenizer, token, tls
-                    )
-
-            return list(await asyncio.gather(*(_one(case) for case in public.scenarios)))
-
-        paired_all = asyncio.run(_run_all_p())
-    for case, paired in zip(public.scenarios, paired_all, strict=True):
-        for arm, rows in zip(P_ARMS, paired, strict=True):
-            for step, decision in zip(range(9), rows, strict=True):
-                yield {
-                    "id": canonical_json(["P", config.edition, case.cluster, "scenario", arm, step]).decode().strip(),
-                    "decision": decision,
-                }
+    with closing(_ordered_results(public.scenarios, run)) as results:
+        for case, paired in results:
+            for arm, rows in zip(P_ARMS, paired, strict=True):
+                for step, decision in zip(range(9), rows, strict=True):
+                    slot = canonical_json(["P", config.edition, case.cluster, "scenario", arm, step])
+                    yield {"id": slot.decode().strip(), "decision": decision}
 
 
 def predictions(
@@ -502,29 +533,16 @@ def predictions(
     if public.edition != config.edition or [(c.cluster, c.noise) for c in public.conditions] != expected:
         raise ValueError("public_roster_mismatch")
     _reserve_observer_trace_dir(package, "U")
-    workers = _worker_limit()
-    if workers <= 1:
-        for case in public.conditions:
-            for arm in ARMS:
-                rows = asyncio.run(execute(config, database, package, case, arm, directory, closes_at=closes_at))
-                for step, decision in zip(range(20, 88), rows, strict=True):
-                    yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
-        return
 
-    async def _run_all_u() -> list[tuple[Condition, str, list[object]]]:
-        sem = asyncio.Semaphore(workers)
-        tasks = [(case, arm) for case in public.conditions for arm in ARMS]
+    async def run(unit: tuple[Condition, str]) -> list[object]:
+        case, arm = unit
+        return await execute(config, database, package, case, arm, directory, closes_at=closes_at)
 
-        async def _one(case: Condition, arm: str) -> tuple[Condition, str, list[object]]:
-            async with sem:
-                rows = await execute(config, database, package, case, arm, directory, closes_at=closes_at)
-                return case, arm, rows
-
-        return list(await asyncio.gather(*(_one(case, arm) for case, arm in tasks)))
-
-    for case, arm, rows in asyncio.run(_run_all_u()):
-        for step, decision in zip(range(20, 88), rows, strict=True):
-            yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
+    units = ((case, arm) for case in public.conditions for arm in ARMS)
+    with closing(_ordered_results(units, run)) as results:
+        for (case, arm), rows in results:
+            for step, decision in zip(range(20, 88), rows, strict=True):
+                yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
 
 
 def load_config(

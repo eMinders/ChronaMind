@@ -20,4 +20,6 @@ The parent reviewer of PR #364 reported that its initial repository-wide text se
 
 The PR #364 implementation reviewer ran `scripts/check_test_split_gate.py` during local verification. This called the repository-wide frozen split verifier, which reads the historical manifests, regenerates their splits for comparison and displays their digests, including historical `own_P` and `own_U`. The initial text search also traversed the checkout. This reviewer made no custody claim and performed no prospective scoring. Treat the reviewer as exposed for independent eligibility purposes.
 
+The PR #364 report-provenance reviewer searched for published digest references across tracked engine files beyond the report directories. The search returned no matches or benchmark content.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.
