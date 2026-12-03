@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from chronamind_cognition.facets import propose_facet
 from custom_memory_engine.api.entry import CallerContext
 from custom_memory_engine.api.facet_predicate import read_observation
 from custom_memory_engine.api.runtime import Receipt
@@ -28,7 +29,14 @@ POLICIES: tuple[tuple[publisher.UserAdapter, Arm], ...] = (
 )
 
 
-async def predict(case: publisher.Condition, adapter: publisher.UserAdapter, arm: Arm, queue: Path) -> Trace:
+async def predict(
+    case: publisher.Condition,
+    adapter: publisher.UserAdapter,
+    arm: Arm,
+    queue: Path,
+    *,
+    use_facet_proposal: bool = False,
+) -> Trace:
     """Run the publisher with a deterministic inference double limited to already ingested sources."""
     scope = f"/u/{case.cluster}/"
     user = CallerContext(case.cluster, "C", False, scope, ReadSet((), ()))
@@ -40,14 +48,21 @@ async def predict(case: publisher.Condition, adapter: publisher.UserAdapter, arm
         ingested[turn.key] = turn
         return turn.key
 
-    async def infer(engine: Any, agent: Any, *, scope: str, slot: str, source_ids: list[str], method: dict) -> Receipt:
-        votes = []
-        for key in source_ids:
-            observation = read_observation(key, scope, ingested[key].text)
-            if observation is None or observation.slot != slot or observation.value is None:
+    async def infer(
+        engine: Any, agent: Any, *, scope: str, slot: str, source_ids: list[str], method: dict
+    ) -> Receipt | None:
+        observations = [item for key in source_ids if (item := read_observation(key, scope, ingested[key].text))]
+        if use_facet_proposal:
+            candidate = propose_facet(observations, scope=scope, slot=slot)
+            if candidate is None:
+                return None
+            value = candidate.predicate.value
+        else:
+            # Preserve the original decision-clock study's majority double and first-observed tie rule.
+            votes = [item.value for item in observations if item.slot == slot and item.value is not None]
+            if len(votes) != len(source_ids):
                 raise ValueError("unrecognized_synthetic_source")
-            votes.append(observation.value)
-        value = Counter(votes).most_common(1)[0][0]  # First supplied observation breaks a tie.
+            value = Counter(votes).most_common(1)[0][0]
         last = ingested[source_ids[-1]]
         evidence[:] = [SimpleNamespace(artifact_id=last.key, semantic_slot=f"preference.{slot}.{value}")]
         return Receipt(last.key, "inferred", last.time)
