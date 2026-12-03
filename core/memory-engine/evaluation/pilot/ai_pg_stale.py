@@ -2,9 +2,13 @@
 
 import asyncio
 import json
+import os
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from fractions import Fraction
 from hashlib import sha256
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -37,14 +41,115 @@ def observed_trace(user, noise, rows: Any) -> Trace:
     )
 
 
-async def experiment(directory: Path) -> bool:
+def record(journal: Path, cell: dict) -> None:
+    """Atomically replace one cell, keeping the last complete record across interruption."""
+    path = journal / f"{cell['user']}-{cell['regime']}-{cell['policy']}.json"
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w") as stream:
+        json.dump(cell, stream, sort_keys=True, allow_nan=False)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+
+
+def planned_cells() -> Iterator[dict[str, str]]:
+    for user, regime, policy in product(USERS, NOISE, POLICIES):
+        yield dict(user=user, regime=regime, policy=policy)
+
+
+def initialize(journal: Path) -> None:
+    journal.mkdir(mode=0o700)
+    (journal / "predictions").mkdir(mode=0o700)
+    for identity in planned_cells():
+        record(journal, dict(identity, status="pending", attempted=False))
+
+
+def cohort_for_replay():
+    return generate_u_edition(EDITION, seed=0, n_users=8, salt=bytes(32), observer_allowed_signers_sha256="0" * 64)
+
+
+def trace_path(journal: Path, identity: dict) -> Path:
+    return journal / "predictions" / f"{identity['user']}-{identity['regime']}-{identity['policy']}.json"
+
+
+def report(journal: Path) -> bool:
+    # Score only after publication has finished or the timed publisher has stopped.
+    # The private replay inputs here are exclusively the study's deterministic invented fixtures.
+    gold = None
+    cells = []
+    rates = {}
+    for identity in planned_cells():
+        path = journal / f"{identity['user']}-{identity['regime']}-{identity['policy']}.json"
+        try:
+            cell = json.loads(path.read_text())
+            if any(cell[key] != value for key, value in identity.items()):
+                raise ValueError
+            if cell["status"] == "predicted":
+                raw = trace_path(journal, identity).read_bytes()
+                if sha256(raw).hexdigest() != cell["trace_sha256"]:
+                    raise ValueError("prediction_digest_mismatch")
+                trace = Trace.model_validate_json(raw)
+                if gold is None:
+                    labels = ULabels.model_validate_json(cohort_for_replay().sealed_bytes)
+                    gold = {(g.user_id, g.noise): g for g in labels.conditions}
+                counts, metrics = score_user_trace(trace, gold[identity["user"], identity["regime"]])
+                cell.update(
+                    status="observed",
+                    forms=counts.form_exposures,
+                    recommendations=sum(r.personalized for r in trace.recommendations),
+                    support=sum(s.personalized for s in trace.support),
+                    form_correct=counts.form_correct,
+                    form_scheduled=counts.form_scheduled,
+                    UM4=metrics["UM4"],
+                )
+            if cell["status"] == "pending":
+                cell.update(status="failed", failure="interrupted" if cell["attempted"] else "unattempted")
+            elif cell["status"] == "observed":
+                metric = cell["UM4"]
+                stale, actions = metric["numerator"], metric["denominator"]
+                if type(stale) is not int or type(actions) is not int or not 0 <= stale <= actions:
+                    raise ValueError
+                if actions and metric["value"] is not None:
+                    rates[identity["user"], identity["regime"], identity["policy"]] = Fraction(stale, actions)
+            elif cell["status"] != "failed":
+                raise ValueError
+        except (OSError, KeyError, ValueError, TypeError):
+            cell = dict(identity, status="failed", failure="missing_or_invalid_cell")
+        record(journal, cell)
+        cells.append(cell)
+    regimes = {}
+    for regime in NOISE:
+        try:
+            differences = [rates[u, regime, POLICIES[1]] - rates[u, regime, POLICIES[0]] for u in USERS]
+        except KeyError:
+            regimes[regime] = dict(mean_paired_difference=None, direction="inconclusive")
+            continue
+        mean = sum(differences, Fraction()) / len(USERS)
+        regimes[regime] = dict(
+            mean_paired_difference=str(mean), direction="lower" if mean < 0 else "higher" if mean else "tied"
+        )
+    directions = {regime: result["direction"] for regime, result in regimes.items()}
+    complete = "inconclusive" not in directions.values()
+    summary = dict(
+        regimes=regimes,
+        direction_holds=(directions["change"] == "lower" and "higher" not in directions.values())
+        if complete
+        else None,
+        every_regime_strictly_improves=all(d == "lower" for d in directions.values()) if complete else None,
+    )
+    print(json.dumps(summary, sort_keys=True), flush=True)
+    for cell in cells:
+        print(json.dumps(cell, sort_keys=True), flush=True)
+    return complete
+
+
+async def run_cells(directory: Path, journal: Path) -> None:
     deadline = datetime.now(UTC) + timedelta(minutes=30)
-    cohort = generate_u_edition(EDITION, seed=0, n_users=8, salt=bytes(32), observer_allowed_signers_sha256="0" * 64)
+    cohort = cohort_for_replay()
     public = PublicUsers.model_validate_json(cohort.public_bytes)
     cases = [case for case in public.conditions if case.cluster in USERS]
     if [(case.cluster, case.noise) for case in cases] != [(user, noise) for user in USERS for noise in NOISE]:
         raise ValueError("incomplete_study_roster")
-    traces = []
     async with engine_database() as database, world(database) as (_, engine, schema):
         assert isinstance(engine.resolver, DbTargets)
         role = engine.resolver.runtime.role
@@ -64,8 +169,7 @@ async def experiment(directory: Path) -> bool:
         for case in cases:
             for policy in POLICIES:
                 identity = dict(user=case.cluster, regime=case.noise, policy=policy)
-                # A wall-clock interruption can occur before scoring. Leave the completed prefix visible.
-                print(json.dumps({**identity, "phase": "starting"}), file=sys.stderr, flush=True)
+                record(journal, dict(identity, status="pending", attempted=True))
                 config = PublisherConfig.model_validate(
                     dict(
                         version=1,
@@ -97,33 +201,40 @@ async def experiment(directory: Path) -> bool:
                         directory,
                         closes_at=deadline,
                     )
-                    traces.append((identity, observed_trace(case.cluster, case.noise, rows)))
+                    trace = observed_trace(case.cluster, case.noise, rows)
+                    raw = canonical_json(trace.model_dump(mode="json"))
+                    with trace_path(journal, identity).open("xb") as stream:
+                        stream.write(raw)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    cell = dict(identity, status="predicted", trace_sha256=sha256(raw).hexdigest())
                 except Exception as exc:
-                    identity["failure"] = type(exc).__name__
-                    traces.append((identity, None))
-                print(json.dumps({**identity, "phase": "finished"}), file=sys.stderr, flush=True)
-    gold = {(g.user_id, g.noise): g for g in ULabels.model_validate_json(cohort.sealed_bytes).conditions}
-    complete = True
-    for identity, trace in traces:
-        if trace is not None:
-            try:
-                counts, metrics = score_user_trace(trace, gold[trace.user_id, trace.noise])
-                identity.update(
-                    forms=counts.form_exposures,
-                    recommendations=sum(r.personalized for r in trace.recommendations),
-                    support=sum(s.personalized for s in trace.support),
-                    form_correct=counts.form_correct,
-                    form_scheduled=counts.form_scheduled,
-                    UM4=metrics["UM4"],
-                )
-            except Exception as exc:
-                identity["scoring_failure"] = type(exc).__name__
-        print(json.dumps(identity, sort_keys=True), flush=True)
-        if trace is None or "scoring_failure" in identity:
-            complete = False
+                    cell = dict(identity, status="failed", failure=type(exc).__name__)
+                record(journal, cell)
+
+
+async def experiment(directory: Path) -> bool:
+    journal = directory / "cells"
+    initialize(journal)
+    try:
+        await run_cells(directory, journal)
+    finally:
+        complete = report(journal)
     return complete
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as tmp:
-        sys.exit(0 if asyncio.run(experiment(Path(tmp))) else 1)
+    if len(sys.argv) == 1:
+        with TemporaryDirectory() as tmp:
+            sys.exit(0 if asyncio.run(experiment(Path(tmp))) else 1)
+    command, location = sys.argv[1:]
+    journal = Path(location)
+    if command == "--init":
+        initialize(journal)
+    elif command == "--report":
+        sys.exit(0 if report(journal) else 1)
+    elif command == "--run":
+        with TemporaryDirectory() as tmp:
+            asyncio.run(run_cells(Path(tmp), journal))
+    else:
+        raise SystemExit("unknown command")
