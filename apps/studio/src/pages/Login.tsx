@@ -8,6 +8,7 @@ import {
   looksLikeEmail,
   passwordProblems,
 } from "@/auth/passwordRules";
+import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -135,8 +136,9 @@ export function Login() {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
-      <Card className="w-full max-w-md">
-        <CardHeader>
+      <Card className="w-full max-w-md shadow-lg shadow-primary/10">
+        <CardHeader className="text-center">
+          <BrandMark className="mx-auto size-10 text-base" />
           <CardTitle>ChronaMind Studio</CardTitle>
           {import.meta.env.VITE_DEMO_MODE === "mock" && (
             <ModeBadge mode="mock" />

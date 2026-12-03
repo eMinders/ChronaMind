@@ -265,3 +265,19 @@ describe("The session", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("Sign-in screen presentation", () => {
+  it("shows the brand mark on a centred, elevated card", () => {
+    stubApi({ "GET /api/v1/memory/health": HEALTH });
+    renderAt("/login");
+
+    const card = document.querySelector("[data-slot='card']");
+    expect(card?.querySelector("[data-brand-mark]")).not.toBeNull();
+    expect(card?.className).toContain("shadow-primary/10");
+    const header = document.querySelector("[data-slot='card-header']");
+    expect(header?.className).toContain("text-center");
+    expect(
+      screen.getByRole("heading", { name: "ChronaMind Studio" }),
+    ).toBeInTheDocument();
+  });
+});
