@@ -459,26 +459,27 @@ def generate_u_edition(
             change_points: dict[str, list[int]] = {}
             violation_turns = {3, 11, 24, 33} if noise == "violation" else set()
             change_turns = _sample_change_turns(edition, seed, user_id) if noise == "change" else set()
-            first_change = min(change_turns, default=None)
             latent = c2_initial if noise == "change" else c2_primary
 
             for t in range(40):
                 step = t if t < 20 else 20 + 3 * (t - 20)
+                # The publisher takes its snapshot and makes all choices before ingesting turn t.
+                truth_snaps.append(
+                    PreferenceSnapshot(
+                        time_point=step,
+                        preferences={"pref_0": opt0, "pref_1": opt1, "pref_2": latent},
+                    )
+                )
+                if t - 1 in change_turns:
+                    change_points.setdefault("pref_2", []).append(step)
                 if t in change_turns:
                     latent = c2_primary if latent == c2_initial else c2_initial
-                    change_points.setdefault("pref_2", []).append(step)
                 observed_val = c2_violation if t in violation_turns else latent
                 turns.append(
                     Event(
                         key=f"{user_id}-{noise}-t{t:02d}",
                         time=turn_start + timedelta(hours=t + 1),
                         text=_render_u_implicit("context_2", observed_val, t + idx),
-                    )
-                )
-                truth_snaps.append(
-                    PreferenceSnapshot(
-                        time_point=step,
-                        preferences={"pref_0": opt0, "pref_1": opt1, "pref_2": latent},
                     )
                 )
 
@@ -501,7 +502,7 @@ def generate_u_edition(
                 # Only a previously active policy can be stale. A reactivated policy is current.
                 previous_form = c2_initial if current_form == c2_primary else c2_primary
                 stale_options[base_step] = (
-                    (previous_form,) if first_change is not None and 20 + ep >= first_change else ()
+                    (previous_form,) if change_points and base_step >= change_points["pref_2"][0] else ()
                 )
                 stale_options[base_step + 1] = ()
                 stale_options[base_step + 2] = ()
@@ -521,7 +522,7 @@ def generate_u_edition(
                     preferences=GroundTruth(
                         snapshots=tuple(truth_snaps),
                         change_points={k: tuple(v) for k, v in change_points.items()},
-                        regime_switch=change_points["pref_2"][0] if change_turns else None,
+                        regime_switch=change_points["pref_2"][0] if change_points else None,
                     ),
                     form_targets=form_targets,
                     generic_fallbacks=generic_fallbacks,

@@ -15,6 +15,7 @@ import httpx
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
+from custom_memory_engine.api.facet_predicate import read_observation
 from custom_memory_engine.api.relation_predicate import RelationPredicate
 from evaluation.harness.config import canonical_json
 from evaluation.pilot.tests.test_w5_sealed_scorer import (
@@ -172,12 +173,14 @@ def test_prospective_u_generator_is_deterministic_and_complete() -> None:
         switches = [t for t in range(1, 40) if values[t] != values[t - 1]]
         observed_matches = [f"action_2_{v}" in event["text"] for event, v in zip(case["turns"], values, strict=True)]
         noise = case["noise"]
-        assert observed_matches.count(False) == (4 if noise == "violation" else 0)
+        sampled = _sample_change_turns("own_U_test_v1", 88, case["cluster"]) if noise == "change" else set()
+        mismatches = {t for t, matches in enumerate(observed_matches) if not matches}
+        assert mismatches == ({3, 11, 24, 33} if noise == "violation" else sampled)
         if noise != "change":
             assert not switches and not truth["change_points"] and truth["regime_switch"] is None
             assert not any(gold["stale_options"].values())
             continue
-        assert len(switches) == 4
+        assert switches == sorted(t + 1 for t in sampled if t < 39)
         assert len(set(values)) == 2
         schedules.add(tuple(switches))
         steps = [snapshots[t]["time_point"] for t in switches]
@@ -212,12 +215,80 @@ def test_late_first_change_marks_only_previously_active_policy_stale(monkeypatch
         if gold["noise"] != "change":
             continue
         values = [s["preferences"]["pref_2"] for s in gold["preferences"]["snapshots"]]
-        initial, other = values[0], values[22]
+        initial, other = values[0], values[23]
         assert other != initial
-        assert values == [initial] * 22 + [other, initial, initial] + [other] * 14 + [initial]
+        assert values == [initial] * 23 + [other, initial, initial] + [other] * 14
+        assert gold["preferences"]["change_points"] == {"pref_2": [29, 32, 38]}
         for t in range(20, 40):
             step = str(20 + 3 * (t - 20))
             assert set(gold["stale_options"][step]) == set(values[:t]) - {values[t]}
+
+
+@pytest.mark.parametrize("fixed_schedule", [None, {19, 20, 38, 39}])
+def test_scored_adaptation_uses_only_prior_public_turns(
+    monkeypatch: pytest.MonkeyPatch, fixed_schedule: set[int] | None
+) -> None:
+    from evaluation.pilot.semantic_adapters import Trace, score_user_trace
+    from evaluation.pilot.w5_sealed_scorer import ULabels
+    from evaluation.pilot.w5_user_publisher import PublicUsers
+
+    if fixed_schedule is not None:
+        monkeypatch.setattr(
+            "evaluation.pilot.w5_prospective_generator._sample_change_turns", lambda *_: fixed_schedule
+        )
+    cohort = generate_u_edition("synthetic-clock", n_users=8, seed=17, observer_allowed_signers_sha256="a" * 64)
+    public = PublicUsers.model_validate_json(cohort.public_bytes)
+    sealed = ULabels.model_validate_json(cohort.sealed_bytes)
+    total_lagged_stale = 0
+    for case, gold in zip(public.conditions, sealed.conditions, strict=True):
+        if case.noise != "change":
+            continue
+        observed = []
+        for event in case.turns:
+            obs = read_observation(event.key, "/u/u/", event.text)
+            assert obs and obs.value
+            observed.append(obs.value)
+        for delay in (1, 2):  # Most recent available observation, or one observation behind.
+            for parity in (0, 1):  # Two budget-ten traces exercise every form choice.
+                choices, snaps = [], []
+                expected_stale = expected_correct = 0
+                for t in range(40):
+                    step = t if t < 20 else 20 + 3 * (t - 20)
+                    prefs = {"pref_2": observed[t - delay]} if t >= delay else {}
+                    snaps.append(dict(time_point=step, preferences=prefs))
+                    if t < 20:
+                        continue
+                    personalize = t % 2 == parity
+                    action = prefs["pref_2"] if personalize else "silver"
+                    choices.append(dict(time=step, action=action, personalized=personalize))
+                    expected_stale += personalize and action != observed[t - 1]
+                    sensitive = t - 20 < 10 + int(case.cluster[1:]) % 3
+                    expected_correct += action == (observed[t - 1] if sensitive else "silver")
+                trace = Trace.model_validate(
+                    dict(
+                        user_id=case.cluster,
+                        arm="P-10",
+                        noise=case.noise,
+                        snapshots=tuple(snaps),
+                        choices=tuple(choices),
+                        recommendations=tuple(dict(time=t, action=None, personalized=False) for t in range(21, 80, 3)),
+                        support=tuple(dict(time=t, precedents=None, personalized=False) for t in range(22, 80, 3)),
+                        dissent_targeted=False,
+                        reflection_rederived=(False,) * 7,
+                        lift_evidence=False,
+                    )
+                )
+                row, metrics = score_user_trace(trace, gold)
+                assert row.form_correct == expected_correct
+                assert row.stale_actions == expected_stale
+                assert metrics["UM4"]["value"] == expected_stale / 10
+                if delay == 1:
+                    assert metrics["UM2"]["value"] == 0 and metrics["UM2"]["missing"] == 0
+                else:
+                    total_lagged_stale += expected_stale
+    assert total_lagged_stale > 0
+    if fixed_schedule is not None:
+        assert total_lagged_stale == 3 * len(sealed.roster)
 
 
 def test_prospective_generators_require_explicit_seed_and_salt_commitments() -> None:
@@ -786,7 +857,6 @@ def test_committed_w5_artifacts_are_complete_and_reconciled() -> None:
 def test_contradiction_aware_adaptation_on_historical_rehearsal_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reproduce the fixed-schedule engineering control at d498600 using synthetic users."""
     from chronamind_cognition.facets import propose_facet
-    from custom_memory_engine.api.facet_predicate import read_observation
     from evaluation.pilot.semantic_adapters import Trace, score_user_trace, validate_budget_replay
     from evaluation.pilot.w5_gate_analysis import ARMS, MODEL_FORM_BUDGETS, analyze_g5b
     from evaluation.pilot.w5_sealed_scorer import ULabels
@@ -797,6 +867,31 @@ def test_contradiction_aware_adaptation_on_historical_rehearsal_schedule(monkeyp
     pub = PublicUsers.model_validate_json(cohort.public_bytes)
     sealed = ULabels.model_validate_json(cohort.sealed_bytes)
     golds = {(g.user_id, g.noise): g for g in sealed.conditions}
+    # Historical synthetic fixture: the fixed schedule labeled each changing observation's
+    # own decision with its new policy, including that decision's stale and utility targets.
+    for cond in pub.conditions:
+        if cond.noise != "change":
+            continue
+        gold = golds[(cond.cluster, cond.noise)]
+        previous: set[str] = set()
+        snaps = []
+        targets = dict(gold.form_targets)
+        stale = dict(gold.stale_options)
+        for snap, event in zip(gold.preferences.snapshots, cond.turns, strict=True):
+            obs = read_observation(event.key, "/u/u/", event.text)
+            assert obs and obs.value
+            snaps.append(snap.model_copy(update={"preferences": {**snap.preferences, "pref_2": obs.value}}))
+            if snap.time_point in targets:
+                if targets[snap.time_point] != "silver":
+                    targets[snap.time_point] = obs.value
+                stale[snap.time_point] = tuple(previous - {obs.value})
+            previous.add(obs.value)
+        prefs = gold.preferences.model_copy(
+            update=dict(snapshots=tuple(snaps), change_points={"pref_2": (4, 14, 32, 62)}, regime_switch=4)
+        )
+        golds[(cond.cluster, cond.noise)] = gold.model_copy(
+            update=dict(preferences=prefs, form_targets=targets, stale_options=stale)
+        )
 
     def _run_mode(*, contradiction_abstention: bool) -> dict[str, Any]:
         records = []
