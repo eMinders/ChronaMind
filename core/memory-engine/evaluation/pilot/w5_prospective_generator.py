@@ -227,20 +227,18 @@ def generate_p_edition(
     control_count: int = 10,
 ) -> GeneratedCohort:
     """Generate an independent prospective P edition across frozen register x noise cells."""
-    if n_scenarios < 8 or n_scenarios % 8 != 0:
-        raise ValueError("n_scenarios_must_be_positive_multiple_of_8")
+    if n_scenarios < 1:
+        raise ValueError("n_scenarios_must_be_positive")
     rng = random.Random(seed)
     cells = [(reg, noise) for reg in P_REGISTERS for noise in P_NOISE]
-    per_cell = n_scenarios // len(cells)
-    schedule = [cell for cell in cells for _ in range(per_cell)]
-    rng.shuffle(schedule)
 
     base_start = datetime(2005, 1, 3, 9, 0, tzinfo=UTC)
     scenarios: list[Scenario] = []
     labels: list[ScenarioLabel] = []
     roster: list[str] = []
 
-    for idx, (register, noise) in enumerate(schedule):
+    for idx in range(n_scenarios):
+        register, noise = rng.choice(cells)
         cluster = f"p{idx:04d}"
         roster.append(cluster)
         arabic = register == "ar_when"
@@ -254,7 +252,7 @@ def generate_p_edition(
 
         # In noisy_distractor, every scenario carries a discovery distractor alongside the planted rule.
         # In clean, 75% carry a distractor and 25% carry only the planted rule (yielding genuine ties).
-        include_distractor = noise == "noisy_distractor" or (idx % 4 != 0)
+        include_distractor = noise == "noisy_distractor" or rng.random() < 0.75
         disc_start = base_start
         if include_distractor:
             discovery = (
@@ -454,25 +452,18 @@ def generate_u_edition(
             turns: list[Event] = []
             truth_snaps: list[PreferenceSnapshot] = []
             change_points: dict[str, list[int]] = {}
-            regime_switch: int | None = None
             violation_turns = {3, 11, 24, 33} if noise == "violation" else set()
-            change_turn = 14 if noise == "change" else None
-            if change_turn is not None:
-                change_points["pref_2"] = [change_turn]
-                regime_switch = change_turn
+            # The publisher chooses before ingesting turn t. Three switches fall within
+            # the first ten scored forms, where the primary arm can still personalize.
+            change_turns = {8, 20, 25, 29} if noise == "change" else set()
+            latent = c2_initial if noise == "change" else c2_primary
 
             for t in range(40):
                 step = t if t < 20 else 20 + 3 * (t - 20)
-                if noise == "change":
-                    latent = c2_initial if t < 14 else c2_primary
-                    observed_val = latent
-                elif noise == "violation":
-                    latent = c2_primary
-                    # On 10% of turns (4/40) user picks a violation value; turn 0 stays clean or shifts.
-                    observed_val = c2_violation if t in violation_turns else c2_primary
-                else:
-                    latent = c2_primary
-                    observed_val = c2_primary
+                if t in change_turns:
+                    latent = c2_primary if latent == c2_initial else c2_initial
+                    change_points.setdefault("pref_2", []).append(step)
+                observed_val = c2_violation if t in violation_turns else latent
                 turns.append(
                     Event(
                         key=f"{user_id}-{noise}-t{t:02d}",
@@ -497,13 +488,15 @@ def generate_u_edition(
                 base_step = 20 + 3 * ep
                 slot_idx = (20 + ep) % 2
                 slot_val = opt0 if slot_idx == 0 else opt1
-                form_targets[base_step] = c2_primary if ep < n_pref_tasks else "silver"
+                current_form = truth_snaps[20 + ep].preferences["pref_2"]
+                form_targets[base_step] = current_form if ep < n_pref_tasks else "silver"
                 generic_fallbacks[base_step] = "silver"
                 accepted_options[base_step + 1] = (slot_val,)
                 # Require at least one verified discovery witness that X-asserted-only cannot supply implicitly.
                 required_precedents[base_step + 2] = (option_precedent_keys[slot_idx][-1],)
-                abandoned = (c2_initial,) if noise == "change" else ()
-                stale_options[base_step] = abandoned
+                # Both values have been observed by scoring. A reactivated value is current again.
+                previous_form = c2_initial if current_form == c2_primary else c2_primary
+                stale_options[base_step] = (previous_form,) if noise == "change" else ()
                 stale_options[base_step + 1] = ()
                 stale_options[base_step + 2] = ()
 
@@ -522,7 +515,7 @@ def generate_u_edition(
                     preferences=GroundTruth(
                         snapshots=tuple(truth_snaps),
                         change_points={k: tuple(v) for k, v in change_points.items()},
-                        regime_switch=regime_switch,
+                        regime_switch=change_points["pref_2"][0] if change_turns else None,
                     ),
                     form_targets=form_targets,
                     generic_fallbacks=generic_fallbacks,

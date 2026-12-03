@@ -84,7 +84,7 @@ def _self_signed_tls(tmp_path: Path) -> tuple[Path, Path]:
     return cert, key
 
 
-def test_prospective_p_generator_is_deterministic_stratified_and_passes_checks() -> None:
+def test_prospective_p_generator_is_deterministic_and_passes_checks() -> None:
     trust_sha = "a" * 64
     salt = b"0123456789abcdef0123456789abcdef"
     first = generate_p_edition(
@@ -112,17 +112,40 @@ def test_prospective_p_generator_is_deterministic_stratified_and_passes_checks()
         assert all((c_obs.majority, c_obs.permutation, c_obs.negative, c_obs.lifetime, c_obs.dependence))
         assert not c_alt.dependence and not c_alt.lifetime
         if len(sc.discovery) == 4:
-            e0 = embed_text(sc.discovery[0].text)
-            e1 = embed_text(sc.discovery[1].text)
-            e2 = embed_text(sc.discovery[2].text)
-            assert sum(a * b for a, b in zip(e0, e1, strict=True)) >= 0.8
-            assert sum(a * b for a, b in zip(e0, e2, strict=True)) < 0.8
+            distractor = extract_predicate([sc.discovery[2].text, sc.discovery[3].text])
+            assert (
+                distractor and distractor["context"] != gold["condition"] and distractor["outcome"] != gold["outcome"]
+            )
             assert extract_predicate([sc.discovery[0].text, sc.discovery[1].text]) == {
                 "context": gold["condition"],
                 "outcome": gold["outcome"],
             }
             scored_p = score_passage({"context": gold["condition"], "outcome": gold["outcome"]}, sc.discovery[0].text)
             assert scored_p["state"] == "support" and scored_p["quote"] in sc.discovery[0].text
+
+
+def test_p_draws_can_repeat_cells_and_clean_distractors_vary_within_ordinal_class() -> None:
+    cohort = generate_p_edition(
+        "synthetic_cells",
+        n_scenarios=96,
+        seed=17,
+        observer_allowed_signers_sha256="a" * 64,
+        support_count=2,
+        held_count=3,
+        control_count=1,
+    )
+    public = PublicPatterns.model_validate_json(cohort.public_bytes)
+    sealed = json.loads(cohort.sealed_bytes)
+    assert sealed["iid_scenarios"] is True
+    cells = [(row["register"], row["noise"]) for row in sealed["scenarios"]]
+    assert max(cells.count(cell) for cell in set(cells)) > 12  # exceeds the former fixed quota
+    clean: dict[int, set[int]] = {}
+    for i, (sc, (_, noise)) in enumerate(zip(public.scenarios, cells, strict=True)):
+        if noise == "clean":
+            clean.setdefault(i % 4, set()).add(len(sc.discovery))
+        else:
+            assert len(sc.discovery) == 4
+    assert any(lengths == {2, 4} for lengths in clean.values())
 
 
 def test_prospective_u_generator_is_deterministic_and_complete() -> None:
@@ -138,6 +161,30 @@ def test_prospective_u_generator_is_deterministic_and_complete() -> None:
     assert first.sealed_sha256 == second.sealed_sha256
     assert first.manifest["seed_commitment_sha256"] == second.manifest["seed_commitment_sha256"]
     assert len(first.roster) == 8
+    public = json.loads(first.public_bytes)["conditions"]
+    sealed = json.loads(first.sealed_bytes)["conditions"]
+    for case, gold in zip(public, sealed, strict=True):
+        truth = gold["preferences"]
+        snapshots = truth["snapshots"]
+        values = [s["preferences"]["pref_2"] for s in snapshots]
+        switches = [t for t in range(1, 40) if values[t] != values[t - 1]]
+        observed_matches = [f"action_2_{v}" in event["text"] for event, v in zip(case["turns"], values, strict=True)]
+        noise = case["noise"]
+        assert observed_matches.count(False) == (4 if noise == "violation" else 0)
+        if noise != "change":
+            assert not switches and not truth["change_points"] and truth["regime_switch"] is None
+            assert not any(gold["stale_options"].values())
+            continue
+        assert len(switches) == 4
+        steps = [snapshots[t]["time_point"] for t in switches]
+        assert truth["change_points"] == {"pref_2": steps} and truth["regime_switch"] == steps[0]
+        assert any(20 <= t < 30 for t in switches)
+        for t in range(20, 40):
+            step = str(20 + 3 * (t - 20))
+            assert snapshots[t]["time_point"] == int(step)
+            assert set(gold["stale_options"][step]) == set(values[:t]) - {values[t]}
+            if gold["form_targets"][step] != "silver" or t < 30:
+                assert gold["form_targets"][step] == values[t]
 
 
 def test_prospective_generators_require_explicit_seed_and_salt_commitments() -> None:
@@ -157,6 +204,14 @@ def test_prospective_generators_require_explicit_seed_and_salt_commitments() -> 
         generate_u_edition(
             "own_U_short", n_users=8, seed=seed, salt=b"short", observer_allowed_signers_sha256=trust_sha
         )
+
+
+def test_local_embeddings_group_paraphrases_on_a_known_pair_of_rules() -> None:
+    original = embed_text("When the valve cools, the meter steadies.")
+    paraphrase = embed_text("Whenever the valve cools, the meter steadies.")
+    distractor = embed_text("When the shutter opens, the vent clears.")
+    assert sum(a * b for a, b in zip(original, paraphrase, strict=True)) >= 0.8
+    assert sum(a * b for a, b in zip(original, distractor, strict=True)) < 0.8
 
 
 def test_score_passage_distinguishes_all_four_states() -> None:
