@@ -2,6 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import { App } from "./App";
+import { applyTheme, readTheme } from "./theme/theme";
+
+// Apply the stored theme before the first render so the document matches the
+// pre-paint script in index.html.
+applyTheme(readTheme());
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {

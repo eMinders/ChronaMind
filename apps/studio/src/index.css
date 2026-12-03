@@ -1,26 +1,90 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+/*
+ * Themes: dark is the default (no attribute on <html>); light mode is opt-in
+ * via `data-theme="light"`, set before first paint by index.html and kept in
+ * sync by `src/theme/theme.ts`. Every surface, ink and state colour is a token
+ * below; components never hardcode a theme colour.
+ */
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+
+  /* Dark (default). Surface ladder: canvas -> surface 1 (card) -> surface 2 -> surface 3 (elevated). */
+  --background: #0b0c0f;
+  --foreground: #f4f5f7;
+  --card: #121318;
+  --card-foreground: #f4f5f7;
+  --popover: #1d1f28;
+  --popover-foreground: #f4f5f7;
+
+  /* The brand accent is the primary token: electric cyan, with canvas ink on it. */
+  --primary: #4adede;
+  --primary-foreground: #0b0c0f;
+  --primary-hover: #63e8e8;
+
+  --secondary: #171921;
+  --secondary-foreground: #f4f5f7;
+  --muted: #171921;
+  --muted-foreground: #a2a6b3;
+  /* shadcn "accent" is a hover surface, not a brand colour. */
+  --accent: #171921;
+  --accent-foreground: #f4f5f7;
+
+  --destructive: #f87171;
+  --destructive-foreground: #0b0c0f;
+  --border: #2a2d38;
+  --input: #2a2d38;
+  --ring: #4adede;
+
+  /* Extended ladder and ink levels. */
+  --surface-2: #171921;
+  --surface-3: #1d1f28;
+  --foreground-secondary: #a2a6b3;
+  --foreground-muted: #6e7382;
+
+  /* State colours. */
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --info: #60a5fa;
+}
+
+:root[data-theme="light"] {
+  --background: #f5f6f8;
+  --foreground: #16181d;
+  --card: #ffffff;
+  --card-foreground: #16181d;
+  --popover: #ffffff;
+  --popover-foreground: #16181d;
+
+  --primary: #4adede;
+  --primary-foreground: #0b0c0f;
+  --primary-hover: #2bc8c8;
+
+  --secondary: #edf0f4;
+  --secondary-foreground: #16181d;
+  --muted: #edf0f4;
+  --muted-foreground: #5c6270;
+  --accent: #eef1f5;
+  --accent-foreground: #16181d;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e2e5eb;
+  --input: #d5d9e2;
+  --ring: #0fa3a3;
+
+  --surface-2: #f0f2f5;
+  --surface-3: #ffffff;
+  --foreground-secondary: #4b505c;
+  --foreground-muted: #6e7382;
+
+  --success: #059669;
+  --warning: #b45309;
+  --danger: #dc2626;
+  --info: #2563eb;
 }
 
 @theme inline {
@@ -32,6 +96,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -43,18 +108,147 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-foreground-secondary: var(--foreground-secondary);
+  --color-foreground-muted: var(--foreground-muted);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/*
+ * A few status badges still use literal Tailwind pastel steps (emerald-50,
+ * amber-100, …) that read as bright chips on the dark canvas. In dark mode we
+ * override those palette variables with dark tints; light mode keeps the
+ * original pastels, which were designed for light.
+ */
+:root:not([data-theme="light"]) {
+  --color-emerald-50: #34d3991a;
+  --color-emerald-200: #34d39933;
+  --color-emerald-300: #34d3994d;
+  --color-emerald-700: #34d399;
+  --color-emerald-900: #6ee7b7;
+  --color-amber-50: #fbbf241a;
+  --color-amber-100: #fbbf2426;
+  --color-amber-300: #fbbf244d;
+  --color-amber-400: #fbbf2480;
+  --color-amber-700: #fbbf24;
+  --color-amber-950: #fde68a;
+  --color-red-50: #f871711a;
+  --color-red-300: #f871714d;
+  --color-red-900: #fca5a5;
+  --color-violet-50: #a78bfa1a;
+  --color-violet-300: #a78bfa4d;
+  --color-violet-900: #c4b5fd;
+  --color-blue-50: #60a5fa1a;
+  --color-blue-300: #60a5fa4d;
+  --color-blue-900: #93c5fd;
+  --color-slate-100: #94a3b81f;
+  --color-slate-300: #94a3b84d;
+  --color-slate-800: #cbd5e1;
+  --color-slate-900: #e2e8f0;
+  --color-teal-50: #2dd4bf1a;
+  --color-teal-300: #2dd4bf4d;
+  --color-teal-900: #5eead4;
+  --color-indigo-50: #818cf81a;
+  --color-indigo-300: #818cf84d;
+  --color-indigo-900: #a5b4fc;
+  --color-rose-50: #fb71851a;
+  --color-rose-300: #fb71854d;
+  --color-rose-900: #fda4af;
+  --color-sky-50: #38bdf81a;
+  --color-sky-300: #38bdf84d;
+  --color-sky-900: #7dd3fc;
+}
+
+@theme {
+  --font-sans:
+    "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  --animate-think-dot: think-dot 1.2s ease-in-out infinite;
+  --animate-fade-scale-in: fade-scale-in 150ms ease-out;
+}
+
+/* Agent-activity and dialog motion. Use through the motion-safe: variant. */
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes think-dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes fade-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--border);
+    border: 2px solid var(--background);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--border) 70%, var(--foreground));
   }
 }
