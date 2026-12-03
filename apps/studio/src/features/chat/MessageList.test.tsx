@@ -33,4 +33,41 @@ describe("MessageList", () => {
     const classes = screen.getByRole("status").className.split(" ");
     expect(classes).toContain("motion-safe:animate-pulse");
   });
+
+  it("renders the assistant's markdown as typed elements, not raw markup", () => {
+    render(
+      <MessageList
+        messages={[
+          { role: "user", content: "where am I traveling to?" },
+          {
+            role: "assistant",
+            content:
+              "You're traveling to **Lebanon** — here is what to expect:\n\n- Great food\n- Stunning coastline",
+          },
+        ]}
+      />,
+    );
+
+    const assistant = screen.getByTestId("assistant-message");
+    expect(assistant.querySelector("strong")).toHaveTextContent("Lebanon");
+    expect(assistant.querySelectorAll("li")).toHaveLength(2);
+    // No raw markdown syntax may reach the user.
+    expect(assistant.textContent).not.toContain("**");
+    expect(assistant.textContent).not.toContain("- Great food");
+  });
+
+  it("keeps the user's own message plain text", () => {
+    render(
+      <MessageList
+        messages={[
+          { role: "user", content: "write **bold** for me" },
+          { role: "assistant", content: "Done." },
+        ]}
+      />,
+    );
+
+    const user = screen.getByTestId("user-message");
+    expect(user.querySelector("strong")).toBeNull();
+    expect(user.textContent).toContain("**bold**");
+  });
 });

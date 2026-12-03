@@ -1,5 +1,6 @@
 import type { ChatMessage } from "@/api/types";
 import { cn } from "@/lib/utils";
+import { Markdown } from "./Markdown";
 
 export interface MessageListProps {
   messages: ChatMessage[];
@@ -54,14 +55,20 @@ function Bubble({
     <li
       data-testid={mine ? "user-message" : "assistant-message"}
       className={cn(
-        "max-w-[85%] rounded-lg px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap",
+        "max-w-[85%] rounded-lg px-3 py-2 text-sm leading-relaxed",
         mine
-          ? "self-end rounded-br-sm bg-primary text-primary-foreground shadow-sm"
+          ? "self-end whitespace-pre-wrap rounded-br-sm bg-primary text-primary-foreground shadow-sm"
           : "self-start rounded-bl-sm border border-border bg-card text-foreground",
       )}
     >
       <span className="sr-only">{mine ? "You: " : "Assistant: "}</span>
-      <span dir="auto">{content}</span>
+      {mine ? (
+        // The user's own words are never markdown: no surprise formatting,
+        // no interpretation of what they typed.
+        <span dir="auto">{content}</span>
+      ) : (
+        <Markdown dir="auto" content={content} />
+      )}
     </li>
   );
 }
