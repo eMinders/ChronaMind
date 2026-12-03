@@ -96,4 +96,41 @@ describe("AppShell", () => {
     renderShell();
     expect(screen.getByText(`DEMO DATA — ${label}`)).toBeInTheDocument();
   });
+
+  it("presents the brand mark and wordmark in a sticky header", () => {
+    renderShell();
+    const header = screen.getByRole("banner");
+    expect(header.querySelector("[data-brand-mark]")).not.toBeNull();
+    expect(within(header).getByText(/ChronaMind/)).toBeInTheDocument();
+    expect(header.className).toContain("sticky top-0");
+  });
+
+  it("marks the active item with a raised surface and a brand indicator, and tones the rest", () => {
+    renderShell();
+    const nav = screen.getByRole("navigation", { name: "Primary navigation" });
+    const links = within(nav).getAllByRole("link");
+    const classes = (element: Element) => element.className.split(" ");
+
+    expect(classes(links[0])).toContain("bg-surface-2");
+    expect(classes(links[0])).toContain("md:before:bg-primary");
+    for (const link of links.slice(1)) {
+      expect(classes(link)).not.toContain("md:before:bg-primary");
+      expect(classes(link)).toContain("text-foreground-secondary");
+    }
+  });
+
+  it("labels the desktop navigation rail", () => {
+    renderShell();
+    const nav = screen.getByRole("navigation", { name: "Primary navigation" });
+    const caption = within(nav).getByText("Navigate");
+    expect(caption).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("offers a skip link that jumps to the main content", () => {
+    renderShell();
+    const skip = screen.getByRole("link", { name: "Skip to content" });
+    expect(skip).toHaveAttribute("href", "#main-content");
+    const main = document.getElementById("main-content");
+    expect(main?.tagName).toBe("MAIN");
+  });
 });

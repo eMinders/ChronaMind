@@ -45,6 +45,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  document.documentElement.removeAttribute("data-theme");
 });
 
 describe("Register", () => {
@@ -236,6 +237,22 @@ describe("The session", () => {
     expect(sessionStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
   });
 
+  it("lets a signed-out visitor switch the theme on the sign-in page", async () => {
+    stubApi({});
+    renderAt("/login");
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Switch to light theme" }));
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(
+      screen.getByRole("button", { name: "Switch to dark theme" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Storage edge cases", () => {
   it("still signs in when the browser blocks storage", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("blocked", "SecurityError");
@@ -262,6 +279,22 @@ describe("The session", () => {
 
     expect(
       await screen.findByRole("heading", { name: "Chat" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Sign-in screen presentation", () => {
+  it("shows the brand mark on a centred, elevated card", () => {
+    stubApi({ "GET /api/v1/memory/health": HEALTH });
+    renderAt("/login");
+
+    const card = document.querySelector("[data-slot='card']");
+    expect(card?.querySelector("[data-brand-mark]")).not.toBeNull();
+    expect(card?.className).toContain("shadow-primary/10");
+    const header = document.querySelector("[data-slot='card-header']");
+    expect(header?.className).toContain("text-center");
+    expect(
+      screen.getByRole("heading", { name: "ChronaMind Studio" }),
     ).toBeInTheDocument();
   });
 });

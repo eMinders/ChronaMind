@@ -97,7 +97,7 @@ function ChatScreen({ session }: { session: AuthSession }) {
           />
         ) : null}
 
-        <div className="flex-1 overflow-y-auto rounded-md border border-border bg-muted/20 p-3">
+        <div className="flex-1 overflow-y-auto rounded-lg border border-border bg-muted/20 p-3">
           <MessageList
             messages={history.data ?? []}
             pendingText={send.isPending ? send.variables : null}

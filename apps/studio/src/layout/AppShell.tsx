@@ -8,10 +8,12 @@ import {
 import type { ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useOptionalAuth } from "@/auth/context";
+import { BrandMark } from "@/components/BrandMark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { HealthIndicator } from "./HealthIndicator";
+import { ThemeToggle } from "./ThemeToggle";
 
 export type DemoMode = "live" | "mock";
 
@@ -89,16 +91,27 @@ export function AppShell({ children, demoMode }: AppShellProps) {
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3">
+      <a
+        href="#main-content"
+        className="skip-link rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground shadow-lg focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+      >
+        Skip to content
+      </a>
+      <header className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card/95 px-4 py-3 backdrop-blur sm:px-6">
+        <div className="flex items-center gap-2.5">
+          <BrandMark />
           <span className="text-base font-semibold tracking-tight text-foreground">
-            ChronaMind Studio
+            ChronaMind{" "}
+            <span className="font-medium text-foreground-secondary">
+              Studio
+            </span>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <HealthIndicator />
           <ModeBadge mode={resolvedMode} />
           <UserMenu />
+          <ThemeToggle />
         </div>
       </header>
 
@@ -108,16 +121,22 @@ export function AppShell({ children, demoMode }: AppShellProps) {
             aria-label="Primary navigation"
             className="flex gap-1 overflow-x-auto p-2 md:flex-col md:p-3"
           >
+            <span
+              aria-hidden="true"
+              className="hidden w-full px-3 pb-1 text-xs font-medium tracking-wider text-foreground-muted uppercase md:block"
+            >
+              Navigate
+            </span>
             {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={to}
                 className={({ isActive }) =>
                   cn(
-                    "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                    "relative flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                     isActive
-                      ? "bg-primary text-primary-foreground"
-                      : "text-foreground/80 hover:bg-accent hover:text-accent-foreground",
+                      ? "bg-surface-2 text-foreground md:before:absolute md:before:-left-3 md:before:top-1/2 md:before:h-5 md:before:w-[3px] md:before:-translate-y-1/2 md:before:rounded-r-full md:before:bg-primary"
+                      : "text-foreground-secondary hover:bg-surface-2 hover:text-foreground",
                   )
                 }
               >
@@ -128,7 +147,7 @@ export function AppShell({ children, demoMode }: AppShellProps) {
           </nav>
         </aside>
 
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
+        <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6">
           {children ?? <Outlet />}
         </main>
       </div>

@@ -60,6 +60,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("presents the explorer with a page header like the other screens", () => {
+  stubApi({
+    "GET /api/v1/memory/health": json(200, { engine: "up" }),
+    "GET /api/v1/memory/": json(200, { ...empty }),
+  });
+  openExplorer();
+  const heading = screen.getByRole("heading", { name: "Memory Explorer" });
+  expect(heading.className).toContain("tracking-tight");
+  expect(
+    screen.getByText("What the engine holds about you, grouped by category."),
+  ).toBeInTheDocument();
+});
+
 it("waits 300 ms for a valid search and keeps the selected tab and search around the drawer", async () => {
   const { calls } = stubApi({
     "GET /api/v1/memory/health": json(200, { engine: "up" }),
