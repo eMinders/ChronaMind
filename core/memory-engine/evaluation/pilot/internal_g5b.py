@@ -211,7 +211,11 @@ def partial(root):
     conditions = ["F4", "UM4", "diversity", "UM10/P-5/P-0", "UM10/P-10/P-5"]
     conditions.extend(f"UM8/{noise}/{arm}" for noise in NOISE for arm in ("P-10", "X-nosticky"))
     result: dict[str, Any] = dict(
-        status="inconclusive", valid_cells=0, cells=[], external_confirmation=None, conditions=dict.fromkeys(conditions)
+        status="inconclusive",
+        valid_cells=0,
+        cells=[],
+        external_confirmation=None,
+        conditions=dict.fromkeys(conditions),
     )
     for i in range(8):
         for noise in NOISE:
