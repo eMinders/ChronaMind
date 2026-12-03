@@ -1,0 +1,95 @@
+"""Synthetic feedback language v1. Authored wire responses are provider doubles, never model predictions."""
+
+import json
+
+import httpx
+import pytest
+
+from chronamind_cognition.facets import propose_facet
+from custom_memory_engine.api.facet_predicate import read_observation
+from custom_memory_engine.integrations.openai_compatible import ChatClient, OpenAiCompatibleExtractor, parse_extraction
+from custom_memory_engine.semantic.contracts import ExtractionRequest
+
+WHEN = "2026-03-10T09:00:00+00:00"
+SCOPE = "/u/alice/"
+USUAL = "I normally want bullet points in my reviews"
+TODAY = "today please use paragraphs for the board packet"
+MIXED = f"{USUAL}, but {TODAY}."
+CHANGE = "From now on, write my reviews in paragraphs."
+MAYBE = "Maybe paragraphs would read better? I'm still deciding."
+
+
+def proposal(quote: str, scope: str, **overrides: object) -> dict[str, object]:
+    return {
+        "kind": "claim",
+        "content": "A model paraphrase that must never become the preference.",
+        "quote": quote,
+        "um_facet": "preference",
+        "semantic_slot": "feedback_format",
+        "cardinality": "single",
+        "assertion_mode": "asserted",
+        "preference_scope": scope,
+        **overrides,
+    }
+
+
+async def extract(turn: str, claims: list[dict[str, object]]):
+    def reply(request: httpx.Request) -> httpx.Response:
+        prompt = json.loads(request.content)["messages"]
+        assert turn in prompt[-1]["content"] and WHEN in prompt[-1]["content"]
+        text = json.dumps({"claims": claims})
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    client = ChatClient(
+        base_url="http://double", api_key="fixture", model="synthetic", transport=httpx.MockTransport(reply)
+    )
+    try:
+        return await OpenAiCompatibleExtractor(client).extract(ExtractionRequest(turn, WHEN))
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("turn", "replies", "expected"),
+    [
+        (MIXED, [proposal(USUAL, "current_default"), proposal(TODAY, "exception")], [USUAL]),
+        (CHANGE, [proposal(CHANGE, "current_default")], [CHANGE]),
+        (TODAY, [proposal(TODAY, "exception")], []),
+        (MAYBE, [proposal(MAYBE, "unresolved", assertion_mode="hedged")], []),
+        (MIXED, [proposal(USUAL, "current_default"), proposal(TODAY, "current_default")], []),
+        (MIXED, [proposal(TODAY, "current_default"), proposal(USUAL, "current_default")], []),
+        (MIXED, [proposal(USUAL, "current_default"), proposal(USUAL, "exception")], []),
+        (MIXED, [proposal(USUAL, "current_default"), proposal("tomorrow in the office", "exception")], []),
+        (CHANGE, [proposal("I always want bullet points.", "current_default")], []),
+        (CHANGE, [proposal(CHANGE, "current_default", assertion_mode="probably")], []),
+        (CHANGE, [proposal(CHANGE, "current_default", temporal={"valid_until": "2026-03-11T00:00:00Z"})], []),
+    ],
+)
+async def test_wire_double_routes_grounded_defaults_only(turn, replies, expected) -> None:
+    result = await extract(turn, replies)
+    assert [item.content for item in result.claims] == expected
+    assert all(item.content == item.verbatim_quote for item in result.claims)
+
+
+async def test_mixed_fact_and_default_with_entity_survive_and_legacy_claims_still_parse() -> None:
+    default = "From now on I want paragraphs for Acme reviews."
+    other: dict[str, object] = {"content": "The speaker works at Acme.", "quote": "I work at Acme."}
+    turn = f"{other['quote']} {default}"
+    result = await extract(turn, [other, proposal(default, "current_default", entities=[{"mention": "Acme"}])])
+    assert [item.content for item in result.claims] == [other["content"], default]
+    assert result.claims[1].entities[0].label == "Acme"
+    legacy = parse_extraction(
+        {"claims": [{**other, "semantic_slot": "feedback_format"}]}, version="v1", fallback_language=None
+    )
+    assert legacy.claims[0].content == other["content"]
+
+
+def test_identical_choices_alone_cannot_identify_exception_or_default_change() -> None:
+    observations = []
+    for i, choice in enumerate(("bullets", "bullets", "bullets", "bullets", "prose")):
+        item = read_observation(str(i), SCOPE, f"I chose {choice} for feedback.")
+        assert item is not None
+        observations.append(item)
+    result = propose_facet(observations, scope=SCOPE, slot="feedback_format")
+    assert result is not None and result.predicate.value == "bullets"
+    assert result.ledger == {"support": 4, "counter": 1, "undetermined": 0, "opportunity": 5}

@@ -42,8 +42,11 @@ from custom_memory_engine.integrations.wire import (
     retryable,
 )
 from custom_memory_engine.semantic.contracts import (
+    ASSERTION_MODES,
     RELATIONS,
     AdjudicatedRelation,
+    AssertionMode,
+    ContractError,
     EntityMention,
     ExtractedClaim,
     ExtractionRequest,
@@ -193,7 +196,7 @@ EXTRACTION_SYSTEM = """You extract durable claims about the user from one turn o
 Return JSON only, no prose. Shape: {"claims": [...], "language": "<BCP-47 code>"}
 
 Each claim has exactly these fields: {"content", "quote", "kind", "entities", "semantic_slot", "cardinality",
-"confidence", "temporal", "um_facet"}.
+"subject_mention", "confidence", "temporal", "um_facet", "assertion_mode", "preference_scope"}.
 
 THE QUOTE RULE, which is checked by a machine and cannot be argued with:
 - "quote" MUST be copied character for character from the TURN text. Not reworded, not reordered, not translated,
@@ -222,6 +225,13 @@ Other rules:
 - "temporal": {"valid_from": ISO-8601|null, "valid_until": ISO-8601|null, "basis": "explicit"|"inferred"} or null.
   Resolve relative expressions ("last spring", "next month") against the turn timestamp given in the request.
 - "um_facet": one of preference, goal, constraint, context, decision_pattern, meta_preference, or null.
+- "assertion_mode": asserted, hedged, hypothetical, planned, quoted, third_party, or joking.
+- For a preference about feedback format use semantic_slot="feedback_format" and set "preference_scope" to
+  "current_default" only for an explicit ongoing choice effective now.
+  Copy each complete preference clause with its qualifications. Emit separate clauses for a usual default and
+  an exception. Use "exception" for time-limited choices and "unresolved" for unclear or conflicting choices.
+  Leave observed actions in their episode. A current default about the speaker has cardinality=single.
+  For every other slot set preference_scope to null.
 - Extract only what the USER's own words support. Never extract from the assistant's text.
 """
 
@@ -249,11 +259,14 @@ class OpenAiCompatibleExtractor:
 
     def __init__(self, client: ModelClient, *, version: str | None = None) -> None:
         self.client = client
-        self.version = version or f"{client.model}/extract-v1"
+        self.version = version or f"{client.model}/extract-v2"
 
     async def extract(self, request: ExtractionRequest) -> ExtractionResult:
         try:
             document = await self.client.complete_json(extraction_messages(request))
+            return parse_extraction(
+                document, version=self.version, fallback_language=request.language, source=request.text
+            )
         except ModelError as error:
             logger.warning("extraction_model_failed", model=self.client.model, code=error.code)
             return ExtractionResult(
@@ -262,10 +275,11 @@ class OpenAiCompatibleExtractor:
                 extractor_version=self.version,
                 diagnostics={"model_error": error.code},
             )
-        return parse_extraction(document, version=self.version, fallback_language=request.language)
 
 
-def parse_extraction(document: Any, *, version: str, fallback_language: str | None) -> ExtractionResult:
+def parse_extraction(
+    document: Any, *, version: str, fallback_language: str | None, source: str | None = None
+) -> ExtractionResult:
     """Turn a model's JSON into typed claims, dropping what cannot be grounded."""
     if not isinstance(document, Mapping):
         raise ModelError("model_output_not_an_object")
@@ -274,8 +288,26 @@ def parse_extraction(document: Any, *, version: str, fallback_language: str | No
         raise ModelError("model_output_missing_claims")
     claims: list[ExtractedClaim] = []
     dropped = 0
+    # An ambiguous or second default for the same slot blocks promotion, in either proposal order.
+    format_proposals = [raw for raw in raw_claims if _format_proposal(raw)]
+    defaults = [raw for raw in format_proposals if raw.get("preference_scope") != "exception"]
+    sole_default = len(defaults) == 1
+    if sole_default and source is not None and len(format_proposals) > 1:
+        default_quote = defaults[0].get("quote")
+        if isinstance(default_quote, str) and default_quote and source.count(default_quote) == 1:
+            before, _, after = source.partition(default_quote)
+            exceptions = (raw.get("quote") for raw in format_proposals if raw is not defaults[0])
+            sole_default = all(
+                isinstance(q, str) and bool(q.strip()) and source.count(q) == 1 and (q in before or q in after)
+                for q in exceptions
+            )
+        else:
+            sole_default = False
     for raw in raw_claims:
-        claim = _claim(raw)
+        try:
+            claim = _claim(raw, source=source, sole_default=sole_default)
+        except ContractError:
+            claim = None
         if claim is None:
             dropped += 1
             continue
@@ -289,20 +321,73 @@ def parse_extraction(document: Any, *, version: str, fallback_language: str | No
     )
 
 
-def _claim(raw: Any) -> ExtractedClaim | None:
+def _format_proposal(raw: Any) -> bool:
+    if not isinstance(raw, Mapping):
+        return False
+    slot = raw.get("semantic_slot")
+    return (isinstance(slot, str) and slot.strip().lower() == "feedback_format") or raw.get(
+        "preference_scope"
+    ) is not None
+
+
+def _claim(raw: Any, *, source: str | None, sole_default: bool) -> ExtractedClaim | None:
     if not isinstance(raw, Mapping):
         return None
     content, quote = raw.get("content"), raw.get("quote")
     if not isinstance(content, str) or not content.strip() or not isinstance(quote, str) or not quote.strip():
         return None
+    mode = raw.get("assertion_mode", "asserted")
+    if not isinstance(mode, str) or mode not in ASSERTION_MODES:
+        return None
+    slot = raw.get("semantic_slot")
+    if _format_proposal(raw) and (source is not None or "preference_scope" in raw):
+        # Other readings keep the dated episode. Competing proposals cannot win by array order.
+        if (
+            raw.get("um_facet") != "preference"
+            or raw.get("preference_scope") != "current_default"
+            or not sole_default
+            or raw.get("assertion_mode") != "asserted"
+            or source is None
+            or quote not in source
+            or len(quote) > 4000
+            or raw.get("kind") != "claim"
+            or raw.get("cardinality") != "single"
+            or slot != "feedback_format"
+            or raw.get("subject_mention") is not None
+            or not isinstance(raw.get("entities", []), list)
+            or any(
+                not isinstance(item, Mapping)
+                or not isinstance(item.get("mention"), str)
+                or item["mention"] not in quote
+                for item in raw.get("entities", [])
+            )
+        ):
+            return None
+        bounds = raw.get("temporal")
+        if bounds is not None and (
+            not isinstance(bounds, Mapping)
+            or bounds.get("valid_until") is not None
+            or (
+                bounds.get("valid_from") is not None
+                and (
+                    not isinstance(bounds["valid_from"], str)
+                    or not bounds["valid_from"]
+                    or bounds["valid_from"] not in quote
+                )
+            )
+        ):
+            return None
+        content = quote
     kind = raw.get("kind")
     if kind not in ("claim", "procedure"):
         kind = "claim"  # an abstraction comes from `infer`, an episode from `ingest_episode`
-    slot = raw.get("semantic_slot")
     cardinality = raw.get("cardinality")
     confidence = raw.get("confidence")
     entities: list[EntityMention] = []
-    for item in raw.get("entities") or []:
+    raw_entities = raw.get("entities") or []
+    if not isinstance(raw_entities, list):
+        return None
+    for item in raw_entities:
         if not isinstance(item, Mapping):
             continue
         mention, entity_type = item.get("mention"), item.get("type")
@@ -329,7 +414,7 @@ def _claim(raw: Any) -> ExtractedClaim | None:
         subject_mention=_subject(raw.get("subject_mention")),
         temporal=_temporal(raw.get("temporal")),
         um_facet=cast(UmFacet | None, facet if isinstance(facet, str) and facet in UM_FACETS else None),
-        assertion_mode="asserted",
+        assertion_mode=cast(AssertionMode, mode),
     )
 
 
