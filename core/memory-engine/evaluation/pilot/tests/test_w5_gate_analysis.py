@@ -2,6 +2,7 @@
 
 import pytest
 
+from evaluation.pilot.w5_design_rehearsal import far_limit
 from evaluation.pilot.w5_gate_analysis import (
     ARMS,
     NOISE,
@@ -65,6 +66,13 @@ def test_g5_all_joint_statuses_and_cp_bounds():
     assert r["candidate_far"]["incidence"] == 1 / 512
     assert r["decision"]["status"] == "adverse"
     assert "refutation_2" in r["decision"]["adverse"]
+
+
+def test_iid_design_sensitivities_at_the_candidate_far_ceiling():
+    assert far_limit(0, 512, 512) == pytest.approx(0.034382, abs=1e-6)
+    assert far_limit(1, 512, 512) == pytest.approx(0.050016, abs=1e-6)
+    assert far_limit(0, 410, 512) == pytest.approx(0.044966, abs=1e-6)
+    assert far_limit(0, 1024, 1024) == pytest.approx(0.017154, abs=1e-6)
 
 
 def test_g5_no_admissions_and_invalid_grid():
