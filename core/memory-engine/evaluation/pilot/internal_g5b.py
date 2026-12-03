@@ -14,12 +14,13 @@ from typing import Any
 from custom_memory_engine.api.runtime import DbTargets
 from evaluation.harness.config import canonical_json
 from evaluation.pilot.custody import PartitionBinding
+from evaluation.pilot.semantic_adapters import Trace, score_user_trace
 from evaluation.pilot.w5_execution_evidence import ExecutionAudit
 from evaluation.pilot.w5_execution_observer import _build_u_arm
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
 from evaluation.pilot.w5_prospective_generator import generate_u_edition
 from evaluation.pilot.w5_publisher import PublisherConfig, _reserve_observer_trace_dir, execute, slot_id
-from evaluation.pilot.w5_sealed_scorer import _score
+from evaluation.pilot.w5_sealed_scorer import ULabels, _score
 from evaluation.pilot.w5_user_publisher import PublicUsers
 from tests.integration.schema import engine_database
 from tests.integration.test_api_wiring_lifecycle_db import caller, world
@@ -53,8 +54,12 @@ def generate(root):
 
 
 async def publish(root):
-    public = PublicUsers.model_validate_json((root / "public.json").read_bytes())
-    package = digest((root / "manifest.json").read_bytes())
+    public_raw = (root / "public.json").read_bytes()
+    manifest_raw = (root / "manifest.json").read_bytes()
+    if digest(public_raw) != json.loads(manifest_raw)["public_sha256"]:
+        raise ValueError("public_partition_digest_mismatch")
+    public = PublicUsers.model_validate_json(public_raw)
+    package = digest(manifest_raw)
     roster = tuple(f"u{i:03d}" for i in range(8))
     assert {(c.cluster, c.noise) for c in public.conditions} == {(u, n) for u in roster for n in NOISE}
     assert len(public.conditions) == 24
@@ -201,10 +206,75 @@ def score(root):
     print(report["decision"], flush=True)
 
 
+def partial(root):
+    """After a stopped publisher, keep every planned status and score committed cells descriptively."""
+    conditions = ["F4", "UM4", "diversity", "UM10/P-5/P-0", "UM10/P-10/P-5"]
+    conditions.extend(f"UM8/{noise}/{arm}" for noise in NOISE for arm in ("P-10", "X-nosticky"))
+    result: dict[str, Any] = dict(
+        status="inconclusive", valid_cells=0, cells=[], external_confirmation=None, conditions=dict.fromkeys(conditions)
+    )
+    for i in range(8):
+        for noise in NOISE:
+            for arm in ARMS:
+                user = f"u{i:03d}"
+                path = root / "cells" / f"{user}-{noise}-{arm}.json"
+                cell = (
+                    json.loads(path.read_bytes())
+                    if path.exists()
+                    else dict(user=user, noise=noise, arm=arm, status="unattempted")
+                )
+                result["cells"].append(cell)
+    try:
+        if any(c["status"] == "predicted" for c in result["cells"]):
+            if not (root / "commitment.json").exists():
+                commit(root)
+            raw = gzip.decompress((root / "predictions.json.gz").read_bytes())
+            if digest(raw) != json.loads((root / "commitment.json").read_bytes())["sha256"]:
+                raise ValueError("prediction_digest_mismatch")
+            sealed = (root / "sealed.json").read_bytes()
+            if digest(sealed) != json.loads((root / "manifest.json").read_bytes())["sealed_sha256"]:
+                raise ValueError("sealed_digest_mismatch")
+            labels = ULabels.model_validate_json(sealed)
+            gold = {(g.user_id, g.noise): g for g in labels.conditions}
+            grid = {r["id"]: r["decision"] for r in json.loads(raw)}
+            for cell in result["cells"]:
+                if cell["status"] != "predicted":
+                    continue
+                user, noise, arm = (cell[k] for k in ("user", "noise", "arm"))
+                try:
+                    rows = [grid[slot_id(EDITION, user, noise, arm, s)] for s in range(20, 88)]
+                    if digest(canonical_json(rows)) != cell["prediction_sha256"]:
+                        raise ValueError("cell_digest_mismatch")
+                    fields = {
+                        kind: [dict(time=20 + i, **rows[i]) for i in range(offset, 60, 3)]
+                        for offset, kind in enumerate(("choices", "recommendations", "support"))
+                    }
+                    trace = Trace.model_validate_json(
+                        canonical_json(
+                            dict(
+                                user_id=user,
+                                noise=noise,
+                                arm=arm,
+                                **fields,
+                                **rows[60],
+                                reflection_rederived=rows[61:],
+                            )
+                        )
+                    )
+                    counts, metrics = score_user_trace(trace, gold[user, noise])
+                    cell.update(counts=counts.model_dump(), metrics=metrics)
+                    result["valid_cells"] += 1
+                except (ValueError, TypeError, KeyError) as exc:
+                    cell["descriptive_error"] = type(exc).__name__
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        result["scoring_error"] = type(exc).__name__
+    write(root / "inconclusive.json", result)
+
+
 if __name__ == "__main__":
     command, location = sys.argv[1:]
     root = Path(location).resolve()
     if command == "publish":
         asyncio.run(publish(root))
     else:
-        {"generate": generate, "commit": commit, "score": score}[command](root)
+        {"generate": generate, "commit": commit, "score": score, "partial": partial}[command](root)

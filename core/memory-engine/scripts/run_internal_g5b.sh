@@ -3,14 +3,29 @@
 set -euo pipefail
 engine=$(cd "$(dirname "$0")/.." && pwd)
 root=$(realpath -m "${1:?supply a new results directory}")
-mkdir -m 700 "$root"
+if [[ ${2:-} != --timed ]]; then
+    mkdir -m 700 "$root"
+    frozen=$(mktemp -d)
+    trap 'if [[ -s "$frozen/container" ]]; then docker rm -fv "$(<"$frozen/container")" >/dev/null || true; fi; rm -rf "$frozen"' EXIT
+    status=0
+    timeout --kill-after=10s 4h bash "$0" "$root" --timed "$frozen" || status=$?
+    if (( status != 0 )); then
+        echo "$status" > "$root/run_exit_status.txt"
+        if [[ -f "$frozen/core/memory-engine/evaluation/pilot/internal_g5b.py" ]]; then
+            cd "$frozen/core/memory-engine"
+        else
+            cd "$engine"
+        fi
+        PYTHONPATH="$PWD/src:$PWD" "$engine/.venv/bin/python" -m evaluation.pilot.internal_g5b partial "$root"
+    fi
+    exit "$status"
+fi
 rev=977686195934e3f94f7e093e6c1f1004890c0a7e
-frozen=$(mktemp -d)
+frozen=$3
 image=pgvector/pgvector:0.8.7-pg16-bookworm
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
-container=$(docker run --pull=never --rm -d -e POSTGRES_PASSWORD -e POSTGRES_USER=cme_test -e POSTGRES_DB=cme_compatibility -p 127.0.0.1::5432 "$image")
-trap 'docker rm -fv "$container" >/dev/null; rm -rf "$frozen"' EXIT
+container=$(docker run --cidfile="$frozen/container" --pull=never --rm -d -e POSTGRES_PASSWORD -e POSTGRES_USER=cme_test -e POSTGRES_DB=cme_compatibility -p 127.0.0.1::5432 "$image")
 until docker exec "$container" pg_isready -q -U cme_test -d cme_compatibility; do sleep 1; done
 port=$(docker port "$container" 5432/tcp)
 export CME_TEST_DATABASE_URL="postgresql://cme_test:${POSTGRES_PASSWORD}@127.0.0.1:${port##*:}/cme_compatibility"
