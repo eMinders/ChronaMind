@@ -125,4 +125,12 @@ describe("AppShell", () => {
     const caption = within(nav).getByText("Navigate");
     expect(caption).toHaveAttribute("aria-hidden", "true");
   });
+
+  it("offers a skip link that jumps to the main content", () => {
+    renderShell();
+    const skip = screen.getByRole("link", { name: "Skip to content" });
+    expect(skip).toHaveAttribute("href", "#main-content");
+    const main = document.getElementById("main-content");
+    expect(main?.tagName).toBe("MAIN");
+  });
 });

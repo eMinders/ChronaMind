@@ -31,7 +31,7 @@ export function MessageList({ messages, pendingText }: MessageListProps) {
         <>
           <Bubble role="user" content={pendingText} />
           <li
-            className="self-start animate-pulse text-sm text-muted-foreground"
+            className="self-start motion-safe:animate-pulse text-sm text-muted-foreground"
             role="status"
           >
             The assistant is thinking…

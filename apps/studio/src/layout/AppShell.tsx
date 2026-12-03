@@ -91,6 +91,12 @@ export function AppShell({ children, demoMode }: AppShellProps) {
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <a
+        href="#main-content"
+        className="skip-link rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground shadow-lg focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+      >
+        Skip to content
+      </a>
       <header className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card/95 px-4 py-3 backdrop-blur sm:px-6">
         <div className="flex items-center gap-2.5">
           <BrandMark />
@@ -141,7 +147,7 @@ export function AppShell({ children, demoMode }: AppShellProps) {
           </nav>
         </aside>
 
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
+        <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6">
           {children ?? <Outlet />}
         </main>
       </div>
