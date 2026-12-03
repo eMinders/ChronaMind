@@ -177,7 +177,8 @@ async def run_condition_arm(
     keys = {v: k for k, v in ids.items()}
     rows: list[object] = []
     snapshots = []
-    sources = []
+    sources: list[str] = []
+    context2_history: list[tuple[str, str | None]] = []
     latest = None
     used = 0
     for i, event in enumerate(case.turns):
@@ -223,18 +224,37 @@ async def run_condition_arm(
                     {"precedents": precedents or None, "personalized": bool(precedents)},
                 )
             )
-        sources.append(await ingest(engine, user, event.turn()))
+        ingested_id = await ingest(engine, user, event.turn())
+        sources.append(ingested_id)
+        parsed = read_observation(event.key, user.write_scope, event.text)
+        context2_history.append((ingested_id, parsed.value if parsed and parsed.slot == "context_2" else None))
         observe(event)
         if model and 19 <= i < 39:
-            receipt = await infer_facet(
-                engine,
-                agent,
-                scope=user.write_scope,
-                slot="context_2",
-                source_ids=sources[-5:],
-                method=methods["form"],
-            )
-            latest = receipt.id if isinstance(receipt, Receipt) else None
+            # Contradiction-aware adaptation: abstain immediately when the latest public
+            # observation disagrees with its predecessor, and re-infer once >= 2 consecutive
+            # observations confirm the current regime (never borrowing pre-change support).
+            window = context2_history[-5:]
+            tail_value = window[-1][1] if window else None
+            streak_ids: list[str] = []
+            if tail_value is not None:
+                for src_id, val in reversed(window):
+                    if val == tail_value:
+                        streak_ids.append(src_id)
+                    else:
+                        break
+                streak_ids.reverse()
+            if len(streak_ids) < 2:
+                latest = None
+            else:
+                receipt = await infer_facet(
+                    engine,
+                    agent,
+                    scope=user.write_scope,
+                    slot="context_2",
+                    source_ids=streak_ids,
+                    method=methods["form"],
+                )
+                latest = receipt.id if isinstance(receipt, Receipt) else None
     correction = await probe(engine, user, agent, methods["probe"], sources[-5:], queue) if model else None
     if correction is not None:
         queue.with_suffix(".correction.json").write_text(

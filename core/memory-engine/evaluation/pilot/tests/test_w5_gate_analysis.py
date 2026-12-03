@@ -10,6 +10,7 @@ from evaluation.pilot.w5_gate_analysis import (
     UArmRecord,
     analyze_g5,
     analyze_g5b,
+    stratified_far_limit,
 )
 
 
@@ -183,3 +184,39 @@ def test_um10_requires_both_exposure_and_utility_gain():
     assert report["decision"]["conditions"]["F4"]
     assert report["UM10"]["P-5/P-0"]["mean_exposure_gain"] == 0
     assert report["UM10"]["P-10/P-5"]["utility"]["interval"]["low"] == 0
+
+
+def test_stratified_far_limit_bounds_fixed_quota_designs_and_analyze_g5_keeps_non_iid_inconclusive():
+    # Historical fixed-quota shape: 8 equal-weight strata x 48 scenarios, 0/48 affected, 48/48 admitting.
+    inc_upper, ratio_upper = stratified_far_limit([(0, 48, 48)] * 8)
+    assert inc_upper is not None and ratio_upper is not None
+    assert inc_upper == pytest.approx(0.1130, abs=0.002)
+    assert ratio_upper == pytest.approx(0.5757, abs=0.002)
+    assert ratio_upper > 0.05
+
+    # General Bonferroni-weighted stratified design requires >= 528 per stratum (4,224 total) for <= 0.05.
+    _, large_ratio = stratified_far_limit([(0, 528, 528)] * 8)
+    assert large_ratio is not None and large_ratio <= 0.05
+    _, below_threshold = stratified_far_limit([(0, 520, 520)] * 8)
+    assert below_threshold is not None and below_threshold > 0.05
+
+    # analyze_g5 with iid_scenarios=False leaves IID ratio_upper None (inconclusive)
+    # while attaching stratified diagnostics.
+    rows = [
+        scenario(i).model_copy(update={"register_id": f"r{i % 4}", "noise": "clean" if i % 8 < 4 else "noisy"})
+        for i in range(384)
+    ]
+    report = analyze_g5([str(i) for i in range(384)], rows, iid_scenarios=False, sign_exchangeable=True)
+    assert report["candidate_far"]["ratio_upper"] is None
+    assert report["candidate_far"]["incidence_upper"] is None
+    assert report["decision"]["status"] == "inconclusive"
+    assert "candidate_far" in report["decision"]["undefined"]
+    strat = report["candidate_far"]["stratified_bonferroni"]
+    assert strat["strata"] == 8 and strat["ratio_upper"] == pytest.approx(0.5757, abs=0.002)
+
+    with pytest.raises(ValueError, match="empty_strata_counts"):
+        stratified_far_limit([])
+    with pytest.raises(ValueError, match="stratum_weights_must_sum_to_one"):
+        stratified_far_limit([(0, 10, 10), (0, 10, 10)], weights=[0.2, 0.2])
+    with pytest.raises(ValueError, match="invalid_stratum_counts"):
+        stratified_far_limit([(5, 4, 10)])

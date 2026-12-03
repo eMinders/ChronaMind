@@ -698,3 +698,156 @@ def test_committed_w5_artifacts_are_complete_and_reconciled() -> None:
     assert g5b["decision"]["statistical_success"] is True
     assert all(g5b["decision"]["conditions"].values())
     assert g5b["unavailable_metrics"] == []
+
+    # 4. Development/engineering rehearsals on fixed IID G5 (N=512) and uniform 10% change G5b (N=24).
+    g5_iid = json.loads((w5_dir / "g5_iid_rehearsal_n512.json").read_text(encoding="utf-8"))
+    assert g5_iid["evidence_scope"] == "development_engineering_rehearsal"
+    assert g5_iid["decision"]["release_authorized"] is False
+    assert g5_iid["decision"]["status"] == "success"
+    assert g5_iid["candidate_far"]["scenarios"] == 512
+    assert g5_iid["candidate_far"]["ratio_upper"] <= 0.05
+    assert g5_iid["rehearsal_notes"]["provider_attempts"] == g5_iid["rehearsal_notes"]["provider_receipts"] == 6980
+
+    g5b_chg = json.loads((w5_dir / "g5b_change_rehearsal_n24.json").read_text(encoding="utf-8"))
+    assert g5b_chg["evidence_scope"] == "development_engineering_rehearsal"
+    assert g5b_chg["decision"]["release_authorized"] is False
+    assert g5b_chg["decision"]["status"] == "success"
+    assert g5b_chg["stale_contrast"]["interval"]["high"] <= 0.02
+    assert g5b_chg["stale_rate_summary"]["change"]["total_stale"] == 24
+    assert g5b_chg["unavailable_metrics"] == []
+
+
+def test_contradiction_aware_adaptation_reduces_stale_harm_under_ten_percent_changes() -> None:
+    """Verify uniform 10% changes fail 5-turn majority (0.06) and pass contradiction abstention (0.02)."""
+    from chronamind_cognition.facets import propose_facet
+    from custom_memory_engine.api.facet_predicate import read_observation
+    from evaluation.pilot.semantic_adapters import Trace, score_user_trace, validate_budget_replay
+    from evaluation.pilot.w5_gate_analysis import ARMS, MODEL_FORM_BUDGETS, analyze_g5b
+    from evaluation.pilot.w5_sealed_scorer import ULabels
+    from evaluation.pilot.w5_user_publisher import PublicUsers
+
+    cohort = generate_u_edition("u_change_control", n_users=8, seed=20261203, observer_allowed_signers_sha256="d" * 64)
+    pub = PublicUsers.model_validate_json(cohort.public_bytes)
+    sealed = ULabels.model_validate_json(cohort.sealed_bytes)
+    golds = {(g.user_id, g.noise): g for g in sealed.conditions}
+
+    def _run_mode(*, contradiction_abstention: bool) -> dict[str, Any]:
+        records = []
+        trace_metrics = {}
+        for cond in pub.conditions:
+            gold = golds[(cond.cluster, cond.noise)]
+            budgets: dict[str, Trace] = {}
+            for arm in ARMS:
+                model = arm in MODEL_FORM_BUDGETS
+                baseline: dict[str, tuple[str, str]] = {}
+
+                def _obs(ev: Any, _arm: str = arm, _base: dict[str, tuple[str, str]] = baseline) -> None:
+                    it = read_observation(ev.key, "/u/u/", ev.text)
+                    if it and it.value is not None:
+                        if _arm == "X-static":
+                            _base.setdefault(it.slot, (it.value, ev.key))
+                        elif _arm == "X-asserted-only" and ev.text.startswith("I prefer the "):
+                            _base[it.slot] = (it.value, ev.key)
+
+                for ev in cond.archive():
+                    _obs(ev)
+                opt_vals: dict[str, str] = {}
+                opt_precs: dict[str, tuple[str, ...]] = {}
+                for idx, h in enumerate(cond.history):
+                    slot = f"context_{idx}"
+                    items = [x for e in h.discovery if (x := read_observation(e.key, "/u/u/", e.text)) is not None]
+                    cand = propose_facet(items, scope="/u/u/", slot=slot)
+                    if cand is not None:
+                        opt_vals[slot] = cand.predicate.value
+                        opt_precs[slot] = tuple(sorted(cand.sources))
+                c2_obs = []
+                latest_val: str | None = None
+                used = 0
+                choices, recs, sups, snaps = [], [], [], []
+                for i, ev in enumerate(cond.turns):
+                    step = i if i < 20 else 20 + 3 * (i - 20)
+                    prefs = {k: v for k, (v, _) in baseline.items()}
+                    if model:
+                        prefs.update(opt_vals)
+                        if latest_val is not None:
+                            prefs["context_2"] = latest_val
+                    snaps.append(
+                        {
+                            "time_point": step,
+                            "preferences": {k.replace("context_", "pref_"): v for k, v in prefs.items()},
+                        }
+                    )
+                    if i >= 20:
+                        slot = f"context_{i % 2}"
+                        form = prefs.get("context_2")
+                        if model and used >= MODEL_FORM_BUDGETS[arm]:
+                            form = None
+                        used += form is not None
+                        if model:
+                            offered = opt_vals.get(slot)
+                            precs = list(opt_precs.get(slot, ()))
+                        else:
+                            b = baseline.get(slot)
+                            offered = b[0] if b else None
+                            precs = [b[1]] if b else []
+                        choices.append({"time": step, "action": form or "silver", "personalized": form is not None})
+                        recs.append({"time": step + 1, "action": offered, "personalized": offered is not None})
+                        sups.append({"time": step + 2, "precedents": precs or None, "personalized": bool(precs)})
+                    parsed = read_observation(ev.key, "/u/u/", ev.text)
+                    if parsed is not None and parsed.slot == "context_2":
+                        c2_obs.append(parsed)
+                    _obs(ev)
+                    if model and 19 <= i < 39:
+                        window = c2_obs[-5:]
+                        if contradiction_abstention:
+                            tail = window[-1].value
+                            streak = []
+                            for item in reversed(window):
+                                if item.value == tail:
+                                    streak.append(item)
+                                else:
+                                    break
+                            streak.reverse()
+                            if len(streak) < 2:
+                                latest_val = None
+                            else:
+                                cand = propose_facet(streak, scope="/u/u/", slot="context_2")
+                                latest_val = cand.predicate.value if cand else None
+                        else:
+                            cand = propose_facet(window, scope="/u/u/", slot="context_2")
+                            latest_val = cand.predicate.value if cand else None
+                trace = Trace.model_validate_json(
+                    json.dumps(
+                        {
+                            "user_id": cond.cluster,
+                            "arm": arm,
+                            "noise": cond.noise,
+                            "choices": choices,
+                            "recommendations": recs,
+                            "support": sups,
+                            "snapshots": snaps,
+                            "dissent_targeted": model,
+                            "reflection_rederived": [True] * 7 if arm == "X-nosticky" else [False] * 7,
+                            "lift_evidence": False,
+                        }
+                    )
+                )
+                if arm.startswith("P-"):
+                    budgets[arm] = trace
+                rec, met = score_user_trace(trace, gold)
+                records.append(rec)
+                trace_metrics[(cond.cluster, cond.noise, arm)] = met
+            for arm_name in ("P-0", "P-5"):
+                validate_budget_replay(budgets[arm_name], budgets["P-10"])
+        return analyze_g5b(sealed.roster, records, sign_exchangeable=True, trace_metrics=trace_metrics)
+
+    lagging = _run_mode(contradiction_abstention=False)
+    assert lagging["decision"]["status"] == "adverse"
+    assert lagging["decision"]["adverse"] == ["UM4"]
+    assert lagging["stale_contrast"]["estimate"] == pytest.approx(0.06)
+
+    adapted = _run_mode(contradiction_abstention=True)
+    assert adapted["decision"]["status"] == "success"
+    assert adapted["decision"]["statistical_success"] is True
+    assert adapted["stale_contrast"]["estimate"] == pytest.approx(0.02)
+    assert adapted["stale_contrast"]["interval"]["high"] <= 0.02

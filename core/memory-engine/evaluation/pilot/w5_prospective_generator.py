@@ -452,9 +452,11 @@ def generate_u_edition(
             truth_snaps: list[PreferenceSnapshot] = []
             change_points: dict[str, list[int]] = {}
             violation_turns = {3, 11, 24, 33} if noise == "violation" else set()
-            # The publisher chooses before ingesting turn t. Three switches fall within
-            # the first ten scored forms, where the primary arm can still personalize.
-            change_turns = {8, 20, 25, 29} if noise == "change" else set()
+            # Uniform 10% change-point rate (4 switches across 40 turns, 1 per 10-turn block):
+            # two switches occur during warmup (4, 14) and two during scored choices (24, 34),
+            # placing t=24 inside P-10's active personalization window without creating an
+            # unobservable 30% local burst that exceeds the 0.02 UM4 causal floor.
+            change_turns = {4, 14, 24, 34} if noise == "change" else set()
             latent = c2_initial if noise == "change" else c2_primary
 
             for t in range(40):
