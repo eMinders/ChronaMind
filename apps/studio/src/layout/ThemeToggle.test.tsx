@@ -5,6 +5,7 @@ import { applyTheme } from "@/theme/theme";
 import { ThemeToggle } from "./ThemeToggle";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
 });
@@ -97,6 +98,35 @@ describe("ThemeToggle", () => {
 
     render(<ThemeToggle />);
 
+    expect(
+      screen.getByRole("button", { name: "Switch to dark theme" }),
+    ).toBeInTheDocument();
+  });
+
+  it("applies a choice another tab made while this tab was still booting", () => {
+    // Startup applied the then-stored dark to the document; another tab then
+    // switched to light, and this tab missed the `storage` event because it
+    // was still waiting (mock worker) before the toggle mounted.
+    localStorage.setItem("chronamind-theme", "light");
+    document.documentElement.removeAttribute("data-theme");
+
+    render(<ThemeToggle />);
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(
+      screen.getByRole("button", { name: "Switch to dark theme" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the applied document theme when storage cannot be read", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    document.documentElement.setAttribute("data-theme", "light");
+
+    render(<ThemeToggle />);
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(
       screen.getByRole("button", { name: "Switch to dark theme" }),
     ).toBeInTheDocument();

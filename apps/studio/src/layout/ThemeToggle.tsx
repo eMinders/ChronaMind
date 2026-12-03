@@ -1,9 +1,9 @@
 import { Moon, Sun } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   applyTheme,
-  documentTheme,
+  initialTheme,
   parseTheme,
   persistTheme,
   STORAGE_KEY,
@@ -12,9 +12,10 @@ import {
 
 /** Switches dark / light; the choice is applied immediately and persisted. */
 export function ThemeToggle() {
-  // Start from what the document already shows, not from storage alone:
+  // Start from the persisted choice when one exists (it can be newer than
+  // the document, which startup painted), else from the document itself:
   // storage can be blocked while the pre-paint script still applied a theme.
-  const [theme, setTheme] = useState<Theme>(documentTheme);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   const next: Theme = theme === "dark" ? "light" : "dark";
   const iconLabel = `Switch to ${next} theme`;
 
@@ -23,6 +24,14 @@ export function ThemeToggle() {
     applyTheme(next);
     persistTheme(next);
   }
+
+  // A mount that lags startup (mock mode waits on the mock worker) can miss
+  // the `storage` event for a change another tab made during that window, so
+  // re-apply the persisted choice before the first paint. Idempotent when
+  // nothing changed; blocked or empty storage leaves the document as is.
+  useLayoutEffect(() => {
+    applyTheme(initialTheme());
+  }, []);
 
   // `storage` events fire in *other* tabs only, so this is exactly the signal
   // that another tab changed the choice; keep this tab from disagreeing.

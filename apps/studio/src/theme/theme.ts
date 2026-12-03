@@ -25,6 +25,24 @@ export function readTheme(): Theme {
   }
 }
 
+/** The stored choice, or null when absent, invalid, or unreadable. */
+export function storedTheme(): Theme | null {
+  try {
+    return parseTheme(window.localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The theme the UI should start from: the persisted choice when one exists
+ * (it can be newer than the document, which startup painted), else the theme
+ * currently applied to the document.
+ */
+export function initialTheme(): Theme {
+  return storedTheme() ?? documentTheme();
+}
+
 /** The theme currently applied to the document — the source of truth for UI. */
 export function documentTheme(): Theme {
   return document.documentElement.getAttribute("data-theme") === "light"
