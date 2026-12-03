@@ -72,9 +72,8 @@ signed-in call ends the session; a 401 from the login form ("Incorrect email or 
 - **Protected pages** (`RequireAuth`): chat, memory, time travel and forget. Login, Evidence and the start page are
   public. Tests that prepare `sessionStorage` call `sessionStore.reload()` to simulate a page load.
 - **Chat** (`/chat`): the conversation on the left, the memory panel on the right. A send carries only the new message.
-  After each reply the panel refreshes every 1.5 s until the memory has changed and held still for two refreshes, or
-  for at most 15 s (`src/features/chat/memoryPolling.ts`), because the app writes memory a few seconds _after_ it
-  answers. The send time of each message is kept for Time Travel (`turnMarkers.ts`).
+  After each reply the panel refreshes every 1.5 s for up to 15 s
+  (`src/features/chat/memoryPolling.ts`), because the app writes memory a few seconds _after_ it answers. The send time of each message is kept for Time Travel (`turnMarkers.ts`).
 
 ## Memory Explorer
 

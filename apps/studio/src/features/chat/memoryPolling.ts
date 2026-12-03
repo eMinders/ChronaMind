@@ -20,9 +20,11 @@
  * the polling, and the Paris claim — already believed by the engine — never
  * appeared. The same race class was hit once before on a different shape
  * (#344: the turn lands before the fact); this removes the stop condition
- * that class instead of patching one more shape of it. The window is the
- * contract: it is short (15 s), it reopens on every reply, and a write that
- * still lands after the window closes would be invisible to any polling rule.
+ * rather than patching one more shape of it. The window is the contract, and
+ * it has a stated limit: a write that lands more than 15 s after the reply is
+ * not caught by this poll and surfaces on the next reply (which reopens the
+ * window) or on a reload. Removing that limit needs a write-complete signal
+ * from the app, which is a larger API change.
  *
  * Pure functions, so the rule is tested exactly without timers.
  */
