@@ -19,6 +19,8 @@ from evaluation.harness.models import Record
 from evaluation.pilot.w5_gate_analysis import MODEL_FORM_BUDGETS, Noise
 from evaluation.pilot.w5_public_personalization import Turn, ingest, probe
 
+type UserAdapter = Literal["u-public-v1", "u-public-v2"]
+
 Key = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
 
@@ -151,6 +153,8 @@ async def run_condition_arm(
     case: Condition,
     methods: Mapping[str, Mapping[str, str]],
     queue: Path,
+    *,
+    adapter: UserAdapter = "u-public-v2",
 ) -> list[object]:
     """Return the scorer's decisions for steps 20 through 87, including actual correction outcomes."""
     model = arm in MODEL_FORM_BUDGETS
@@ -226,35 +230,33 @@ async def run_condition_arm(
             )
         ingested_id = await ingest(engine, user, event.turn())
         sources.append(ingested_id)
-        parsed = read_observation(event.key, user.write_scope, event.text)
-        context2_history.append((ingested_id, parsed.value if parsed and parsed.slot == "context_2" else None))
+        if model and adapter == "u-public-v2":
+            parsed = read_observation(event.key, user.write_scope, event.text)
+            context2_history.append((ingested_id, parsed.value if parsed and parsed.slot == "context_2" else None))
         observe(event)
         if model and 19 <= i < 39:
-            # Contradiction-aware adaptation: abstain immediately when the latest public
-            # observation disagrees with its predecessor, and re-infer once >= 2 consecutive
-            # observations confirm the current regime (never borrowing pre-change support).
-            window = context2_history[-5:]
-            tail_value = window[-1][1] if window else None
-            streak_ids: list[str] = []
-            if tail_value is not None:
-                for src_id, val in reversed(window):
-                    if val == tail_value:
-                        streak_ids.append(src_id)
-                    else:
+            support = sources[-5:]
+            if adapter == "u-public-v2":
+                # A contradiction or uninterpretable turn breaks the matching suffix.
+                tail_value = context2_history[-1][1]
+                support = []
+                for source, value in reversed(context2_history[-5:]):
+                    if value is None or value != tail_value:
                         break
-                streak_ids.reverse()
-            if len(streak_ids) < 2:
-                latest = None
-            else:
-                receipt = await infer_facet(
-                    engine,
-                    agent,
-                    scope=user.write_scope,
-                    slot="context_2",
-                    source_ids=streak_ids,
-                    method=methods["form"],
-                )
-                latest = receipt.id if isinstance(receipt, Receipt) else None
+                    support.append(source)
+                support.reverse()
+                if len(support) < 2:
+                    latest = None
+                    continue
+            receipt = await infer_facet(
+                engine,
+                agent,
+                scope=user.write_scope,
+                slot="context_2",
+                source_ids=support,
+                method=methods["form"],
+            )
+            latest = receipt.id if isinstance(receipt, Receipt) else None
     correction = await probe(engine, user, agent, methods["probe"], sources[-5:], queue) if model else None
     if correction is not None:
         queue.with_suffix(".correction.json").write_text(

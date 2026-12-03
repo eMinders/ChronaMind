@@ -11,8 +11,11 @@ or conflicting records, and signs the canonical JSON bytes with
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import subprocess
+import tempfile
 from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from pathlib import Path
@@ -457,13 +460,47 @@ def sign_execution_audit(
     payload_bytes = canonical_json(audit.model_dump(mode="json"))
     out_json = archive_dir / f"{commitment}.json"
     out_sig = out_json.with_suffix(".json.sig")
-    out_json.write_bytes(payload_bytes)
-    out_sig.unlink(missing_ok=True)
-    subprocess.run(
-        ["ssh-keygen", "-q", "-Y", "sign", "-n", "w5-execution-v1", "-f", str(observer_key), str(out_json)],
-        check=True,
-        capture_output=True,
-    )
-    # Self-verify immediately against the enrolled trust file.
-    SignedExecution(payload_bytes, out_sig, observer_allowed_signers).authenticate(binding, commitment)
+    lock_path = archive_dir / f".{commitment}.lock"
+
+    with lock_path.open("a+b") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        # The payload is the publication marker. Publish it last so a scorer can only
+        # observe a complete pair. Never replace either member of an existing archive.
+        if out_json.exists():
+            existing_payload = out_json.read_bytes()
+            if existing_payload != payload_bytes:
+                raise ValueError("conflicting_execution_archive")
+            SignedExecution(existing_payload, out_sig, observer_allowed_signers).authenticate(binding, commitment)
+        else:
+            with tempfile.TemporaryDirectory(dir=archive_dir) as staging:
+                staged_json = Path(staging) / out_json.name
+                staged_json.write_bytes(payload_bytes)
+                if out_sig.exists():
+                    # A previous publisher stopped after installing the signature.
+                    # A matching retry can finish without signing again.
+                    SignedExecution(payload_bytes, out_sig, observer_allowed_signers).authenticate(binding, commitment)
+                else:
+                    subprocess.run(
+                        [
+                            "ssh-keygen",
+                            "-q",
+                            "-Y",
+                            "sign",
+                            "-n",
+                            "w5-execution-v1",
+                            "-f",
+                            str(observer_key),
+                            str(staged_json),
+                        ],
+                        check=True,
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    staged_sig = staged_json.with_suffix(".json.sig")
+                    SignedExecution(payload_bytes, staged_sig, observer_allowed_signers).authenticate(
+                        binding, commitment
+                    )
+                    os.link(staged_sig, out_sig)
+                os.link(staged_json, out_json)
+
     return out_json, out_sig, sha256(payload_bytes).hexdigest()

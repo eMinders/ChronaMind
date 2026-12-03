@@ -487,6 +487,7 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
         include_stale_edition: bool = False,
         omit_binding_field: bool = False,
         omit_engine_record: bool = False,
+        observer_key: Path = key,
     ) -> tuple[Path, Path]:
         trace_dir = tmp_path / f"traces-{subdir}"
         trace_dir.mkdir(parents=True, exist_ok=True)
@@ -543,7 +544,7 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
             commitment=commit,
             trace_dir=trace_dir,
             archive_dir=archive_dir,
-            observer_key=key,
+            observer_key=observer_key,
             observer_allowed_signers=observer_trust,
             engine_records=engine_records,
         )
@@ -559,6 +560,37 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
         execution=SignedExecution(ok_json.read_bytes(), ok_sig, observer_trust),
     )
     assert report["joint_admission"]["both"] == 1
+
+    # A duplicate invocation returns the verified archive without consulting a replacement key.
+    original_json = ok_json.read_bytes()
+    original_sig = ok_sig.read_bytes()
+    same_json, same_sig = _run_observer("ok", observer_key=tmp_path / "missing-observer-key")
+    assert same_json.read_bytes() == original_json
+    assert same_sig.read_bytes() == original_sig
+
+    # Conflicting observations cannot replace the audit for an existing commitment.
+    with pytest.raises(ValueError, match="conflicting_execution_archive"):
+        _run_observer("ok", accepted=False, holm_passed=False)
+    assert (ok_json.read_bytes(), ok_sig.read_bytes()) == (original_json, original_sig)
+
+    # If the writer stopped between the two installs, a retry authenticates the retained signature.
+    ok_json.unlink()
+    _run_observer("ok", observer_key=tmp_path / "missing-observer-key")
+    assert (ok_json.read_bytes(), ok_sig.read_bytes()) == (original_json, original_sig)
+
+    # A signing failure leaves a fresh archive unpublished.
+    failed_archive = tmp_path / "archive-signing-failure"
+    original_run = subprocess.run
+
+    def fail_signing(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.CalledProcessError(1, args[0])
+
+    monkeypatch.setattr(subprocess, "run", fail_signing)
+    with pytest.raises(subprocess.CalledProcessError):
+        _run_observer("signing-failure")
+    assert not (failed_archive / f"{commit}.json").exists()
+    assert not (failed_archive / f"{commit}.json.sig").exists()
+    monkeypatch.setattr(subprocess, "run", original_run)
 
     # 2. Negative control: accepted=False on a verified-tier slot emits effect="refused" and scorer rejects it.
     ref_json, ref_sig = _run_observer("refused", accepted=False, holm_passed=False)

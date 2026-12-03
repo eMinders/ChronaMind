@@ -62,7 +62,7 @@ from evaluation.pilot.w5_release_package import (
     ReleaseMetadata,
     verify_release_package,
 )
-from evaluation.pilot.w5_user_publisher import Condition, Key, PublicUsers, run_condition_arm
+from evaluation.pilot.w5_user_publisher import Condition, Key, PublicUsers, UserAdapter, run_condition_arm
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z_][a-z0-9_]{0,62}$")]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -132,7 +132,7 @@ class CommonConfig(Record):
 
 
 class PublisherConfig(CommonConfig):
-    adapter: Literal["u-public-v1"]
+    adapter: UserAdapter
     methods: Methods
     max_provider_calls: Literal[0]
 
@@ -411,6 +411,7 @@ async def execute(
             case,
             config.methods.model_dump(),
             queue_path,
+            adapter=config.adapter,
         )
         correction_path = queue_path.with_suffix(".correction.json")
         correction = json.loads(correction_path.read_text(encoding="utf-8")) if correction_path.exists() else None

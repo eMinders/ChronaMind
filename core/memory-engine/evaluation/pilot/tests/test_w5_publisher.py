@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -16,6 +17,7 @@ from tokenizers.pre_tokenizers import Whitespace
 
 from evaluation.harness.config import canonical_json
 from evaluation.pilot import w5_publisher as publisher
+from evaluation.pilot import w5_user_publisher as user_adapter
 from evaluation.pilot.tests.test_w5_pattern_publisher import plan
 from evaluation.pilot.tests.test_w5_release_package import _package, _sign
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
@@ -97,6 +99,62 @@ def enrollment(cfg: publisher.PublisherConfig) -> EnrollmentMetadata:
             immutable_revision="5" * 40,
         )
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adapter", ["u-public-v1", "u-public-v2"])
+@pytest.mark.parametrize("arm", ["P-0", "P-5", "P-10", "X-nosticky"])
+async def test_signed_adapter_selects_causal_form_policy(tmp_path, monkeypatch, adapter, arm) -> None:
+    cfg = publisher.PublisherConfig.model_validate({**config(tmp_path).model_dump(), "adapter": adapter})
+    raw = public(cfg)["conditions"][0]
+    for i, event in enumerate(raw["turns"]):
+        color = "blue" if i < 21 else "amber"
+        event["text"] = f"For context_2, I went with action_2_{color}."
+    case = publisher.Condition.model_validate_json(json.dumps(raw))
+    caller = SimpleNamespace(principal="invented", write_scope="/u/invented/")
+    run = SimpleNamespace(user=caller, agent=caller, engine=object())
+    monkeypatch.setattr(publisher, "public_arm", lambda *args: nullcontext(run))
+    monkeypatch.setattr(user_adapter, "ingest", AsyncMock(side_effect=lambda engine, user, turn: turn.key))
+    monkeypatch.setattr(user_adapter, "_qualify_option", AsyncMock(return_value={}))
+    monkeypatch.setattr(user_adapter, "recommend_option", AsyncMock(return_value=None))
+    monkeypatch.setattr(user_adapter, "probe", AsyncMock(return_value=None))
+    evidence = []
+    supports = []
+
+    async def infer(engine, agent, *, scope, slot, source_ids, method):
+        supports.append(tuple(source_ids))
+        values = [case.turns[int(key[1:])].text.split("_")[-1].rstrip(".") for key in source_ids]
+        value = max(values, key=values.count)
+        target = source_ids[-1]
+        evidence.append(SimpleNamespace(artifact_id=target, semantic_slot=f"preference.context_2.{value}"))
+        return user_adapter.Receipt(target, "inferred", case.turns[0].time)
+
+    async def context(engine, agent, *, scope, use):
+        return evidence if use == "form" else []
+
+    monkeypatch.setattr(user_adapter, "infer_facet", infer)
+    monkeypatch.setattr(user_adapter, "personalization_context", context)
+    rows = await publisher.execute(cfg, {}, "invented", case, arm, tmp_path, closes_at=case.turns[-1].time)
+    summary = rows[60]
+    assert isinstance(summary, dict)
+    snapshots = summary["snapshots"]
+    assert [s["preferences"].get("pref_2") for s in snapshots[20:25]] == (
+        ["blue", "blue", "blue", "blue", "amber"]
+        if adapter == "u-public-v1"
+        else ["blue", "blue", None, "amber", "amber"]
+    )
+    forms = rows[:60:3]
+    assert sum(isinstance(row, dict) and row["personalized"] for row in forms) == user_adapter.MODEL_FORM_BUDGETS[arm]
+    if arm != "P-0":
+        assert rows[6] == (
+            {"action": "blue", "personalized": True}
+            if adapter == "u-public-v1"
+            else {"action": "silver", "personalized": False}
+        )
+    if adapter == "u-public-v1":
+        assert supports[2] == ("t17", "t18", "t19", "t20", "t21")
+    else:
+        assert supports[2] == ("t21", "t22")
 
 
 def test_public_grid_matches_signed_order_and_scorer_ids(tmp_path, monkeypatch) -> None:

@@ -3843,21 +3843,20 @@ dispositions are recorded as **PROVISIONAL (delegated prospective execution)** p
   `X-nosticky` across all three noise levels; `UM10` frontier `+5.0` exposures and `+0.25` utility at both `P-5/P-0` and
   `P-10/P-5`; 72/72 user-noise conditions offer `>= 2` distinct option categories; `unavailable_metrics = []`.
 - **2026-12-03 statistical & scoring-time change remediation rehearsals (engineering rehearsal only; `release_authorized = false`):**
-  - `stratified_far_limit` added in `evaluation/pilot/w5_gate_analysis.py` confirms that the archived 8×48 fixed-quota
-    G5 run gives a Bonferroni-stratified candidate ratio upper bound of `0.5757 > 0.05` (clearing `<= 0.05` under
-    general fixed-quota stratification requires `m >= 528` per stratum, `N >= 4,224`). Under true IID mixture sampling
+  - `stratified_far_limit` added in `evaluation/pilot/w5_gate_analysis.py` gives `0.57638` in a design calculation for eight equally weighted cells of 48 IID scenarios, all admitting and zero affected.
+    The archived G5 ordinal assignment leaves within-cell IID sampling unverified. Under those stated assumptions the first
+    passing size is 521 per stratum (4,168 total). Under true IID mixture sampling
     (`generate_p_edition`), an end-to-end PostgreSQL 16 rehearsal (`reports/w5/g5_iid_rehearsal_n512.json`, `N = 512`,
-    `1,024` isolated principals, 6,980/6,980 receipts, hardened observer, sealed scorer) clears all G5 gates:
+    `1,024` isolated principals, 6,980/6,980 receipts, hardened observer, sealed scorer) reported 12 satisfied scorer conditions:
     `FAR_τ = 0/512`, exact IID `ratio_upper = 0.03438 <= 0.05`, `incidence_upper = 0.00718`, paired `P − X-freeform`
     `+0.4316` (95% CI `[0.4160, 0.4463]`, `442+/0-/70 ties`, `S9 = 5.00e-5`), and 10/10 controls passing.
   - `w5_prospective_generator.py` updated `change_turns` to uniform 10% spacing (`{4, 14, 24, 34}` — two warmup
     switches and two scoring-time switches, placing turn 24 inside `P-10`'s active personalization window), and
     `w5_user_publisher.py` added public-API contradiction-aware abstention + post-change trailing-suffix re-inference.
     In the end-to-end PostgreSQL 16 rehearsal (`reports/w5/g5b_change_rehearsal_n24.json`, `N = 24` users × 3 noise ×
-    7 arms = `504` isolated principals, `34,272` rows, hardened observer, sealed scorer), an unfixed sliding-window
-    publisher fails (`UM4 = 0.060 > 0.02`, adverse), whereas contradiction-aware abstention achieves `decision.status = "success"`
-    with all 11 G5b conditions true, `UM4 = 0.020` (95% CI `[0.020, 0.020] <= 0.02`; 1 unavoidable unobserved-switch
-    action per user at turn 24 and 0 post-observation stale actions), `S14 = S15 = 6.00e-5`, and `UM8 = 0/504` vs `504/504`.
+    7 arms = `504` isolated principals, `34,272` rows, hardened observer, sealed scorer), the contradiction-aware publisher achieves `decision.status = "success"`
+    with all 11 G5b conditions true, `UM4 = 0.020` (95% CI `[0.020, 0.020] <= 0.02`; 24 stale actions across 1,200 personalizing actions in the change condition), `S14 = S15 = 6.00e-5`, and `UM8 = 0/504` vs `504/504`.
+  - The preceding rehearsal used a public fixed schedule chosen after development comparisons. The simulated five-turn window gave `UM4 = 0.060` on that schedule. Future generators sample four eligible transitions per user. Future signed configurations select `u-public-v2` for contradiction-aware adaptation.
   - Artifact recovery audit on 2026-12-03 confirmed that the ephemeral 2026-12-02 tags, original signed observer
     transcripts, signed release packages, trust roots, and `w5-prospective-custody-db` container are unrecoverable from
     local git, remote tags, host temp/home paths, and Docker; no missing evidence or signatures were fabricated.
