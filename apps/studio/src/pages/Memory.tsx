@@ -95,7 +95,7 @@ function Explorer({ userKey }: { userKey: string }) {
             if (value.trim() !== term) setDebounced("");
             setInput(value);
           }}
-          className="w-full max-w-lg rounded-md border border-input bg-background px-3 py-2"
+          className="w-full max-w-lg rounded-lg border border-input bg-background px-3 py-2"
         />
         {term.length === 1 && (
           <p className="text-sm">Type at least 2 characters</p>

@@ -274,7 +274,7 @@ export function MemoryDrawer({
               maxLength={500}
               value={note}
               disabled={busy}
-              className="rounded-md border border-input bg-background p-2"
+              className="rounded-lg border border-input bg-background p-2"
               onChange={(event) => setNote(event.target.value)}
             />
             <DialogFooter>

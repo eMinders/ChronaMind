@@ -182,7 +182,7 @@ function ForgetScreen({ session }: { session: AuthSession }) {
                 autoComplete="off"
                 spellCheck={false}
                 placeholder={CONFIRM_WORD}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
               />
             </div>
 
