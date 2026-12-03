@@ -6,17 +6,48 @@
 
 export type Theme = "dark" | "light";
 
-const STORAGE_KEY = "chronamind-theme";
+export const STORAGE_KEY = "chronamind-theme";
 const DEFAULT_THEME: Theme = "dark";
+
+/** A stored value that names a theme, or null when absent or invalid. */
+export function parseTheme(value: string | null): Theme | null {
+  return value === "dark" || value === "light" ? value : null;
+}
 
 /** The stored choice, or dark when nothing (sensible) is stored. */
 export function readTheme(): Theme {
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    return stored === "dark" || stored === "light" ? stored : DEFAULT_THEME;
+    return (
+      parseTheme(window.localStorage.getItem(STORAGE_KEY)) ?? DEFAULT_THEME
+    );
   } catch {
     return DEFAULT_THEME;
   }
+}
+
+/** The stored choice, or null when absent, invalid, or unreadable. */
+export function storedTheme(): Theme | null {
+  try {
+    return parseTheme(window.localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The theme the UI should start from: the persisted choice when one exists
+ * (it can be newer than the document, which startup painted), else the theme
+ * currently applied to the document.
+ */
+export function initialTheme(): Theme {
+  return storedTheme() ?? documentTheme();
+}
+
+/** The theme currently applied to the document — the source of truth for UI. */
+export function documentTheme(): Theme {
+  return document.documentElement.getAttribute("data-theme") === "light"
+    ? "light"
+    : "dark";
 }
 
 /** Applies the theme to the document. Idempotent. */
