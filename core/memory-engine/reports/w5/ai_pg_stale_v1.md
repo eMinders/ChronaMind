@@ -11,6 +11,8 @@ At P-10, changing from u-public-v1 to u-public-v2 reduced stale personalized act
 | Change | u000 | 2/50 | 0/50 | 18/20 | 18/20 |
 | Change | u001 | 2/50 | 0/50 | 17/20 | 19/20 |
 
+**Supplementary form-only diagnostic.** The adapter change acts on form choices. Among the 10 personalized forms per trace, each change-regime user had 2/10 stale forms under v1 and 0/10 under v2. Both other regimes had 0/10 under each policy. The table retains the prespecified primary UM4 denominator of all 50 personalized actions per trace.
+
 All 12 planned executions completed. Each observed trace contained 20 forms, 20 recommendations and 20 precedent-support decisions. In every trace, 10 forms, 20 recommendations and 20 support decisions were personalized. All 12 UM4 rates were defined, with zero missing or failed cells. This was one fixed seed and two prespecified synthetic users. It supplies descriptive evidence for those timelines only. G5b remains provisional.
 
 ## Reproduction

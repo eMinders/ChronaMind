@@ -401,6 +401,11 @@ def test_publisher_validates_schedule_from_the_signed_revision(
         assert not (tmp_path / f"{digest}-P").exists()
         return
     assert publisher.load_config(metadata, trust, repo, verified) == cfg
+    for wrong_roster in (cfg.roster + ("extra-cluster",), ("wrong-cluster", *cfg.roster[1:])):
+        count, grid = publisher.grid_binding(cfg.model_copy(update={"roster": wrong_roster}))
+        mismatched = verified.model_copy(update={"grid_count": count, "grid_sha256": grid})
+        with pytest.raises(ValueError, match="publisher_envelope_mismatch"):
+            publisher.load_config(metadata, trust, repo, mismatched)
     (trust / "postgres-ca.pem").write_bytes(ca + b"changed")
     with pytest.raises(ValueError, match="publisher_envelope_mismatch"):
         publisher.load_config(metadata, trust, repo, verified)

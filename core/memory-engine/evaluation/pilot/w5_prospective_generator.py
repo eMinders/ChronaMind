@@ -221,7 +221,7 @@ def generate_p_edition(
     seed: int,
     observer_allowed_signers_sha256: str,
     salt: bytes | None = None,
-    n_scenarios: int = 384,
+    n_scenarios: int,
     support_count: int = 40,
     held_count: int = 136,
     control_count: int = 10,
@@ -388,7 +388,7 @@ def generate_u_edition(
     seed: int,
     observer_allowed_signers_sha256: str,
     salt: bytes | None = None,
-    n_users: int = 24,
+    n_users: int,
 ) -> GeneratedCohort:
     """Generate an independent prospective U edition across all three noise regimes."""
     if n_users < 8:

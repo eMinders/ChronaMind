@@ -28,4 +28,6 @@ During the follow-up review of `d498600`, the U publisher reviewer listed reposi
 
 During the first AI-led G5 sensitivity study, a delegated researcher reported that an initial repository-wide search surfaced historical benchmark excerpts. The report uses only the named invented PostgreSQL fixtures and fresh arithmetic. Treat that researcher as exposed for independent eligibility. [AI-led G5 study](../../reports/w5/ai_g5_study.md)
 
+During the preference-adaptation work after `d2c4d5c`, the generator reviewer reported that an initial repository-wide text search surfaced historical report and reference excerpts beyond the assigned source paths. The original internal G5b development launcher archived the engine tree to a temporary checkout, which copied historical benchmark paths along with the source. This is an access disclosure. The internal study used its own newly generated synthetic edition, and neither session supplies independent eligibility or custody.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.

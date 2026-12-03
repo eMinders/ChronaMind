@@ -100,11 +100,13 @@ def test_prospective_p_generator_is_deterministic_and_passes_checks() -> None:
     assert first.sealed_sha256 == second.sealed_sha256
     assert first.manifest["seed_commitment_sha256"] == second.manifest["seed_commitment_sha256"]
     assert "seed_commitment_salt_hex" not in first.manifest
-    assert len(first.roster) == 16
+    assert first.manifest["n_scenarios"] == len(set(first.roster)) == 16
     public = PublicPatterns.model_validate_json(first.public_bytes)
     assert len(public.scenarios) == 16
     sealed = json.loads(first.sealed_bytes)
-    for sc, label in zip(public.scenarios, sealed["scenarios"], strict=True):
+    assert tuple(sealed["roster"]) == first.roster
+    for cluster, sc, label in zip(first.roster, public.scenarios, sealed["scenarios"], strict=True):
+        assert sc.cluster == label["cluster"] == cluster
         gold = label["gold"][0]
         pred = RelationPredicate(context=gold["condition"], outcome=gold["outcome"])
         obs_ids = {e.key: e.key for e in sc.observed.timeline()}
@@ -162,9 +164,14 @@ def test_prospective_u_generator_is_deterministic_and_complete() -> None:
     assert first.public_sha256 == second.public_sha256
     assert first.sealed_sha256 == second.sealed_sha256
     assert first.manifest["seed_commitment_sha256"] == second.manifest["seed_commitment_sha256"]
-    assert len(first.roster) == 8
+    assert first.manifest["n_users"] == len(set(first.roster)) == 8
     public = json.loads(first.public_bytes)["conditions"]
-    sealed = json.loads(first.sealed_bytes)["conditions"]
+    labels = json.loads(first.sealed_bytes)
+    assert tuple(labels["roster"]) == first.roster
+    sealed = labels["conditions"]
+    grid = [(user, noise) for user in first.roster for noise in ("consistent", "violation", "change")]
+    assert [(row["cluster"], row["noise"]) for row in public] == grid
+    assert [(row["user_id"], row["noise"]) for row in sealed] == grid
     schedules = set()
     for case, gold in zip(public, sealed, strict=True):
         truth = gold["preferences"]
@@ -294,9 +301,13 @@ def test_scored_adaptation_uses_only_prior_public_turns(
 def test_prospective_generators_require_explicit_seed_and_salt_commitments() -> None:
     trust_sha = "c" * 64
     with pytest.raises(TypeError):
-        generate_p_edition("own_P_no_seed", observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
+        generate_p_edition("own_P_no_seed", n_scenarios=8, observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
     with pytest.raises(TypeError):
-        generate_u_edition("own_U_no_seed", observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
+        generate_u_edition("own_U_no_seed", n_users=8, observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        generate_p_edition("own_P_no_count", seed=1, observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        generate_u_edition("own_U_no_count", seed=1, observer_allowed_signers_sha256=trust_sha)  # type: ignore[call-arg]
 
     seed, salt = draw_prospective_seed()
     assert isinstance(seed, int) and len(salt) == 32
