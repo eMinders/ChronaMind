@@ -9,7 +9,9 @@ import sys
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
+from custom_memory_engine.api.runtime import DbTargets
 from evaluation.harness.config import canonical_json
 from evaluation.pilot.custody import PartitionBinding
 from evaluation.pilot.w5_execution_evidence import ExecutionAudit
@@ -70,6 +72,7 @@ async def publish(root):
     with _reserve_observer_trace_dir(package, "U") as trace:
         for user in roster:
             async with engine_database() as db, world(db) as (_, engine, schema):
+                assert isinstance(engine.resolver, DbTargets)
                 role = engine.resolver.runtime.role
                 methods = {}
                 for key in ("option", "form", "probe"):
@@ -109,7 +112,7 @@ async def publish(root):
                     async with limit:
                         principal = "w5-" + digest(canonical_json([package, case.cluster, case.noise, arm]))
                         path = cells / f"{case.cluster}-{case.noise}-{arm}.json"
-                        cell = dict(
+                        cell: dict[str, Any] = dict(
                             user=case.cluster,
                             noise=case.noise,
                             arm=arm,
