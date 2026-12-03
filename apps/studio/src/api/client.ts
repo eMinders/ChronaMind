@@ -47,6 +47,15 @@ export function setTokenSource(source: TokenSource): void {
   tokenFor = source;
 }
 
+/**
+ * The current token for a kind, or null when signed out. Exposed (rather than
+ * reading the source elsewhere) so the streaming call, which reads a body
+ * `request` cannot, sends the same token `request` would.
+ */
+export function getToken(kind: Exclude<TokenKind, "none">): string | null {
+  return tokenFor(kind);
+}
+
 /** Called by the auth provider: what to do when a signed-in request answers 401. */
 export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
@@ -73,7 +82,8 @@ function combinedSignal(timeoutMs: number, outer?: AbortSignal): AbortSignal {
   return outer ? AbortSignal.any([outer, timeout]) : timeout;
 }
 
-function errorFrom(status: number, payload: unknown): ApiError {
+/** Normalise the three error shapes (see the file header) into an `ApiError`. */
+export function errorFrom(status: number, payload: unknown): ApiError {
   const detail = (payload as { detail?: unknown } | null)?.detail;
   if (detail && typeof detail === "object" && "code" in detail) {
     const { code, detail: inner } = detail as {

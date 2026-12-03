@@ -8,7 +8,7 @@ import type { MemoryView } from "@/api/types";
 import { AppRoutes } from "@/App";
 import { AUTH_STORAGE_KEY, sessionStore } from "@/auth/sessionStore";
 import { readMarkers } from "@/features/chat/turnMarkers";
-import { json, stubApi, type StubCall } from "@/test/apiStub";
+import { json, sse, stubApi, type StubCall } from "@/test/apiStub";
 
 const SESSION = {
   email: "me@example.com",
@@ -85,16 +85,13 @@ function chatApi(
     "GET /api/v1/memory/health": json(200, { engine: "up" }),
     "GET /api/v1/chatbot/messages": json(200, { messages: HISTORY }),
     "GET /api/v1/memory/": () => json(200, memory),
-    "POST /api/v1/chatbot/chat": (call) => {
+    "POST /api/v1/chatbot/chat/stream": () => {
       memory = AFTER;
-      const sent = (call.json as { messages: { content: string }[] }).messages;
-      return json(200, {
-        messages: [
-          ...HISTORY,
-          ...sent.map((m) => ({ role: "user", content: m.content })),
-          { role: "assistant", content: "Got it, Paris." },
-        ],
-      });
+      return sse([
+        { content: "Got it, ", done: false },
+        { content: "Paris.", done: false },
+        { content: "", done: true },
+      ]);
     },
     ...overrides,
   });
@@ -132,13 +129,18 @@ describe("Chat", () => {
     );
     await user.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(await screen.findByText("Got it, Paris.")).toBeInTheDocument();
-    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat");
+    // The reply streams in, then commits; the box clears on success. Wait for
+    // that commit before asserting, so we read the stable message, not the
+    // transient streaming bubble that becomes it.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Got it, Paris.")).toBeInTheDocument();
+    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat/stream");
     expect(send?.json).toEqual({
       messages: [{ role: "user", content: "I moved to Paris last week" }],
     });
     expect(send?.headers.Authorization).toBe("Bearer session-tok");
-    expect(screen.getByLabelText("Message")).toHaveValue("");
   });
 
   it("one click on a suggestion sends it, and the send time is kept for Time Travel", async () => {
@@ -150,8 +152,11 @@ describe("Chat", () => {
       .setup()
       .click(screen.getByRole("button", { name: "انتقلت إلى باريس" }));
 
-    await screen.findByText("Got it, Paris.");
-    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Got it, Paris.")).toBeInTheDocument();
+    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat/stream");
     expect(send?.json).toEqual({
       messages: [{ role: "user", content: "انتقلت إلى باريس" }],
     });
@@ -162,7 +167,9 @@ describe("Chat", () => {
 
   it("a failed reply keeps the typed text and offers Retry", async () => {
     chatApi({
-      "POST /api/v1/chatbot/chat": json(500, { detail: "llm call timed out" }),
+      "POST /api/v1/chatbot/chat/stream": json(500, {
+        detail: "llm call timed out",
+      }),
     });
     renderChat();
     await screen.findByText("Noted, Berlin.");
@@ -184,10 +191,43 @@ describe("Chat", () => {
 
   it("a 5xx reply failure shows a plain sentence, not the server's raw text", async () => {
     chatApi({
-      "POST /api/v1/chatbot/chat": json(500, {
+      "POST /api/v1/chatbot/chat/stream": json(500, {
         detail:
           "failed to get llm response after trying all models: groq answered 429",
       }),
+    });
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Message"), "Where do I live?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(
+      await screen.findByText(
+        "The assistant couldn't answer right now. Try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/failed to get llm response/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("Where do I live?");
+  });
+
+  it("a mid-stream failure shows a plain sentence, not the raw exception", async () => {
+    // The stream starts, then the server ends it with the raw exception as the
+    // final done-chunk (there is no error marker; issue #380). That raw text
+    // must never reach the user.
+    chatApi({
+      "POST /api/v1/chatbot/chat/stream": sse([
+        { content: "Let me check that ", done: false },
+        {
+          content:
+            "failed to get llm response after trying all models: groq answered 429",
+          done: true,
+        },
+      ]),
     });
     renderChat();
     await screen.findByText("Noted, Berlin.");
@@ -216,7 +256,7 @@ describe("Chat", () => {
     "a bare %i on send still says the server can't be reached, not an assistant sentence",
     async (status, body) => {
       chatApi({
-        "POST /api/v1/chatbot/chat": json(status, body),
+        "POST /api/v1/chatbot/chat/stream": json(status, body),
       });
       renderChat();
       await screen.findByText("Noted, Berlin.");
@@ -266,7 +306,9 @@ describe("The memory panel", () => {
       .click(
         screen.getByRole("button", { name: "I moved to Paris last week" }),
       );
-    await screen.findByText("Got it, Paris.");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
 
     await waitFor(
       () => {
@@ -298,7 +340,10 @@ describe("The memory panel", () => {
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Where do I live?" }));
-    expect(await screen.findByText("Got it, Paris.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Got it, Paris.")).toBeInTheDocument();
   });
 
   it("clicking a memory opens its detail drawer", async () => {
@@ -325,13 +370,14 @@ describe("Retrying a failed message", () => {
   it("does not record a second Time Travel marker for the same message", async () => {
     let attempts = 0;
     chatApi({
-      "POST /api/v1/chatbot/chat": () => {
+      "POST /api/v1/chatbot/chat/stream": () => {
         attempts += 1;
         return attempts === 1
           ? json(500, { detail: "llm call timed out" })
-          : json(200, {
-              messages: [{ role: "assistant", content: "Recovered." }],
-            });
+          : sse([
+              { content: "Recovered.", done: false },
+              { content: "", done: true },
+            ]);
       },
     });
     renderChat();

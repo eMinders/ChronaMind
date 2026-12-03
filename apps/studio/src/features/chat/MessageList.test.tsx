@@ -23,15 +23,34 @@ describe("MessageList", () => {
     expect(classes(assistant)).toContain("border");
   });
 
-  it("pulses the thinking indicator only when motion is acceptable", () => {
+  it("shows thinking dots before the first streamed token", () => {
     render(
       <MessageList
         messages={MESSAGES}
         pendingText="I moved to Paris last week"
+        streamingText={null}
       />,
     );
-    const classes = screen.getByRole("status").className.split(" ");
-    expect(classes).toContain("motion-safe:animate-pulse");
+    const status = screen.getByRole("status");
+    const dots = Array.from(status.querySelectorAll("span"));
+    expect(dots).toHaveLength(3);
+    expect(dots[0].className.split(" ")).toContain(
+      "motion-safe:animate-think-dot",
+    );
+  });
+
+  it("renders the streamed reply as markdown, as tokens arrive", () => {
+    render(
+      <MessageList
+        messages={[]}
+        pendingText="where am I going?"
+        streamingText="You're going to **Lebanon**."
+      />,
+    );
+    const assistant = screen.getByTestId("assistant-message");
+    expect(assistant.querySelector("strong")).toHaveTextContent("Lebanon");
+    // No raw markdown syntax reaches the user while it streams.
+    expect(assistant.textContent).not.toContain("**");
   });
 
   it("renders the assistant's markdown as typed elements, not raw markup", () => {

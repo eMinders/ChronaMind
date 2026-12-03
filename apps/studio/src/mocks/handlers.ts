@@ -16,6 +16,7 @@
  * **Chat.** The scripted demo messages get scripted replies ("Where do I live?" answers from the step in force after the
  * move, so it names Paris once the Paris message has landed; on Layla's account it answers from her seeded memory, and
  * a city message there does not acknowledge a move that did not happen); anything else gets the `MOCK_REPLY` fallback.
+ * A reply arrives over `POST /chatbot/chat/stream` as server-sent events, word by word, like the real route.
  * Every message is recorded as an episode with the instant it landed, like the engine's `ingest_episode`: an account's
  * conversation record is its actual turns (Layla's seeded record is extended, not replaced), and Time Travel filters it
  * by the asked instant.
@@ -242,6 +243,37 @@ function notFound() {
   return json({ detail: { code: "not_found" } }, 404);
 }
 
+/**
+ * The reply as server-sent events, the same frames the app's `streamChat`
+ * reads from the real route: word-sized `data:` chunks while the reply is
+ * "generated", then the empty done-chunk. The small gap between chunks is what
+ * makes the mock demo show the reply growing instead of appearing at once.
+ */
+function sseReply(text: string): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const chunk of text.match(/\S+\s*/g) ?? []) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ content: chunk, done: false })}\n\n`,
+          ),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      controller.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({ content: "", done: true })}\n\n`,
+        ),
+      );
+      controller.close();
+    },
+  });
+  return new HttpResponse(stream, {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
 /** The signed-in account (user token), or `null` for a missing or foreign token. */
 function signedIn(request: Request): { state: MockState; acc: Account } | null {
   const token = bearer(request, USER_TOKEN);
@@ -326,7 +358,7 @@ export const handlers = [
     });
   }),
 
-  http.post("/api/v1/chatbot/chat", async ({ request }) => {
+  http.post("/api/v1/chatbot/chat/stream", async ({ request }) => {
     const session = bearer(request, SESSION_TOKEN);
     if (!session) return unauthorized();
     const { messages } = (await request.json()) as { messages: ChatMessage[] };
@@ -342,18 +374,16 @@ export const handlers = [
       moveTo(acc, "paris");
     }
     const now = Date.now();
-    const history = [
+    // Both turns are recorded when the request lands, before the first token
+    // streams out, exactly like the engine's episode write after a reply.
+    const reply = replyFor(text, before, stepAt(acc, now));
+    acc.sessions[session] = [
       ...(acc.sessions[session] ?? []),
       { role: "user", content: text, at: now },
-      {
-        role: "assistant",
-        content: replyFor(text, before, stepAt(acc, now)),
-        at: now,
-      },
+      { role: "assistant", content: reply, at: now },
     ] satisfies StoredTurn[];
-    acc.sessions[session] = history;
     save(state);
-    return json({ messages: history });
+    return sseReply(reply);
   }),
 
   http.get(`${MEMORY}/`, ({ request }) => {
