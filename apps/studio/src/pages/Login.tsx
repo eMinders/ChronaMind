@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ModeBadge } from "@/layout/AppShell";
+import { ThemeToggle } from "@/layout/ThemeToggle";
 import { cn } from "@/lib/utils";
 
 type Mode = "register" | "signin";
@@ -134,7 +135,11 @@ export function Login() {
   ];
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <main className="relative flex min-h-screen items-center justify-center bg-background px-4 py-10">
+      {/* The sign-in screen sits outside the app shell, so it carries its own toggle. */}
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
+      </div>
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>ChronaMind Studio</CardTitle>

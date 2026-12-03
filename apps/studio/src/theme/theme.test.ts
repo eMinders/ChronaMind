@@ -1,9 +1,39 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { applyTheme, persistTheme, readTheme } from "./theme";
+import {
+  applyTheme,
+  documentTheme,
+  parseTheme,
+  persistTheme,
+  readTheme,
+} from "./theme";
 
 afterEach(() => {
   localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
+});
+
+describe("parseTheme", () => {
+  it.each([
+    ["dark", "dark"],
+    ["light", "light"],
+  ])("accepts %s", (value, theme) => {
+    expect(parseTheme(value)).toBe(theme);
+  });
+
+  it.each([null, "", "neon", "DARK"])("rejects %s", (value) => {
+    expect(parseTheme(value)).toBeNull();
+  });
+});
+
+describe("documentTheme", () => {
+  it("is dark when the document carries no mark", () => {
+    expect(documentTheme()).toBe("dark");
+  });
+
+  it("is light when the document is marked light", () => {
+    document.documentElement.setAttribute("data-theme", "light");
+    expect(documentTheme()).toBe("light");
+  });
 });
 
 describe("readTheme", () => {
