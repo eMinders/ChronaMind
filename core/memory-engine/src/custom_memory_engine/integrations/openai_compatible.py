@@ -54,6 +54,7 @@ from custom_memory_engine.semantic.contracts import (
     TemporalBounds,
     UmFacet,
 )
+from custom_memory_engine.semantic.slots import SlotError, normalize_slot
 
 logger = structlog.get_logger(__name__)
 
@@ -226,12 +227,12 @@ Other rules:
   Resolve relative expressions ("last spring", "next month") against the turn timestamp given in the request.
 - "um_facet": one of preference, goal, constraint, context, decision_pattern, meta_preference, or null.
 - "assertion_mode": asserted, hedged, hypothetical, planned, quoted, third_party, or joking.
-- For a preference about feedback format use semantic_slot="feedback_format" and set "preference_scope" to
-  "current_default" only for an explicit ongoing choice effective now.
+- For the user's own single-valued preferences, use a stable semantic_slot naming the choice (e.g. feedback_format,
+  preferred_editor). Set "preference_scope" to "current_default" only for an explicit ongoing choice effective now.
   Copy each complete preference clause with its qualifications. Emit separate clauses for a usual default and
   an exception. Use "exception" for time-limited choices and "unresolved" for unclear or conflicting choices.
   Leave observed actions in their episode. A current default about the speaker has cardinality=single.
-  For every other slot set preference_scope to null.
+  For claims outside these personal preference defaults set preference_scope to null.
 - Extract only what the USER's own words support. Never extract from the assistant's text.
 """
 
@@ -259,7 +260,7 @@ class OpenAiCompatibleExtractor:
 
     def __init__(self, client: ModelClient, *, version: str | None = None) -> None:
         self.client = client
-        self.version = version or f"{client.model}/extract-v2"
+        self.version = version or f"{client.model}/extract-v3"
 
     async def extract(self, request: ExtractionRequest) -> ExtractionResult:
         try:
@@ -289,23 +290,14 @@ def parse_extraction(
     claims: list[ExtractedClaim] = []
     dropped = 0
     # An ambiguous or second default for the same slot blocks promotion, in either proposal order.
-    format_proposals = [raw for raw in raw_claims if _format_proposal(raw)]
-    defaults = [raw for raw in format_proposals if raw.get("preference_scope") != "exception"]
-    sole_default = len(defaults) == 1
-    if sole_default and source is not None and len(format_proposals) > 1:
-        default_quote = defaults[0].get("quote")
-        if isinstance(default_quote, str) and default_quote and source.count(default_quote) == 1:
-            before, _, after = source.partition(default_quote)
-            exceptions = (raw.get("quote") for raw in format_proposals if raw is not defaults[0])
-            sole_default = all(
-                isinstance(q, str) and bool(q.strip()) and source.count(q) == 1 and (q in before or q in after)
-                for q in exceptions
-            )
-        else:
-            sole_default = False
+    by_slot: dict[str, list[Mapping]] = {}
+    for raw in raw_claims:
+        if isinstance(raw, Mapping) and (key := _preference_slot(raw)):
+            by_slot.setdefault(key, []).append(raw)
+    approved = {key for key, proposals in by_slot.items() if _unambiguous_default(proposals, source)}
     for raw in raw_claims:
         try:
-            claim = _claim(raw, source=source, sole_default=sole_default)
+            claim = _claim(raw, source=source, approved=approved)
         except ContractError:
             claim = None
         if claim is None:
@@ -321,16 +313,49 @@ def parse_extraction(
     )
 
 
-def _format_proposal(raw: Any) -> bool:
-    if not isinstance(raw, Mapping):
-        return False
+def _parsed_slot(raw: Any) -> str | None:
     slot = raw.get("semantic_slot")
-    return (isinstance(slot, str) and slot.strip().lower() == "feedback_format") or raw.get(
-        "preference_scope"
-    ) is not None
+    return slot.strip().lower()[:120] if isinstance(slot, str) and slot.strip() else None
 
 
-def _claim(raw: Any, *, source: str | None, sole_default: bool) -> ExtractedClaim | None:
+def _self_preference(raw: Mapping) -> bool:
+    return (
+        raw.get("um_facet") == "preference"
+        and raw.get("subject_mention") is None
+        and raw.get("cardinality") == "single"
+    )
+
+
+def _preference_slot(raw: Mapping) -> str | None:
+    try:
+        slot = normalize_slot(_parsed_slot(raw))
+    except SlotError:
+        return None
+    if slot == "feedback_format" or raw.get("preference_scope") is not None:
+        return slot
+    if _self_preference(raw):
+        return slot
+    return None
+
+
+def _unambiguous_default(proposals: list[Mapping], source: str | None) -> bool:
+    defaults = [item for item in proposals if item.get("preference_scope") != "exception"]
+    if len(defaults) != 1:
+        return False
+    if len(proposals) == 1:
+        return True
+    quote = defaults[0].get("quote")
+    if source is None or not isinstance(quote, str) or not quote or source.count(quote) != 1:
+        return False
+    before, _, after = source.partition(quote)
+    exceptions = (item.get("quote") for item in proposals if item is not defaults[0])
+    return all(
+        isinstance(q, str) and bool(q.strip()) and source.count(q) == 1 and (q in before or q in after)
+        for q in exceptions
+    )
+
+
+def _claim(raw: Any, *, source: str | None, approved: set[str]) -> ExtractedClaim | None:
     if not isinstance(raw, Mapping):
         return None
     content, quote = raw.get("content"), raw.get("quote")
@@ -339,20 +364,22 @@ def _claim(raw: Any, *, source: str | None, sole_default: bool) -> ExtractedClai
     mode = raw.get("assertion_mode", "asserted")
     if not isinstance(mode, str) or mode not in ASSERTION_MODES:
         return None
-    slot = raw.get("semantic_slot")
-    if _format_proposal(raw) and (source is not None or "preference_scope" in raw):
+    slot = _parsed_slot(raw)
+    preference_slot = _preference_slot(raw)
+    if (preference_slot is not None or raw.get("preference_scope") is not None or _self_preference(raw)) and (
+        source is not None or "preference_scope" in raw
+    ):
         # Other readings keep the dated episode. Competing proposals cannot win by array order.
         if (
             raw.get("um_facet") != "preference"
             or raw.get("preference_scope") != "current_default"
-            or not sole_default
+            or preference_slot not in approved
             or raw.get("assertion_mode") != "asserted"
             or source is None
             or quote not in source
             or len(quote) > 4000
             or raw.get("kind") != "claim"
             or raw.get("cardinality") != "single"
-            or slot != "feedback_format"
             or raw.get("subject_mention") is not None
             or not isinstance(raw.get("entities", []), list)
             or any(
@@ -378,6 +405,7 @@ def _claim(raw: Any, *, source: str | None, sole_default: bool) -> ExtractedClai
         ):
             return None
         content = quote
+        slot = preference_slot
     kind = raw.get("kind")
     if kind not in ("claim", "procedure"):
         kind = "claim"  # an abstraction comes from `infer`, an episode from `ingest_episode`
@@ -406,7 +434,7 @@ def _claim(raw: Any, *, source: str | None, sole_default: bool) -> ExtractedClai
         verbatim_quote=quote.strip()[:4000],
         kind=kind,  # type: ignore[arg-type]
         entities=tuple(entities),
-        semantic_slot=slot.strip().lower()[:120] if isinstance(slot, str) and slot.strip() else None,
+        semantic_slot=slot,
         cardinality=cardinality if cardinality in ("single", "multi", "event") else "multi",
         confidence=(
             float(confidence) if isinstance(confidence, int | float) and 0.0 <= float(confidence) <= 1.0 else 0.6

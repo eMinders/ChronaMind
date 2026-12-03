@@ -19,6 +19,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 BASE = "d2c4d5cf0296f6b58cd047c99c2ae1e90335ecd7"
+CANDIDATE = "e90aef6faee9be7324bc3431f7c1c0187c13bda3"
+PLAN_SHA256 = "50e13aa0b976a4f2d59c1ab96bafbae56d454bb1558c7dd3c1a5476d6250c735"
 MODEL = "gpt-6.2-sol"
 SOURCE = "core/memory-engine/src"
 PLAN = Path(__file__).with_name("PREFERENCE_LIVE_DEV.md")
@@ -26,7 +28,10 @@ PLAN = Path(__file__).with_name("PREFERENCE_LIVE_DEV.md")
 
 def cases() -> list[tuple[str, str, str]]:
     """Read the exact authored inputs from the precommitted plan."""
-    rows = [line.strip("| ").split(" | ") for line in PLAN.read_text().splitlines() if line.startswith("| ")]
+    raw = PLAN.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PLAN_SHA256:
+        raise ValueError("live_study_plan_changed")
+    rows = [line.strip("| ").split(" | ") for line in raw.decode().splitlines() if line.startswith("| ")]
     values = [(case, lang, text) for case, lang, text, _ in rows[1:]]
     assert len(values) == len({item[0] for item in values}) == 8
     return values
@@ -117,14 +122,13 @@ async def worker(path: Path, index: int) -> None:
         store(path, row)
 
 
-def run(new: str, folder: Path) -> None:
+def run(new: str, folder: Path) -> bool:
     """Import each git revision's source tree ahead of the installed environment."""
-    revisions = [
-        BASE,
-        subprocess.check_output(["git", "rev-parse", "--verify", f"{new}^{{commit}}"], text=True).strip(),
-    ]
-    if revisions[0] == revisions[1]:
-        raise ValueError("identical_revisions")
+    if new != CANDIDATE:
+        raise ValueError("live_study_revision_mismatch")
+    revisions = (BASE, CANDIDATE)
+    authored = cases()
+    complete = True
     subprocess.run(["git", "check-ignore", "-q", ".env"], check=True)
     folder.mkdir(mode=0o700, exist_ok=False)
     for arm, rev in zip(("old", "new"), revisions, strict=True):
@@ -132,7 +136,7 @@ def run(new: str, folder: Path) -> None:
             tree = subprocess.check_output(["git", "archive", rev, SOURCE])
             with tarfile.open(fileobj=io.BytesIO(tree)) as files:
                 files.extractall(tmp, filter="data")
-            for idx, (name, _, _) in enumerate(cases()):
+            for idx, (name, _, _) in enumerate(authored):
                 path = folder / f"{arm}-{name}.json"
                 store(path, dict(arm=arm, revision=rev, case=name, attempts=0, reason="worker_setup"))
                 try:
@@ -148,6 +152,9 @@ def run(new: str, folder: Path) -> None:
                     row = json.loads(path.read_text())
                     row["reason"] = type(exc).__name__
                     store(path, row)
+                if json.loads(path.read_text())["reason"] != "review":
+                    complete = False
+    return complete
 
 
 if __name__ == "__main__":
@@ -159,4 +166,4 @@ if __name__ == "__main__":
         parser.add_argument("revision")
         parser.add_argument("directory", type=Path)
         args = parser.parse_args()
-        run(args.revision, args.directory)
+        sys.exit(0 if run(args.revision, args.directory) else 1)

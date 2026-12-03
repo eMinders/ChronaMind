@@ -10,11 +10,16 @@ behaviour, not a model's.
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
+from custom_memory_engine.api.ingest_handlers import register_ingest_handlers
 from custom_memory_engine.api.read_handlers import QueryResult, register_read_handlers
-from custom_memory_engine.engine.ingest import TurnInput
+from custom_memory_engine.api.runtime import Receipt
+from custom_memory_engine.engine.ingest import TurnInput, persist_turn
+from custom_memory_engine.grounding.sources import canonical_hash
+from custom_memory_engine.integrations.openai_compatible import ChatClient, OpenAiCompatibleExtractor
 from custom_memory_engine.semantic.contracts import (
     AdjudicatedRelation,
     EntityMention,
@@ -23,9 +28,11 @@ from custom_memory_engine.semantic.contracts import (
     ExtractionResult,
     TemporalBounds,
 )
-from custom_memory_engine.semantic.ingestor import IngestionReport, ingest_turn
+from custom_memory_engine.semantic.ingestor import IngestionReport, apply_extraction, ingest_turn
 from tests.integration.test_api_wiring_structure import caller, database  # noqa: F401
 from tests.integration.test_api_wiring_structure import world as structure_world
+from tests.integration.test_migration_m1 import rows
+from tests.test_preference_language import CHANGE, MIXED, TODAY, USUAL, proposal
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 3, 10, 12, tzinfo=UTC)
@@ -51,7 +58,7 @@ class FakeEmbedder:
     model = "fake/bge-m3"
     dimensions = 1024
 
-    async def embed(self, texts: Any) -> list[tuple[float, ...]]:
+    async def embed(self, texts: Any, *, query: bool = False) -> list[tuple[float, ...]]:
         return [VECTOR for _ in texts]
 
 
@@ -165,6 +172,92 @@ async def test_a_grounded_claim_is_written_with_every_governed_field(database) -
         assert await scalar(conn, "SELECT evidence_span FROM memory_evidence") == "moved to Berlin"
         # the embedding landed in the 1024 slot, which is the one the dense arm searches
         assert await scalar(conn, "SELECT vector_dims(embedding_1024) FROM memory_embedding") == 1024
+
+
+@pytest.mark.parametrize("alias", ["feedback format", "feedback-format"])
+async def test_only_a_grounded_default_change_supersedes_the_stored_preference(database, alias: str) -> None:  # noqa: F811
+    exception_only = "For this meeting only, please give feedback in prose."
+    unscoped = proposal(exception_only, "exception", semantic_slot=alias)
+    del unscoped["preference_scope"]
+    client = Mock(spec=ChatClient, model="fixture")
+    client.complete_json.side_effect = [
+        {"claims": [proposal(USUAL, "current_default"), proposal(TODAY, "exception")]},
+        {"claims": [unscoped]},
+        {"claims": [proposal(CHANGE, "current_default", semantic_slot=alias)]},
+    ]
+    extractor = OpenAiCompatibleExtractor(client)
+    transcripts = (MIXED, exception_only, CHANGE)
+    async with structure_world(database) as (conn, engine, schema):
+        runtime = engine.resolver.runtime  # type: ignore[attr-defined]
+        register_ingest_handlers(engine, runtime)
+        default_id = None
+        for index, text in enumerate(transcripts, start=1):
+            utterance = replace(turn(text, turn_id=f"t{index}"), occurred_at=NOW.replace(day=10 + index))
+            when = utterance.occurred_at.isoformat()
+            async with runtime.session("alice") as session:
+                await persist_turn(session, utterance, schema_name=schema)
+            episode = await engine.call(
+                caller("alice"),
+                "ingest_episode",
+                {
+                    "content": text,
+                    "scope": "/u/alice/",
+                    "source": {
+                        "type": "turn",
+                        "ref": utterance.turn_id,
+                        "span": text,
+                        "content_hash": canonical_hash(text),
+                    },
+                    "event_time": when,
+                    "idempotency_key": utterance.turn_id,
+                },
+            )
+            assert isinstance(episode, Receipt)
+            extracted = await extractor.extract(ExtractionRequest(text, when))
+            adjudicator = FakeAdjudicator(AdjudicatedRelation(default_id, "update")) if default_id else None
+            async with runtime.session("alice") as session:
+                report = await apply_extraction(
+                    session,
+                    user_id="alice",
+                    scope_path="/u/alice/",
+                    turn=utterance,
+                    episode_id=episode.id,
+                    extraction=extracted,
+                    embedder=FakeEmbedder(),
+                    adjudicator=adjudicator,
+                    schema_name=schema,
+                )
+            assert [c.outcome for c in report.claims] == (["written"], [], ["superseded"])[index - 1]
+            if index == 1:
+                default_id = report.claims[0].version_id
+                assert default_id is not None
+            expected = [(True, USUAL, "t1", USUAL, index < 3, True)]
+            if index == 3:
+                # An update reissues the old value for its bounded validity interval.
+                expected.extend([(False, USUAL, "t1", USUAL, True, False), (False, CHANGE, "t3", CHANGE, True, True)])
+            assert (
+                await rows(
+                    conn,
+                    """
+                SELECT v.id = %s, v.content, e.turn_id, e.evidence_span, upper_inf(v.recorded_range),
+                       v.event_range @> %s::timestamptz
+                FROM memory_version v JOIN memory_evidence e ON e.version_id = v.id
+                WHERE v.kind = 'claim' AND v.semantic_slot = 'feedback_format' AND v.um_facet = 'preference'
+                AND v.status = 'active' ORDER BY e.turn_id, lower(v.recorded_range)
+            """,
+                    (default_id, when),
+                )
+                == expected
+            )
+            assert await scalar(conn, "SELECT count(*) FROM memory_version") == index + len(expected)
+        assert await rows(
+            conn,
+            """
+            SELECT e.turn_id, t.content, v.content, e.evidence_span, lower(v.event_range) = t.occurred_at
+            FROM memory_version v JOIN memory_evidence e ON e.version_id = v.id JOIN turn t ON t.id = e.turn_id
+            WHERE v.kind = 'episode' AND v.lifecycle = 'observed' AND upper_inf(v.recorded_range) ORDER BY e.turn_id
+        """,
+        ) == [(f"t{i}", text, text, text, True) for i, text in enumerate(transcripts, start=1)]
 
 
 async def test_an_ungrounded_claim_is_refused_with_the_reason_and_nothing_is_written(database) -> None:  # noqa: F811

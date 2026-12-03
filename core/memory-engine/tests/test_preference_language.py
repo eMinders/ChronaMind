@@ -84,6 +84,24 @@ async def test_mixed_fact_and_default_with_entity_survive_and_legacy_claims_stil
     assert legacy.claims[0].content == other["content"]
 
 
+async def test_scoped_preferences_are_adjudicated_independently_by_normalized_slot() -> None:
+    editor = "I usually work in Vim."
+    exception = "Today I need to use Nano for the workshop."
+    turn = f"{editor} {exception} {CHANGE}"
+    usual = proposal(editor, "current_default", semantic_slot="preferred-editor")
+    temporary = proposal(exception, "exception", semantic_slot="Preferred Editor")
+    feedback = proposal(CHANGE, "current_default")
+    result = await extract(turn, [usual, temporary, feedback])
+    assert [(c.semantic_slot, c.content) for c in result.claims] == [
+        ("preferred_editor", editor),
+        ("feedback_format", CHANGE),
+    ]
+    conflicting = {**temporary, "preference_scope": "current_default"}
+    assert [c.content for c in (await extract(turn, [conflicting, feedback, usual])).claims] == [CHANGE]
+    missing = {**temporary, "preference_scope": None, "semantic_slot": None}
+    assert not (await extract(exception, [missing])).claims
+
+
 def test_identical_choices_alone_cannot_identify_exception_or_default_change() -> None:
     observations = []
     for i, choice in enumerate(("bullets", "bullets", "bullets", "bullets", "prose")):
