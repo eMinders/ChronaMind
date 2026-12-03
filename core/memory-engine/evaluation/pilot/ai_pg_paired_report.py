@@ -107,6 +107,17 @@ def report(paths: list[Path]) -> str:
         >= 0,
         "Form exposure equals both comparators in every cell": coverage,
     }
+    violation = differences["violation", "accuracy", 2, 1]
+    out[2:2] = [
+        f"The frozen sample rule **{'passed' if all(checks.values()) else 'failed'}**. "
+        f"Under violation, v3 changed mean form accuracy by {points(delta('violation', 'accuracy', 0))} "
+        f"percentage points versus v1 and {points(delta('violation', 'accuracy', 1))} versus v2. "
+        f"Under change, v3 changed mean UM4 by {points(delta('change', 'UM4', 0))} points versus v1 "
+        f"and {points(delta('change', 'UM4', 1))} versus v2. "
+        f"On violation accuracy, v3 beat v2 in {sum(d > 0 for d in violation)} of four pairs, "
+        f"tied in {violation.count(0)}, and lost in {sum(d < 0 for d in violation)}.",
+        "",
+    ]
     out.extend(
         [
             "",
@@ -133,13 +144,35 @@ def report(paths: list[Path]) -> str:
     )
     for policy, data in phases.items():
         out.append("| " + " | ".join([policy, *(f"{n}/{d}" for n, d in data.values())]) + " |")
+    if all(phases[p]["1"][1] == 0 for p in POLICIES[1:]):
+        out.extend(
+            [
+                "",
+                "Neither v2 nor v3 personalized a form immediately after a switch in this sample. "
+                "Both used their form budgets later. Their immediate post-switch personalized error rates "
+                "are undefined, even though their overall UM4 rates are defined.",
+            ]
+        )
     out.extend(
         [
             "",
             "The same W5 generator and form tasks underlie both seeds. The paired ranges describe "
             "heterogeneity across these timelines. There was no independent observer or population inference.",
             "",
+            "The violation condition permutes complete public turn texts, so both wording and violation timing "
+            "can differ from the consistent regime. Within each policy comparison the public hashes match. "
+            "The generator updates latent truth at the next decision after the switch observation. It supplies "
+            "no decisions with changed truth before that observation.",
+            "",
             "## Reproduction",
+            "",
+            "The runner was committed in `e920d1e`. The candidate ran from frozen source `9776861`. "
+            "Both batches used the offline W5 publisher, zero provider calls, separate disposable PostgreSQL "
+            "16 clusters and pgvector 0.8.7 image ID "
+            "`sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f`.",
+            "",
+            "[Frozen plan](ai_pg_paired_plan.md) · [Baseline cells](ai_pg_paired_baseline.jsonl) · "
+            "[Candidate cells](ai_pg_paired_candidate.jsonl)",
             "",
             "From `core/memory-engine` with its offline CPython 3.12 environment and cached pgvector image, "
             "use fresh output paths.",
