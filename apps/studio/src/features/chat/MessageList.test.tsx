@@ -23,7 +23,7 @@ describe("MessageList", () => {
     expect(classes(assistant)).toContain("border");
   });
 
-  it("pulses the thinking indicator while a reply is in flight", () => {
+  it("pulses the thinking indicator only when motion is acceptable", () => {
     render(
       <MessageList
         messages={MESSAGES}
@@ -31,6 +31,6 @@ describe("MessageList", () => {
       />,
     );
     const classes = screen.getByRole("status").className.split(" ");
-    expect(classes).toContain("animate-pulse");
+    expect(classes).toContain("motion-safe:animate-pulse");
   });
 });
