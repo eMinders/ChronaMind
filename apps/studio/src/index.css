@@ -1,26 +1,47 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+
+  /* Dark-first surface ladder: canvas -> surface 1 (card) -> surface 2 -> surface 3 (elevated). */
+  --background: #0b0c0f;
+  --foreground: #f4f5f7;
+  --card: #121318;
+  --card-foreground: #f4f5f7;
+  --popover: #1d1f28;
+  --popover-foreground: #f4f5f7;
+
+  /* The brand accent is the primary token: electric cyan, with canvas ink on it. */
+  --primary: #4adede;
+  --primary-foreground: #0b0c0f;
+  --primary-hover: #63e8e8;
+
+  --secondary: #171921;
+  --secondary-foreground: #f4f5f7;
+  --muted: #171921;
+  --muted-foreground: #a2a6b3;
+  /* shadcn "accent" is a hover surface, not a brand colour. */
+  --accent: #171921;
+  --accent-foreground: #f4f5f7;
+
+  --destructive: #f87171;
+  --destructive-foreground: #0b0c0f;
+  --border: #2a2d38;
+  --input: #2a2d38;
+  --ring: #4adede;
+
+  /* Extended ladder and ink levels. */
+  --surface-2: #171921;
+  --surface-3: #1d1f28;
+  --foreground-secondary: #a2a6b3;
+  --foreground-muted: #6e7382;
+
+  /* State colours. */
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --info: #60a5fa;
 }
 
 @theme inline {
@@ -32,6 +53,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -43,18 +65,98 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-foreground-secondary: var(--foreground-secondary);
+  --color-foreground-muted: var(--foreground-muted);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+@theme {
+  --font-sans:
+    "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  --animate-think-dot: think-dot 1.2s ease-in-out infinite;
+  --animate-fade-scale-in: fade-scale-in 150ms ease-out;
+}
+
+/* Agent-activity and dialog motion. Use through the motion-safe: variant. */
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes think-dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes fade-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  html {
+    color-scheme: dark;
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--border);
+    border: 2px solid var(--background);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #3a3e4c;
   }
 }
