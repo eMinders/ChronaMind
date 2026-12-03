@@ -613,11 +613,13 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
     # 7. Publisher refuses to reuse a non-empty edition observer trace directory.
     base_dir = tmp_path / "pub-traces"
     monkeypatch.setenv("W5_OBSERVER_TRACE_DIR", str(base_dir))
-    scoped = _reserve_observer_trace_dir(binding.package_sha256, "P")
-    assert scoped is not None
-    (scoped / "prior.json").write_text("{}", encoding="utf-8")
-    with pytest.raises(ValueError, match="non_empty_observer_trace_directory"):
-        _reserve_observer_trace_dir(binding.package_sha256, "P")
+    with _reserve_observer_trace_dir(binding.package_sha256, "P"):
+        (base_dir / f"{binding.package_sha256}-P" / "prior.json").write_text("{}", encoding="utf-8")
+    with (
+        pytest.raises(ValueError, match="non_empty_observer_trace_directory"),
+        _reserve_observer_trace_dir(binding.package_sha256, "P"),
+    ):
+        pytest.fail("existing scope was accepted")
 
 
 def test_user_observer_requires_a_completed_or_suppressed_reflection_in_the_recorded_scope() -> None:

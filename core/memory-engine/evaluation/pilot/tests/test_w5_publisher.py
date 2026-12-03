@@ -356,8 +356,8 @@ def test_config_bytes_must_still_match_the_verified_artifact(tmp_path) -> None:
         publisher.load_config(metadata, trust, repo, e)
 
 
-@pytest.mark.parametrize("case", ("ok", "wrong_confirmation", "expired", "wrong_suite"))
-def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeypatch, case) -> None:
+@pytest.mark.parametrize("case", ("ok", "wrong_confirmation", "expired", "wrong_suite", "linked_trace_root"))
+def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeypatch, capsys, case) -> None:
     cfg = config(tmp_path)
     e = enrollment(cfg)
     if case == "expired":
@@ -393,7 +393,18 @@ def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeyp
         "--confirm-package",
         "bad" if case == "wrong_confirmation" else e.package_sha256,
     ]
-    if case == "ok":
+    if case == "linked_trace_root":
+        root = tmp_path / "private-invented-root"
+        root.symlink_to(tmp_path, target_is_directory=True)
+        monkeypatch.setenv("W5_OBSERVER_TRACE_DIR", str(root))
+        with pytest.raises(SystemExit):
+            publisher.main(args)
+        message = capsys.readouterr().err
+        assert "workspace_reservation, invalid_observer_trace_directory" in message
+        assert str(tmp_path) not in message
+        claim.assert_not_called()
+        assert not (tmp_path / f"{e.package_sha256}-U").exists()
+    elif case == "ok":
         assert publisher.main(args) == 0
         claim.assert_called_once()
         assert (tmp_path / f"{e.package_sha256}-U").is_dir()

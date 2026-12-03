@@ -8,8 +8,16 @@ import json
 import os
 import ssl
 from collections.abc import Callable, Coroutine, Generator, Iterable, Iterator, Mapping
-from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, closing, contextmanager
-from dataclasses import replace
+from contextlib import (
+    AbstractContextManager,
+    AsyncExitStack,
+    ExitStack,
+    asynccontextmanager,
+    closing,
+    contextmanager,
+    nullcontext,
+)
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
@@ -291,66 +299,93 @@ def _worker_limit() -> int:
     return max(1, min(value, 32))
 
 
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+@dataclass(frozen=True)
+class _TraceDirectory:
+    parent_fd: int
+    root: str
+    scope: str
+    fd: int
+
+
 @contextmanager
-def _trace_directory(path: Path, *, create: bool = False) -> Iterator[int]:
-    """Open each component by descriptor so a replaced ancestor cannot redirect writes through a link."""
-    absolute = path.absolute()
-    if ".." in absolute.parts:
-        raise ValueError("parent_traversal_not_allowed")
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    with ExitStack() as stack:
-        fd = os.open(absolute.anchor, flags)
-        stack.callback(os.close, fd)
-        for component in absolute.parts[1:]:
-            if create:
-                try:
-                    os.mkdir(component, 0o700, dir_fd=fd)
-                except FileExistsError:
-                    pass
-            fd = os.open(component, flags, dir_fd=fd)
-            stack.callback(os.close, fd)
-        yield fd
-
-
-def _reserve_observer_trace_dir(package: str, suite: str) -> Path | None:
+def _reserve_observer_trace_dir(package: str, suite: str) -> Iterator[_TraceDirectory | None]:
     trace_dir = _observer_trace_dir()
     if trace_dir is None:
-        return None
-    scoped = trace_dir / f"{package}-{suite}"
-    with _trace_directory(trace_dir, create=True) as parent:
+        yield None
+        return
+    path = trace_dir.absolute()
+    if not path.name or ".." in path.parts:
+        raise ValueError("invalid_observer_trace_directory")
+    scope = f"{package}-{suite}"
+    with ExitStack() as stack:
         try:
-            os.mkdir(scoped.name, 0o700, dir_fd=parent)
-        except FileExistsError as exc:
-            raise ValueError("non_empty_observer_trace_directory") from exc
-    return scoped
+            parent = os.open(path.anchor, _DIRECTORY_FLAGS)
+            stack.callback(os.close, parent)
+            root_parent = parent
+            for index, component in enumerate(path.parts[1:], start=1):
+                try:
+                    os.mkdir(component, 0o700, dir_fd=parent)
+                except FileExistsError:
+                    pass
+                flags = _DIRECTORY_FLAGS
+                # Only an ancestor in a directory controlled by root or this user can be an alias.
+                owner = os.fstat(parent)
+                if index < len(path.parts) - 1 and owner.st_uid in (0, os.geteuid()) and not owner.st_mode & 0o022:
+                    flags &= ~os.O_NOFOLLOW
+                root_parent = parent
+                parent = os.open(component, flags, dir_fd=parent)
+                stack.callback(os.close, parent)
+            try:
+                os.mkdir(scope, 0o700, dir_fd=parent)
+            except FileExistsError:
+                raise ValueError("non_empty_observer_trace_directory") from None
+            fd = os.open(scope, _DIRECTORY_FLAGS, dir_fd=parent)
+            stack.callback(os.close, fd)
+        except OSError:
+            raise ValueError("invalid_observer_trace_directory") from None
+        directory = _TraceDirectory(root_parent, path.name, scope, fd)
+        _check_trace_directory(directory)
+        yield directory
+
+
+def _check_trace_directory(directory: _TraceDirectory) -> None:
+    metadata = os.fstat(directory.fd)
+    if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+        raise ValueError("private_observer_trace_directory_required")
+    try:
+        root = os.open(directory.root, _DIRECTORY_FLAGS, dir_fd=directory.parent_fd)
+        try:
+            current = os.stat(directory.scope, dir_fd=root, follow_symlinks=False)
+        finally:
+            os.close(root)
+    except OSError:
+        raise ValueError("invalid_observer_trace_directory") from None
+    if not os.path.samestat(metadata, current):
+        raise ValueError("invalid_observer_trace_directory")
 
 
 def _write_observer_trace(
+    directory: _TraceDirectory | None,
     principal: str,
     payload: dict[str, object],
     *,
     edition: str,
     package_sha256: str,
-    suite: str,
 ) -> None:
-    trace_dir = _observer_trace_dir()
-    if trace_dir is None:
+    if directory is None:
         return
-    scoped = trace_dir / f"{package_sha256}-{suite}"
-    bound_payload: dict[str, object] = {
-        "edition": edition,
-        "package_sha256": package_sha256,
-        **payload,
-    }
-    data = canonical_json(bound_payload)
-    with _trace_directory(scoped) as directory:
-        metadata = os.fstat(directory)
-        if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
-            raise ValueError("private_observer_trace_directory_required")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        fd = os.open(f"{principal}.json", flags, 0o600, dir_fd=directory)
+    _check_trace_directory(directory)
+    data = canonical_json({"edition": edition, "package_sha256": package_sha256, **payload})
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    try:
+        fd = os.open(f"{principal}.json", flags, 0o600, dir_fd=directory.fd)
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
+    except OSError:
+        raise ValueError("observer_trace_write_failed") from None
 
 
 async def execute(
@@ -362,6 +397,7 @@ async def execute(
     directory: Path,
     *,
     closes_at: datetime,
+    trace: _TraceDirectory | None = None,
 ) -> list[object]:
     async with public_arm(
         config, database, package, case.cluster, case.noise, arm, case.archive()[0].time, closes_at
@@ -379,6 +415,7 @@ async def execute(
         correction_path = queue_path.with_suffix(".correction.json")
         correction = json.loads(correction_path.read_text(encoding="utf-8")) if correction_path.exists() else None
         _write_observer_trace(
+            trace,
             run.user.principal,
             {
                 "suite": "U",
@@ -392,7 +429,6 @@ async def execute(
             },
             edition=config.edition,
             package_sha256=package,
-            suite="U",
         )
         return rows
 
@@ -407,6 +443,7 @@ async def execute_pattern(
     tokenizer: Tokenizer,
     token: str,
     tls: ssl.SSLContext | bool,
+    trace: _TraceDirectory | None = None,
 ) -> list[list[object]]:
     method = CognitionMethod(**config.method.model_dump())
     async with AsyncExitStack() as stack:
@@ -451,6 +488,7 @@ async def execute_pattern(
             else:
                 rows = await arm_rows(run, case, proposals, method, config.probe_predicate, _record)
             _write_observer_trace(
+                trace,
                 run.user.principal,
                 {
                     "suite": "P",
@@ -465,7 +503,6 @@ async def execute_pattern(
                 },
                 edition=config.edition,
                 package_sha256=package,
-                suite="P",
             )
             outputs.append(rows)
         return outputs
@@ -500,23 +537,26 @@ def pattern_predictions(
     tls: ssl.SSLContext | bool = True,
     *,
     directory: Path,
+    trace_reservation: AbstractContextManager[_TraceDirectory | None] | None = None,
 ) -> Iterator[dict]:
     public = PublicPatterns.model_validate_json(raw)
     if public.edition != config.edition or tuple(s.cluster for s in public.scenarios) != config.roster:
         raise ValueError("public_roster_mismatch")
     for case in public.scenarios:
         config.schedule.validate_case(case, lambda text: len(tokenizer.encode(text).ids))
-    _reserve_observer_trace_dir(package, "P")
+    with trace_reservation or _reserve_observer_trace_dir(package, "P") as trace:
 
-    async def run(case: Scenario) -> list[list[object]]:
-        return await execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls)
+        async def run(case: Scenario) -> list[list[object]]:
+            return await execute_pattern(
+                config, database, package, case, directory, closes_at, tokenizer, token, tls, trace
+            )
 
-    with closing(_ordered_results(public.scenarios, run)) as results:
-        for case, paired in results:
-            for arm, rows in zip(P_ARMS, paired, strict=True):
-                for step, decision in zip(range(9), rows, strict=True):
-                    slot = canonical_json(["P", config.edition, case.cluster, "scenario", arm, step])
-                    yield {"id": slot.decode().strip(), "decision": decision}
+        with closing(_ordered_results(public.scenarios, run)) as results:
+            for case, paired in results:
+                for arm, rows in zip(P_ARMS, paired, strict=True):
+                    for step, decision in zip(range(9), rows, strict=True):
+                        slot = canonical_json(["P", config.edition, case.cluster, "scenario", arm, step])
+                        yield {"id": slot.decode().strip(), "decision": decision}
 
 
 def predictions(
@@ -527,22 +567,23 @@ def predictions(
     closes_at: datetime,
     *,
     directory: Path,
+    trace_reservation: AbstractContextManager[_TraceDirectory | None] | None = None,
 ) -> Iterator[dict]:
     public = PublicUsers.model_validate_json(raw)
     expected = [(u, n) for u in config.roster for n in NOISE]
     if public.edition != config.edition or [(c.cluster, c.noise) for c in public.conditions] != expected:
         raise ValueError("public_roster_mismatch")
-    _reserve_observer_trace_dir(package, "U")
+    with trace_reservation or _reserve_observer_trace_dir(package, "U") as trace:
 
-    async def run(unit: tuple[Condition, str]) -> list[object]:
-        case, arm = unit
-        return await execute(config, database, package, case, arm, directory, closes_at=closes_at)
+        async def run(unit: tuple[Condition, str]) -> list[object]:
+            case, arm = unit
+            return await execute(config, database, package, case, arm, directory, closes_at=closes_at, trace=trace)
 
-    units = ((case, arm) for case in public.conditions for arm in ARMS)
-    with closing(_ordered_results(units, run)) as results:
-        for (case, arm), rows in results:
-            for step, decision in zip(range(20, 88), rows, strict=True):
-                yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
+        units = ((case, arm) for case in public.conditions for arm in ARMS)
+        with closing(_ordered_results(units, run)) as results:
+            for (case, arm), rows in results:
+                for step, decision in zip(range(20, 88), rows, strict=True):
+                    yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
 
 
 def load_config(
@@ -654,13 +695,12 @@ def main(argv: list[str] | None = None) -> int:
         phase = "custody_connection"
         with psycopg.connect(**config.custody.connection(os.environ["W5_PUBLISHER_PASSWORD"], root)) as conn:
             phase = "workspace_reservation"
-            directory = reserve_directory(config, binding)
-            phase = "claim_or_publication"
-            digest = run_publisher(
-                conn,
-                binding,
-                partial(predict, directory=directory),
-            )
+            with _reserve_observer_trace_dir(binding.package_sha256, binding.suite) as trace:
+                directory = reserve_directory(config, binding)
+                phase = "claim_or_publication"
+                digest = run_publisher(
+                    conn, binding, partial(predict, directory=directory, trace_reservation=nullcontext(trace))
+                )
         print(json.dumps({"suite": binding.suite, "edition": binding.edition, "prediction_sha256": digest}))
     except Exception as exc:
         # Validation messages and database detail can contain the visible utterance.
@@ -672,6 +712,10 @@ def main(argv: list[str] | None = None) -> int:
             and exc.args
             and exc.args[0]
             in (
+                "invalid_observer_trace_directory",
+                "private_observer_trace_directory_required",
+                "non_empty_observer_trace_directory",
+                "observer_trace_write_failed",
                 "arm_budget_or_principal_violation",
                 "execution_window_expired",
                 "public_roster_mismatch",
