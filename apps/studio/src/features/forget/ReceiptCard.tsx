@@ -102,7 +102,7 @@ export function ReceiptCard({
                 <div
                   key={item.id}
                   className={cn(
-                    "rounded-md border px-3 py-2",
+                    "rounded-lg border px-3 py-2",
                     item.alert
                       ? "border-destructive/40 bg-destructive/10 text-destructive"
                       : "border-border bg-muted/20",
@@ -155,7 +155,7 @@ export function ReceiptCard({
                     data-testid={`check-${row.id}`}
                     data-status={row.status}
                     className={cn(
-                      "flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2.5 text-sm",
+                      "flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-sm",
                       isFailed || isUnverified
                         ? "border-destructive/40 bg-destructive/10 text-destructive"
                         : "border-emerald-200 bg-emerald-50/60 text-foreground",

@@ -94,7 +94,7 @@ function ForgetScreen({ session }: { session: AuthSession }) {
                 {counts.map((section) => (
                   <div
                     key={section.key}
-                    className="rounded-md border border-border bg-muted/20 px-3 py-2"
+                    className="rounded-lg border border-border bg-muted/20 px-3 py-2"
                   >
                     <dt className="text-xs text-muted-foreground">
                       {section.label}
