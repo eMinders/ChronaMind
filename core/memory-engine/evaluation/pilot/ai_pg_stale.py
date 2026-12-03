@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 from custom_memory_engine.api.runtime import DbTargets
 from evaluation.harness.config import canonical_json
 from evaluation.pilot.semantic_adapters import Trace, score_user_trace
+from evaluation.pilot.w5_gate_analysis import NOISE
 from evaluation.pilot.w5_prospective_generator import generate_u_edition
 from evaluation.pilot.w5_publisher import PublisherConfig, execute
 from evaluation.pilot.w5_sealed_scorer import ULabels
@@ -35,10 +37,13 @@ def observed_trace(user, noise, rows: Any) -> Trace:
     )
 
 
-async def experiment(directory: Path) -> None:
+async def experiment(directory: Path) -> bool:
     deadline = datetime.now(UTC) + timedelta(minutes=30)
     cohort = generate_u_edition(EDITION, seed=0, n_users=8, salt=bytes(32), observer_allowed_signers_sha256="0" * 64)
     public = PublicUsers.model_validate_json(cohort.public_bytes)
+    cases = [case for case in public.conditions if case.cluster in USERS]
+    if [(case.cluster, case.noise) for case in cases] != [(user, noise) for user in USERS for noise in NOISE]:
+        raise ValueError("incomplete_study_roster")
     traces = []
     async with engine_database() as database, world(database) as (_, engine, schema):
         assert isinstance(engine.resolver, DbTargets)
@@ -56,11 +61,11 @@ async def experiment(directory: Path) -> None:
             conninfo=database[0].database_url.get_secret_value(), autocommit=True, options=f"-c role={role}"
         )
         db = dict(host="db.invalid", port=5432, database="engine", login="engine_login")
-        for case in public.conditions:
-            if case.cluster not in USERS:
-                continue
+        for case in cases:
             for policy in POLICIES:
                 identity = dict(user=case.cluster, regime=case.noise, policy=policy)
+                # A wall-clock interruption can occur before scoring. Leave the completed prefix visible.
+                print(json.dumps({**identity, "phase": "starting"}), file=sys.stderr, flush=True)
                 config = PublisherConfig.model_validate(
                     dict(
                         version=1,
@@ -94,8 +99,11 @@ async def experiment(directory: Path) -> None:
                     )
                     traces.append((identity, observed_trace(case.cluster, case.noise, rows)))
                 except Exception as exc:
-                    traces.append((dict(**identity, failure=type(exc).__name__), None))
+                    identity["failure"] = type(exc).__name__
+                    traces.append((identity, None))
+                print(json.dumps({**identity, "phase": "finished"}), file=sys.stderr, flush=True)
     gold = {(g.user_id, g.noise): g for g in ULabels.model_validate_json(cohort.sealed_bytes).conditions}
+    complete = True
     for identity, trace in traces:
         if trace is not None:
             try:
@@ -111,8 +119,11 @@ async def experiment(directory: Path) -> None:
             except Exception as exc:
                 identity["scoring_failure"] = type(exc).__name__
         print(json.dumps(identity, sort_keys=True), flush=True)
+        if trace is None or "scoring_failure" in identity:
+            complete = False
+    return complete
 
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
-        asyncio.run(experiment(Path(tmp)))
+        sys.exit(0 if asyncio.run(experiment(Path(tmp))) else 1)

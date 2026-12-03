@@ -1,6 +1,6 @@
 # W5 research evidence
 
-The [research specialist](../../../../.claude/agents/chronamind-research.md) maintains the AI-led studies. Its first investigations measured [G5 sample-size sensitivity and PostgreSQL controls](ai_g5_study.md) and [G5b stale form choices across synthetic schedules](ai_decision_clock.md). Each record identifies the population, measurements, limitations and reproduction command.
+The [research specialist](../../../../.claude/agents/chronamind-research.md) maintains the AI-led studies. Its first investigations measured [G5 sample-size sensitivity and PostgreSQL controls](ai_g5_study.md) and [G5b stale form choices across synthetic schedules](ai_decision_clock.md). The [PostgreSQL follow-up](ai_pg_stale_v1.md) compares both policies on all three noise regimes for two prespecified users and records the accuracy loss under violation noise. Each record identifies the population, measurements, limitations and reproduction command.
 
 ## Development metering provenance
 
