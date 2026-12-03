@@ -1,10 +1,10 @@
 {
-  "campaign": "w5_live_pateway_gpt_6_2_sol_dev_metering",
+  "campaign": "w5_live_gpt_6_2_sol_dev_metering",
   "completed_attempts": 102,
   "elapsed_seconds": 224.856,
-  "embeddings_endpoint_status": "403_unsupported_on_pateway",
-  "endpoint": "https://api.pateway.ai/v1/chat/completions",
-  "export_sha256": "05f080bb0b15fc1c6425d73be9decc884e1db974803891d852ef4301dde8915b",
+  "embeddings_endpoint_status": "403_unsupported_on_external_endpoint",
+  "endpoint": "https://llm-gateway.example/v1/chat/completions",
+  "export_sha256": "df22bc0cdf44c0e7b6c128403fbadc09c9896e2fb8d75cf46f19759d36ba61ef",
   "failed_attempts": 0,
   "feasibility": {
     "F4_MDE80_at_first_Holm": [
@@ -61,16 +61,16 @@
       "reconciliation": {
         "matched_attempts": 102,
         "observed_billed_usd": "1.4469400",
-        "statement_sha256": "9c00356b660faeb14b12bbd1980d9b6d543cfcfbbf5eb15b275c3333920316f3"
+        "statement_sha256": "6d2f0e257ed53a60b3418e9688b479688297481fd497ad782a388ad771497db3"
       },
       "tariff": {
         "input_usd_per_million": 2.5,
         "max_extra_usd_per_attempt": 0.0,
         "output_usd_per_million": 10.0,
-        "provider_model_revision": "pateway:gpt-6.2-sol",
+        "provider_model_revision": "external-llm:gpt-6.2-sol",
         "rate_limit_per_minute": 20.0,
         "retention_policy": "gateway_ephemeral_dev_only",
-        "revision": "pateway-dev-reference-2026-12-02"
+        "revision": "live-llm-dev-reference-2026-12-02"
       }
     },
     "design": {
@@ -124,11 +124,11 @@
     "eligibility_record": "delegated-po-dev-metering-2026-12-02",
     "evidence": "metered_development",
     "expected_defined_pairs": 384.0,
-    "export_sha256": "05f080bb0b15fc1c6425d73be9decc884e1db974803891d852ef4301dde8915b",
+    "export_sha256": "df22bc0cdf44c0e7b6c128403fbadc09c9896e2fb8d75cf46f19759d36ba61ef",
     "projected_FAR_upper_at_rounded_counts": 0.04590755023460473,
     "projected_admitting": 384,
     "projected_affected": 0,
-    "reconciliation_record": "pateway-x-request-id-reconciled-2026-12-02",
+    "reconciliation_record": "live-llm-x-request-id-reconciled-2026-12-02",
     "scorer_revision": "w5_sealed_scorer-v2",
     "simulation_standard_error": 0.0,
     "user_component_means": [
@@ -168,7 +168,7 @@
   "mean_cached_gateway_tokens": 5305.7,
   "min_prompt_tokens": 5512,
   "model": "gpt-6.2-sol",
-  "provider_statement_sha256": "9c00356b660faeb14b12bbd1980d9b6d543cfcfbbf5eb15b275c3333920316f3",
+  "provider_statement_sha256": "6d2f0e257ed53a60b3418e9688b479688297481fd497ad782a388ad771497db3",
   "scenario_outcomes": [
     {
       "cluster": "p0000",

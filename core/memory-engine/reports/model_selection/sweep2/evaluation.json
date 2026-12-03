@@ -1,5 +1,5 @@
 {
-  "endpoint": "https://api.pateway.ai/v1",
+  "endpoint": "https://llm-gateway.example/v1",
   "timestamp": "2026-11-22T00:14:57Z",
   "cases": 21,
   "tasks": [

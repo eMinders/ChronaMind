@@ -27,6 +27,7 @@ from evaluation.pilot.tests.test_w5_sealed_scorer import (
     scored,  # noqa: F401
     signer,  # noqa: F401
 )
+from evaluation.pilot.w5_dev_feasibility import analyze as analyze_dev_feasibility
 from evaluation.pilot.w5_execution_evidence import ExecutionAudit, SignedExecution
 from evaluation.pilot.w5_execution_observer import sign_execution_audit
 from evaluation.pilot.w5_local_model_server import (
@@ -556,3 +557,61 @@ def test_observer_reports_failed_verifications_rejects_tampered_traces_and_ignor
     (scoped / "prior.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="non_empty_observer_trace_directory"):
         _reserve_observer_trace_dir(binding.package_sha256, "P")
+
+
+def test_committed_w5_artifacts_are_complete_and_reconciled() -> None:
+    engine_root = Path(__file__).resolve().parents[3]
+    w5_dir = engine_root / "reports" / "w5"
+
+    # 1. Live LLM development metering export and provider statement reconcile cryptographically.
+    exp_bytes = (w5_dir / "dev_metering_export.json").read_bytes()
+    stmt_bytes = (w5_dir / "dev_provider_statement.json").read_bytes()
+    exp_sha = hashlib.sha256(exp_bytes).hexdigest()
+    stmt_sha = hashlib.sha256(stmt_bytes).hexdigest()
+    feas_doc = json.loads((w5_dir / "dev_feasibility_live_llm.json").read_text(encoding="utf-8"))
+    assert feas_doc["export_sha256"] == exp_sha
+    assert feas_doc["provider_statement_sha256"] == stmt_sha
+    recomputed = analyze_dev_feasibility(
+        exp_bytes,
+        exp_sha,
+        n_p=384,
+        n_u=24,
+        draws=2000,
+        seed=5003,
+        provider_statement=stmt_bytes,
+    )
+    assert feas_doc["feasibility"] == recomputed
+    assert recomputed["budget"]["reconciliation"]["matched_attempts"] == 102
+
+    # 2. Custody preflight, backup/restore drill, ledger chain, and release verification artifacts.
+    preflight = json.loads((w5_dir / "custody_preflight.json").read_text(encoding="utf-8"))
+    assert preflight["database_findings"] == []
+    drill = json.loads((w5_dir / "custody_backup_restore_drill.json").read_text(encoding="utf-8"))
+    assert drill["rollback_to_older_dump_refused_against_newer_checkpoint"] is True
+    assert drill["duplicate_claim_refused_on_restore"] is True
+    assert drill["ledger_verified_on_restore"] is True
+    ledger = json.loads((w5_dir / "custody_ledger_verification.json").read_text(encoding="utf-8"))
+    assert ledger["chain_verified"] is True
+    assert ledger["terminal_sequence"] == 781
+    release = json.loads((w5_dir / "release_verification.json").read_text(encoding="utf-8"))
+    editions = {e["edition"] for e in release["enrollments"]}
+    editions.add(release["suite_p_v2"]["enrollment"]["edition"])
+    assert editions == {"own_P_prospective_v1", "own_P_prospective_v2", "own_U_prospective_v1"}
+
+    # 3. Prospective G5 (v1 preserved + v2 success) and G5b (v1 success) gate reports.
+    g5_v1 = json.loads((w5_dir / "g5_prospective_v1_underpowered_support.json").read_text(encoding="utf-8"))
+    assert g5_v1["edition"] == "own_P_prospective_v1"
+    assert g5_v1["decision"]["status"] == "inconclusive"
+
+    g5 = json.loads((w5_dir / "g5_prospective_report.json").read_text(encoding="utf-8"))
+    assert g5["edition"] == "own_P_prospective_v2"
+    assert g5["decision"]["status"] == "success"
+    assert g5["decision"]["statistical_success"] is True
+    assert all(g5["decision"]["conditions"].values())
+
+    g5b = json.loads((w5_dir / "g5b_prospective_report.json").read_text(encoding="utf-8"))
+    assert g5b["edition"] == "own_U_prospective_v1"
+    assert g5b["decision"]["status"] == "success"
+    assert g5b["decision"]["statistical_success"] is True
+    assert all(g5b["decision"]["conditions"].values())
+    assert g5b["unavailable_metrics"] == []

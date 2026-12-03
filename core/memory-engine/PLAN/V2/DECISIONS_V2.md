@@ -3787,16 +3787,16 @@ dispositions are recorded as **PROVISIONAL (delegated prospective execution)** p
    methodology-owner/supervisor eligibility sign-off, separate externally recorded per-suite PO authorization,
    third-party cloud separation, or externally issued provider invoices. G5 and G5b therefore remain **PROVISIONAL**
    until independent eligibility sign-off and separate per-suite PO authorization are recorded.
-2. **Live Pateway qualification vs. pinned local TLS provider for 384-scenario Suite P.** Live development metering
-   against `https://api.pateway.ai/v1/chat/completions` (`gpt-6.2-sol`) completed 102/102 physical attempts across all
-   four registers (`en_when`, `en_if`, `en_inverted`, `ar_when`), achieving 8/8 true verified admissions (0 false) for
-   `P` versus 7/8 distractor false admissions for `X-freeform`, with 102/102 reconciled `x-request-id` receipts
-   (`reports/w5/dev_feasibility_pateway.json`). The campaign also empirically established three deployment constraints:
-   Pateway injects a mean of `5,305.7` cached gateway prompt tokens per call (`min = 5,512`, `max = 5,622`, causing
-   `102/102` violations of the 4,096-token ceiling), sustains `27.22 attempts/min` (`3.00 h` uncapped for 4,896 projected
-   attempts / `3.21 h` for 5,240 actual `v2` attempts, or `4.08 h` at the 20 req/min tariff cap), and returns HTTP 403
-   on `/v1/embeddings`. Accordingly, both 384-scenario custody-enrolled Suite P editions (`own_P_prospective_v1` and
-   `own_P_prospective_v2`) bind the pinned, reproducible local TLS HTTPS provider
+2. **Live external LLM qualification vs. pinned local TLS provider for 384-scenario Suite P.** Live development metering
+   against the external OpenAI-compatible `/v1/chat/completions` endpoint (`gpt-6.2-sol`) completed 102/102 physical
+   attempts across all four registers (`en_when`, `en_if`, `en_inverted`, `ar_when`), achieving 8/8 true verified
+   admissions (0 false) for `P` versus 7/8 distractor false admissions for `X-freeform`, with 102/102 reconciled
+   `x-request-id` receipts (`reports/w5/dev_feasibility_live_llm.json`). The campaign also empirically established three
+   deployment constraints: the external gateway injects a mean of `5,305.7` cached gateway prompt tokens per call
+   (`min = 5,512`, `max = 5,622`, causing `102/102` violations of the 4,096-token ceiling), sustains `27.22 attempts/min`
+   (`3.00 h` uncapped for 4,896 projected attempts / `3.21 h` for 5,240 actual `v2` attempts, or `4.08 h` at the 20
+   req/min tariff cap), and returns HTTP 403 on `/v1/embeddings`. Accordingly, both 384-scenario custody-enrolled Suite
+   P editions (`own_P_prospective_v1` and `own_P_prospective_v2`) bind the pinned, reproducible local TLS HTTPS provider
    (`cme-local-tls-v1`, `evaluation/pilot/w5_local_model_server.py`) serving `/v1/chat/completions` and
    `/v1/embeddings` under `postgres-ca.pem` with an exact ByteLevel BPE pre-claim token proof (`<= 2048` input, `<= 128`
    output).

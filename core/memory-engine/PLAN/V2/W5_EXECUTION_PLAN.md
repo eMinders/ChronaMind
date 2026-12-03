@@ -22,7 +22,7 @@ Runtime implementation and development verification follow the issue contracts b
 | RL-093 slow-lane contention and HNSW | `tests/integration/test_slow_lane_concurrency_db.py`, `tests/integration/test_concurrency_and_hnsw.py`, issue #339 | Pass, eight slow-lane workers across two users and a descriptive synthetic HNSW comparison |
 | J7 testing-matrix review | `tests/integration/report.md`, issue #340 | Closed on delegated internal technical review |
 | Held-out `own_P` eligibility | Manifest access and split regeneration during pre-W5 verification, issue #343 | Existing split retired from confirmatory use under the current protocol |
-| Confirmatory test authorization | Signed `PilotFreeze`, eligible split and one-shot claim immediately before separately authorized execution | Pending |
+| Confirmatory test authorization | Signed `PilotFreeze`, eligible split and one-shot claim immediately before separately authorized execution | Delegated provisional execution completed (`V2-D130`, `W5_PROSPECTIVE_FREEZE.md`); awaiting Project Owner final review and sign-off |
 | Project Owner W5 authorization | W5 tracker #75 and child issues #326–#338 | Granted for W5 development |
 
 The historical G-TS result establishes byte integrity only. A future confirmatory replacement requires prospective generation, an independent access ledger, an eligible split, genuine freeze signatures and separate execution authorization. See `evaluation/pilot/OWN_P_QUARANTINE.md` and `evaluation/pilot/PDP-1_PROTOCOL.md`.
@@ -107,7 +107,7 @@ public API import-boundary and role checks
 - `UM-014`: [#337](https://github.com/eMinders/ChronaMind/issues/337)
 - `C-025`: [#338](https://github.com/eMinders/ChronaMind/issues/338)
 
-PR #350 merged the thirteen W5 implementation tasks into `main` at `9ef4750`. Each child issue is closed with its development acceptance record. Tracker [#75](https://github.com/eMinders/ChronaMind/issues/75) remains open for the prospective G5 and G5b measurements. The [W6 tracker](https://github.com/eMinders/ChronaMind/issues/76) requires both gates on `main` and Project Owner authorization to enter W6.
+PR #350 merged the thirteen W5 implementation tasks into `main` at `9ef4750`. Each child issue is closed with its development acceptance record. PR #364 supplies the prospective G5 and G5b evidence (`reports/w5/`, `reports/closure/75-w5-gates.md`) ready for final Project Owner review, sign-off, and merge to close tracker [#75](https://github.com/eMinders/ChronaMind/issues/75). The [W6 tracker](https://github.com/eMinders/ChronaMind/issues/76) requires both gates on `main` and Project Owner authorization to enter W6.
 
 ## Pre-W6 execution sequence
 
