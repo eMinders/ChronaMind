@@ -252,3 +252,38 @@
     background-color: color-mix(in srgb, var(--border) 70%, var(--foreground));
   }
 }
+
+/*
+ * Skip link: sits just above the top edge until it receives keyboard focus,
+ * then slides down into view. A plain `:focus` rule (not a Tailwind `focus:`
+ * utility) so the show/hide is not subject to cascade-layer ordering.
+ */
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 50;
+  transform: translateY(-160%);
+  transition: transform 150ms ease-out;
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/*
+ * Reduced motion: when the user asks the OS for less motion, neutralize every
+ * animation and transition (the pulse, the chevron slide, hover colour
+ * shifts). The `motion-safe:` variants gate the intentional animations in the
+ * components; this is the safety net for anything not wrapped in one.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -11,7 +11,7 @@ export function EmptyState({ text, action, className }: EmptyStateProps) {
   return (
     <div
       className={cn(
-        "flex flex-col items-start gap-2 rounded-md border border-dashed border-border bg-muted/40 px-3 py-3 text-sm text-muted-foreground",
+        "flex flex-col items-start gap-2 rounded-lg border border-dashed border-border bg-muted/40 px-3 py-3 text-sm text-muted-foreground",
         className,
       )}
     >

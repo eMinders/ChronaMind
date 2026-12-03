@@ -8,6 +8,7 @@ import {
   looksLikeEmail,
   passwordProblems,
 } from "@/auth/passwordRules";
+import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -27,7 +28,7 @@ interface LocationState {
 }
 
 const INPUT =
-  "w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function Field({
   id,
@@ -140,8 +141,9 @@ export function Login() {
       <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>
-      <Card className="w-full max-w-md">
-        <CardHeader>
+      <Card className="w-full max-w-md shadow-lg shadow-primary/10">
+        <CardHeader className="text-center">
+          <BrandMark className="mx-auto size-10 text-base" />
           <CardTitle>ChronaMind Studio</CardTitle>
           {import.meta.env.VITE_DEMO_MODE === "mock" && (
             <ModeBadge mode="mock" />

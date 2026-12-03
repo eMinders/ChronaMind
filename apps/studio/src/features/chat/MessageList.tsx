@@ -31,7 +31,7 @@ export function MessageList({ messages, pendingText }: MessageListProps) {
         <>
           <Bubble role="user" content={pendingText} />
           <li
-            className="self-start text-sm text-muted-foreground"
+            className="self-start motion-safe:animate-pulse text-sm text-muted-foreground"
             role="status"
           >
             The assistant is thinking…
@@ -56,8 +56,8 @@ function Bubble({
       className={cn(
         "max-w-[85%] rounded-lg px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap",
         mine
-          ? "self-end bg-primary text-primary-foreground"
-          : "self-start border border-border bg-card text-foreground",
+          ? "self-end rounded-br-sm bg-primary text-primary-foreground shadow-sm"
+          : "self-start rounded-bl-sm border border-border bg-card text-foreground",
       )}
     >
       <span className="sr-only">{mine ? "You: " : "Assistant: "}</span>

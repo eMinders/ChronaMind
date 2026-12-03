@@ -78,9 +78,18 @@ function Explorer({ userKey }: { userKey: string }) {
 
   return (
     <section className="space-y-5">
-      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold">
-        Memory Explorer
-      </h1>
+      <header className="space-y-1">
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="text-2xl font-semibold tracking-tight"
+        >
+          Memory Explorer
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          What the engine holds about you, grouped by category.
+        </p>
+      </header>
       <div className="space-y-2">
         <label htmlFor="memory-search" className="block text-sm font-medium">
           Search memory
@@ -95,7 +104,7 @@ function Explorer({ userKey }: { userKey: string }) {
             if (value.trim() !== term) setDebounced("");
             setInput(value);
           }}
-          className="w-full max-w-lg rounded-md border border-input bg-background px-3 py-2"
+          className="w-full max-w-lg rounded-lg border border-input bg-background px-3 py-2"
         />
         {term.length === 1 && (
           <p className="text-sm">Type at least 2 characters</p>

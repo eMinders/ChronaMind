@@ -100,7 +100,7 @@ export function ChangesList({ changesView, onOpen }: ChangesListProps) {
       {conversation.length > 0 ? (
         <details
           data-testid="changes-conversation-record"
-          className="rounded-md border border-border bg-muted/25 p-3"
+          className="rounded-lg border border-border bg-muted/25 p-3"
         >
           <summary className="cursor-pointer list-item text-sm font-semibold tracking-tight text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
             Conversation record ({conversation.length})
