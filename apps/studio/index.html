@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0B0C0F" />
+    <!-- Apply a stored light theme before first paint; dark is the default. -->
+    <script>
+      try {
+        if (localStorage.getItem("chronamind-theme") === "light") {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      } catch {
+        // storage unavailable: keep the dark default
+      }
+    </script>
     <title>ChronaMind Studio</title>
   </head>
   <body>

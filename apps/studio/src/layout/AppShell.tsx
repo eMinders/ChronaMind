@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { HealthIndicator } from "./HealthIndicator";
+import { ThemeToggle } from "./ThemeToggle";
 
 export type DemoMode = "live" | "mock";
 
@@ -99,6 +100,7 @@ export function AppShell({ children, demoMode }: AppShellProps) {
           <HealthIndicator />
           <ModeBadge mode={resolvedMode} />
           <UserMenu />
+          <ThemeToggle />
         </div>
       </header>
 

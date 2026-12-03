@@ -1,10 +1,17 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
 
+/*
+ * Themes: dark is the default (no attribute on <html>); light mode is opt-in
+ * via `data-theme="light"`, set before first paint by index.html and kept in
+ * sync by `src/theme/theme.ts`. Every surface, ink and state colour is a token
+ * below; components never hardcode a theme colour.
+ */
+
 :root {
   --radius: 0.625rem;
 
-  /* Dark-first surface ladder: canvas -> surface 1 (card) -> surface 2 -> surface 3 (elevated). */
+  /* Dark (default). Surface ladder: canvas -> surface 1 (card) -> surface 2 -> surface 3 (elevated). */
   --background: #0b0c0f;
   --foreground: #f4f5f7;
   --card: #121318;
@@ -44,6 +51,42 @@
   --info: #60a5fa;
 }
 
+:root[data-theme="light"] {
+  --background: #f5f6f8;
+  --foreground: #16181d;
+  --card: #ffffff;
+  --card-foreground: #16181d;
+  --popover: #ffffff;
+  --popover-foreground: #16181d;
+
+  --primary: #4adede;
+  --primary-foreground: #0b0c0f;
+  --primary-hover: #2bc8c8;
+
+  --secondary: #edf0f4;
+  --secondary-foreground: #16181d;
+  --muted: #edf0f4;
+  --muted-foreground: #5c6270;
+  --accent: #eef1f5;
+  --accent-foreground: #16181d;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e2e5eb;
+  --input: #d5d9e2;
+  --ring: #0fa3a3;
+
+  --surface-2: #f0f2f5;
+  --surface-3: #ffffff;
+  --foreground-secondary: #4b505c;
+  --foreground-muted: #6e7382;
+
+  --success: #059669;
+  --warning: #b45309;
+  --danger: #dc2626;
+  --info: #2563eb;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -77,6 +120,51 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+}
+
+/*
+ * A few status badges still use literal Tailwind pastel steps (emerald-50,
+ * amber-100, …) that read as bright chips on the dark canvas. In dark mode we
+ * override those palette variables with dark tints; light mode keeps the
+ * original pastels, which were designed for light.
+ */
+:root:not([data-theme="light"]) {
+  --color-emerald-50: #34d3991a;
+  --color-emerald-200: #34d39933;
+  --color-emerald-300: #34d3994d;
+  --color-emerald-700: #34d399;
+  --color-emerald-900: #6ee7b7;
+  --color-amber-50: #fbbf241a;
+  --color-amber-100: #fbbf2426;
+  --color-amber-300: #fbbf244d;
+  --color-amber-400: #fbbf2480;
+  --color-amber-700: #fbbf24;
+  --color-amber-950: #fde68a;
+  --color-red-50: #f871711a;
+  --color-red-300: #f871714d;
+  --color-red-900: #fca5a5;
+  --color-violet-50: #a78bfa1a;
+  --color-violet-300: #a78bfa4d;
+  --color-violet-900: #c4b5fd;
+  --color-blue-50: #60a5fa1a;
+  --color-blue-300: #60a5fa4d;
+  --color-blue-900: #93c5fd;
+  --color-slate-100: #94a3b81f;
+  --color-slate-300: #94a3b84d;
+  --color-slate-800: #cbd5e1;
+  --color-slate-900: #e2e8f0;
+  --color-teal-50: #2dd4bf1a;
+  --color-teal-300: #2dd4bf4d;
+  --color-teal-900: #5eead4;
+  --color-indigo-50: #818cf81a;
+  --color-indigo-300: #818cf84d;
+  --color-indigo-900: #a5b4fc;
+  --color-rose-50: #fb71851a;
+  --color-rose-300: #fb71854d;
+  --color-rose-900: #fda4af;
+  --color-sky-50: #38bdf81a;
+  --color-sky-300: #38bdf84d;
+  --color-sky-900: #7dd3fc;
 }
 
 @theme {
@@ -133,6 +221,10 @@
     color-scheme: dark;
   }
 
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
   }
@@ -157,6 +249,6 @@
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background-color: #3a3e4c;
+    background-color: color-mix(in srgb, var(--border) 70%, var(--foreground));
   }
 }
