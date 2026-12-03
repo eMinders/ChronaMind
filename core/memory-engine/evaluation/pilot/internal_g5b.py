@@ -1,6 +1,7 @@
 """Offline internal G5b assessment. Invoke scripts/run_internal_g5b.sh."""
 
 import asyncio
+import fcntl
 import gzip
 import json
 import os
@@ -125,7 +126,7 @@ async def publish(root):
                                 status="predicted", rows=len(rows), prediction_sha256=digest(canonical_json(rows))
                             )
                         except Exception as exc:
-                            cell.update(status="failed", error=type(exc).__name__, detail=str(exc))
+                            cell.update(status="failed", error=type(exc).__name__)
                         options = root / f"{principal}.options.jsonl"
                         if options.exists():
                             cell["options"] = [json.loads(line) for line in options.read_text().splitlines()]
@@ -151,9 +152,20 @@ def commit(root):
             for step, row in enumerate(rows, 20)
         )
     raw = canonical_json(grid)
-    (root / "predictions.json.gz").write_bytes(gzip.compress(raw, mtime=0))
-    with (root / "commitment.json").open("x") as f:
-        json.dump(dict(sha256=digest(raw), rows=len(grid), time=now()), f)
+    with (root / ".publication.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        marker = root / "commitment.json"
+        if marker.exists():
+            raise FileExistsError("predictions_already_committed")
+        payload = root / "predictions.json.gz"
+        if payload.exists():
+            if gzip.decompress(payload.read_bytes()) != raw:
+                raise ValueError("uncommitted_payload_conflict")
+        else:
+            temporary = payload.with_suffix(".tmp")
+            temporary.write_bytes(gzip.compress(raw, mtime=0))
+            temporary.replace(payload)
+        write(marker, dict(sha256=digest(raw), rows=len(grid), time=now()))
 
 
 def score(root):
