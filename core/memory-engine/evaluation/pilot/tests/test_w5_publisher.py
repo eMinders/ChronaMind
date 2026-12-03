@@ -102,13 +102,15 @@ def enrollment(cfg: publisher.PublisherConfig) -> EnrollmentMetadata:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("adapter", ["u-public-v1", "u-public-v2"])
+@pytest.mark.parametrize("adapter", ["u-public-v1", "u-public-v2", "u-public-v3"])
 @pytest.mark.parametrize("arm", ["P-0", "P-5", "P-10", "X-nosticky"])
 async def test_signed_adapter_selects_causal_form_policy(tmp_path, monkeypatch, adapter, arm) -> None:
     cfg = publisher.PublisherConfig.model_validate({**config(tmp_path).model_dump(), "adapter": adapter})
     raw = public(cfg)["conditions"][0]
     for i, event in enumerate(raw["turns"]):
         color = "blue" if i < 21 else "amber"
+        if adapter == "u-public-v3" and 23 <= i <= 28:
+            color = ("blue", "amber", "green", "red", "offpolicy", "amber")[i - 23]
         event["text"] = f"For context_2, I went with action_2_{color}."
     case = publisher.Condition.model_validate_json(json.dumps(raw))
     caller = SimpleNamespace(principal="invented", write_scope="/u/invented/")
@@ -138,11 +140,12 @@ async def test_signed_adapter_selects_causal_form_policy(tmp_path, monkeypatch, 
     summary = rows[60]
     assert isinstance(summary, dict)
     snapshots = summary["snapshots"]
-    assert [s["preferences"].get("pref_2") for s in snapshots[20:25]] == (
-        ["blue", "blue", "blue", "blue", "amber"]
-        if adapter == "u-public-v1"
-        else ["blue", "blue", None, "amber", "amber"]
-    )
+    expected = {
+        "u-public-v1": ["blue", "blue", "blue", "blue", "amber"],
+        "u-public-v2": ["blue", "blue", None, "amber", "amber"],
+        "u-public-v3": ["blue", "blue", None, "amber", None],
+    }
+    assert [s["preferences"].get("pref_2") for s in snapshots[20:25]] == expected[adapter]
     forms = rows[:60:3]
     assert sum(isinstance(row, dict) and row["personalized"] for row in forms) == user_adapter.MODEL_FORM_BUDGETS[arm]
     if arm != "P-0":
@@ -153,8 +156,20 @@ async def test_signed_adapter_selects_causal_form_policy(tmp_path, monkeypatch, 
         )
     if adapter == "u-public-v1":
         assert supports[2] == ("t17", "t18", "t19", "t20", "t21")
-    else:
+    elif adapter == "u-public-v2":
         assert supports[2] == ("t21", "t22")
+    else:
+        assert ("t20", "t21", "t22") in supports
+        assert ("t22", "t23", "t24") in supports
+        assert [s["preferences"].get("pref_2") for s in snapshots[24:31]] == [
+            None,
+            "amber",
+            None,
+            None,
+            None,
+            None,
+            "amber",
+        ]
 
 
 def test_public_grid_matches_signed_order_and_scorer_ids(tmp_path, monkeypatch) -> None:
@@ -296,6 +311,8 @@ def test_publisher_validates_schedule_from_the_signed_revision(
         )
         raw = publisher.JointConfig(version=2, P=cfg, U=fixture).model_dump_json().encode()
     else:
+        if defect is None:
+            cfg = cfg.model_copy(update={"adapter": "u-public-v3"})
         raw = cfg.model_dump_json().encode()
     if defect == "legacy_p":
         raw = canonical_json(

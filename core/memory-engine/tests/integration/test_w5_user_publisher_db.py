@@ -121,6 +121,15 @@ async def test_publisher_runs_all_arms_from_a_public_timeline(
                 {"action": "silver", "personalized": False},
                 {"action": "teal", "personalized": True},
             ]
+            transient = case.model_copy(update={"turns": (*case.turns[:21], changed.turns[21], *case.turns[22:])})
+            v3 = config.model_copy(update={"adapter": "u-public-v3"})
+            restored = await execute(v3, connection, "c" * 64, transient, "P-10", tmp_path, closes_at=closes)
+            assert restored[3:12:3] == [
+                {"action": "red", "personalized": True},
+                {"action": "silver", "personalized": False},
+                {"action": "red", "personalized": True},
+            ]
+            assert restored[-7:] == [False] * 7
     assert all(len(rows) == 68 for rows in results.values())
     assert [sum(r["personalized"] for r in results[arm][:60:3]) for arm in ("P-0", "P-5", "P-10")] == [0, 5, 10]
     assert results["P-10"][-7:] == [False] * 7

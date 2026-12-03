@@ -9,17 +9,17 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from chronamind_cognition.facets import PublicEngine, infer_facet
+from chronamind_cognition.facets import PublicEngine, infer_facet, propose_durable_facet
 from chronamind_cognition.personalization import personalization_context, recommend_option
 from custom_memory_engine.api.artifacts import ArtifactStats, VisibleReference
 from custom_memory_engine.api.entry import CallerContext, EntryError
-from custom_memory_engine.api.facet_predicate import read_observation
+from custom_memory_engine.api.facet_predicate import Observation, read_observation
 from custom_memory_engine.api.runtime import Receipt, Rejected
 from evaluation.harness.models import Record
 from evaluation.pilot.w5_gate_analysis import MODEL_FORM_BUDGETS, Noise
 from evaluation.pilot.w5_public_personalization import Turn, ingest, probe
 
-type UserAdapter = Literal["u-public-v1", "u-public-v2"]
+type UserAdapter = Literal["u-public-v1", "u-public-v2", "u-public-v3"]
 
 Key = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
@@ -183,7 +183,9 @@ async def run_condition_arm(
     snapshots = []
     sources: list[str] = []
     context2_history: list[tuple[str, str | None]] = []
+    durable_history: list[Observation | None] = []
     latest = None
+    expected_slot = None
     used = 0
     for i, event in enumerate(case.turns):
         step = i if i < 20 else 20 + 3 * (i - 20)
@@ -193,7 +195,9 @@ async def run_condition_arm(
             for item in evidence:
                 if item.semantic_slot and item.semantic_slot.startswith("preference."):
                     _, slot, value = item.semantic_slot.split(".")
-                    if slot != "context_2" or item.artifact_id == latest:
+                    if slot != "context_2" or (
+                        item.artifact_id == latest and (expected_slot is None or item.semantic_slot == expected_slot)
+                    ):
                         prefs.setdefault(slot, value)
         snapshots.append(
             {"time_point": step, "preferences": {k.replace("context_", "pref_"): v for k, v in prefs.items()}}
@@ -233,6 +237,8 @@ async def run_condition_arm(
         if model and adapter == "u-public-v2":
             parsed = read_observation(event.key, user.write_scope, event.text)
             context2_history.append((ingested_id, parsed.value if parsed and parsed.slot == "context_2" else None))
+        if model and adapter == "u-public-v3":
+            durable_history.append(read_observation(ingested_id, user.write_scope, event.text))
         observe(event)
         if model and 19 <= i < 39:
             support = sources[-5:]
@@ -248,6 +254,13 @@ async def run_condition_arm(
                 if len(support) < 2:
                     latest = None
                     continue
+            elif adapter == "u-public-v3":
+                candidate = propose_durable_facet(durable_history, scope=user.write_scope, slot="context_2")
+                if candidate is None:
+                    latest = None
+                    continue
+                support = list(candidate.sources)
+                expected_slot = candidate.predicate.key
             receipt = await infer_facet(
                 engine,
                 agent,
