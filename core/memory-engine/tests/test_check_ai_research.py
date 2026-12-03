@@ -7,12 +7,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from scripts import check_ai_research as verifier
+ENGINE = Path(__file__).resolve().parents[1]
 
 
 def run_cli(cwd: Path, path: str) -> tuple[int, dict]:
     process = subprocess.run(
-        [sys.executable, str(verifier.ENGINE / "scripts/check_ai_research.py")],
+        [sys.executable, str(ENGINE / "scripts/check_ai_research.py")],
         cwd=cwd,
         env={**os.environ, "PATH": path},
         capture_output=True,
@@ -29,13 +29,10 @@ def run_cli(cwd: Path, path: str) -> tuple[int, dict]:
 
 
 def test_synthetic_verification_from_repository_root() -> None:
-    code, report = run_cli(verifier.ENGINE.parents[1], os.environ["PATH"])
+    code, report = run_cli(ENGINE.parents[1], os.environ["PATH"])
     assert code == 0 and report["passed"], report
     assert report["historical_confirmatory_authorized"] is False
-    assert (
-        report["git_head"]
-        == subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=verifier.ENGINE, text=True).strip()
-    )
+    assert report["git_head"] == subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ENGINE, text=True).strip()
     checks = {check["name"]: check for check in report["checks"]}
     assert set(checks) == {
         "revision",
