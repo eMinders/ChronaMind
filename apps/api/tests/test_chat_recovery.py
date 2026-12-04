@@ -12,12 +12,8 @@ from app.core.langgraph import graph
 from app.schemas.chat import Message
 
 
-@pytest.mark.parametrize("failure", ["first_model", "tool", "model_after_tool"])
-@pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("follow_up", ["First request", "Different request"])
-def test_next_submission_after_failure(
-    monkeypatch: pytest.MonkeyPatch, stream: bool, follow_up: str, failure: str
-) -> None:
+@pytest.fixture
+def chat_session(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(graph, "AsyncPostgresSaver", lambda _: InMemorySaver())
     monkeypatch.setattr(InMemorySaver, "setup", AsyncMock(), raising=False)
     monkeypatch.setattr(graph.LangGraphAgent, "_get_connection_pool", AsyncMock())
@@ -25,7 +21,16 @@ def test_next_submission_after_failure(
     save = AsyncMock()
     monkeypatch.setattr(graph.memory_engine, "add", save)
     monkeypatch.setattr(graph.settings, "LANGFUSE_TRACING_ENABLED", False)
-    agent = graph.LangGraphAgent()
+    return graph.LangGraphAgent(), save
+
+
+@pytest.mark.parametrize("failure", ["first_model", "tool", "model_after_tool"])
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("follow_up", ["First request", "Different request"])
+def test_next_submission_after_failure(
+    monkeypatch: pytest.MonkeyPatch, stream: bool, follow_up: str, failure: str, chat_session
+) -> None:
+    agent, save = chat_session
     error = ValueError("interrupted reply")
     request_tool = AIMessage(
         content="Looking it up" if stream else "", tool_calls=[{"name": "lookup", "args": {}, "id": "tool-1"}]
@@ -78,14 +83,46 @@ def test_next_submission_after_failure(
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("follow_up", ["Tuesday", "Wednesday"])
+def test_recover_after_resolving_human_interrupt(monkeypatch, chat_session, stream, follow_up):
+    agent, save = chat_session
+    ask = AIMessage(content="", tool_calls=[{"name": "ask_human", "args": {"question": "Which day?"}, "id": "day"}])
+    call = AsyncMock(side_effect=[ask, ValueError("interrupted reply"), AIMessage(content="Recovered")])
+    monkeypatch.setattr(agent.llm_service, "call", call)
+
+    async def send(text):
+        messages = [Message(role="user", content=text)]
+        if stream:
+            return "".join([part async for part in agent.get_stream_response(messages, "session", "1")])
+        return (await agent.get_response(messages, "session", "1"))[-1].content
+
+    async def exercise():
+        assert await send("Book lunch") == "Which day?"
+        with pytest.raises(Exception, match="interrupted reply"):
+            await send("Tuesday")
+        save.assert_not_called()
+        assert await send(follow_up) == "Recovered"
+        await asyncio.sleep(0)
+        save.assert_awaited_once()
+        expected = ["Tuesday"] if follow_up == "Tuesday" else ["Tuesday", follow_up]
+        for transcript in (convert_to_openai_messages(call.await_args.args[0]), save.await_args.args[1]):
+            assert [m["content"] for m in transcript if m["content"] in {"Tuesday", "Wednesday"}] == expected
+
+    asyncio.run(exercise())
+
+
 def test_only_the_whole_submitted_batch_is_a_retry() -> None:
     batch = [Message(role="user", content="First"), Message(role="user", content="Second")]
-    values = {"messages": [HumanMessage(content=m.content) for m in batch], "submission_size": 2}
+    fresh = StateSnapshot({}, (), {}, None, None, None, (), ())
+    values = graph._turn_input(fresh, batch, "")
+    assert isinstance(values, dict)
+    values["messages"] = [HumanMessage(content=m.content) for m in batch]
     state = StateSnapshot(
         values, ("chat",), {}, None, None, None, (PregelTask("node", "chat", (), error="failed"),), ()
     )
     assert graph._turn_input(state, batch, "") is None
     assert graph._turn_input(state, batch[1:], "") is not None
-    # Checkpoints written before submission_size was introduced can still resume a matching prompt.
-    del values["submission_size"]
+    # Checkpoints written before submission tracking can still resume a matching prompt.
+    del values["submission_digest"]
     assert graph._turn_input(state, batch, "") is None

@@ -1,6 +1,8 @@
 """This file contains the LangGraph Agent/workflow and interactions with the LLM."""
 
 import asyncio
+import hashlib
+import json
 from typing import (
     AsyncGenerator,
     Optional,
@@ -66,29 +68,38 @@ PostgresConnPool = AsyncConnectionPool[AsyncConnection[DictRow]]
 
 
 def _turn_input(state: StateSnapshot, messages: list[Message], relevant_memory: str) -> Command | dict | None:
+    incoming = dump_messages(messages)
+    submission = hashlib.sha256(json.dumps(incoming, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if state.interrupts:
-        return Command(resume=messages[-1].content)
+        return Command(resume=messages[-1].content, update={"submission_digest": submission})
     turn = {
-        "messages": dump_messages(messages),
+        "messages": incoming,
         "long_term_memory": relevant_memory or "No relevant memory found.",
-        "submission_size": len(messages),
+        "submission_digest": submission,
     }
     if not any(task.error for task in state.tasks):
         return turn
 
     history = state.values["messages"]
-    end = len(history)
-    # Tool rounds belong to this attempt, but were never part of the submitted prompt.
-    while end:
-        last = history[end - 1]
-        if not (isinstance(last, ToolMessage) or (isinstance(last, AIMessage) and last.tool_calls)):
-            break
-        end -= 1
-    size = len(messages)
-    if state.values.get("submission_size", size) == size and end >= size:
-        previous = convert_to_openai_messages(history[end - size : end])
-        if [(m["role"], m["content"]) for m in previous] == [(m.role, m.content) for m in messages]:
-            return None  # Resume the failed node with any completed tool results intact.
+    previous_digest = state.values.get("submission_digest")
+    if previous_digest == submission:
+        return None  # Resume the failed node with any completed tool results intact.
+    if previous_digest is None:
+        # Older checkpoints have only the transcript. Human answers appear as tool results.
+        end = len(history)
+        while end:
+            last = history[end - 1]
+            if isinstance(last, ToolMessage) and last.name == "ask_human":
+                if len(messages) == 1 and messages[0].role == "user" and messages[0].content == last.content:
+                    return None
+                break
+            if not (isinstance(last, ToolMessage) or (isinstance(last, AIMessage) and last.tool_calls)):
+                break
+            end -= 1
+        if end >= len(messages):
+            previous = convert_to_openai_messages(history[end - len(messages) : end])
+            if previous == incoming:
+                return None
 
     if state.next == ("tool_call",):
         # The new prompt supersedes the failed tool call. Retain any visible assistant text,
