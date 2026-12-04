@@ -24,6 +24,14 @@ def test_request_timeout_capped_by_total(monkeypatch):
     assert Settings().LLM_REQUEST_TIMEOUT == 5
 
 
+def test_settings_parse_streaming_and_anthropic_base_url(monkeypatch):
+    monkeypatch.setenv("LLM_STREAMING", "false")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.invalid/messages")
+    configured = Settings()
+    assert configured.LLM_STREAMING is False
+    assert configured.ANTHROPIC_BASE_URL == "https://gateway.invalid/messages"
+
+
 @pytest.mark.parametrize(
     ("adapter_class", "constructor"),
     [
@@ -41,7 +49,6 @@ def test_provider_timeout_and_overrides(monkeypatch, adapter_class, constructor)
     adapter = adapter_class("test")
     factory = Mock()
     monkeypatch.setattr(router, constructor, factory)
-    monkeypatch.setattr(router, "_HAS_LANGCHAIN_ANTHROPIC", True)
     monkeypatch.setattr(router, "_HAS_LANGCHAIN_GOOGLE", True)
     monkeypatch.setitem(router.llm_router._adapters, adapter.provider_name, adapter)
     monkeypatch.setattr(settings, "LLM_REQUEST_TIMEOUT", 7.5)
@@ -57,7 +64,6 @@ def test_provider_timeout_and_overrides(monkeypatch, adapter_class, constructor)
 
 @pytest.mark.parametrize("alias", ["timeout", "request_timeout", "default_request_timeout"])
 def test_anthropic_effective_timeout(monkeypatch, alias):
-    pytest.importorskip("langchain_anthropic")
     monkeypatch.setitem(router.llm_router._adapters, "anthropic", router.AnthropicAdapter("test"))
     model = router.llm_router.get_chat_model(provider="anthropic", **{alias: 4})
     assert model.default_request_timeout == 4

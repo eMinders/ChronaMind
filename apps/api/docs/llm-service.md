@@ -56,7 +56,7 @@ flowchart TD
 - Wait: exponential backoff, 2s min, 10s max
 - Retries on: `RateLimitError`, `APITimeoutError`, `APIError`
 
-`LLM_REQUEST_TIMEOUT` sets the provider client timeout in seconds (default 20). Set it below the total budget to leave time for another attempt after a stalled connection.
+`LLM_REQUEST_TIMEOUT` sets the provider client timeout in seconds (default 20). Set it below the total budget to leave time for another attempt after a stalled connection. `OPENAI_BASE_URL` configures an OpenAI-compatible `/chat/completions` gateway, while `ANTHROPIC_BASE_URL` configures an Anthropic Messages gateway. Set `LLM_STREAMING=false` when the upstream gateway does not support token streaming. The API stream route still returns the complete assistant answer after the normal LangGraph invocation.
 
 **Total timeout**: `LLM_TOTAL_TIMEOUT` seconds (default: 60s) caps the entire loop. Without this, worst case is `retries × models × max_wait` — potentially 2+ minutes.
 

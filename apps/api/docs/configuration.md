@@ -27,13 +27,18 @@ cp .env.example .env.development
 
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
-| `OPENAI_API_KEY` | — | Yes | OpenAI API key |
-| `DEFAULT_LLM_MODEL` | `gpt-5-mini` | No | Starting model — see [LLM Service](llm-service.md) for fallback order |
+| `DEFAULT_PROVIDER` | `openai` | No | Use `openai` for Chat Completions or `anthropic` for Messages |
+| `OPENAI_API_KEY` | — | For OpenAI | OpenAI or OpenAI-compatible API key |
+| `OPENAI_BASE_URL` | *(empty)* | No | Custom OpenAI-compatible `/chat/completions` base URL |
+| `ANTHROPIC_API_KEY` | *(empty)* | For Anthropic | Anthropic Messages API key |
+| `ANTHROPIC_BASE_URL` | *(empty)* | No | Gateway root, including any proxy prefix. The SDK appends `/v1/messages` |
+| `DEFAULT_LLM_MODEL` | `gpt-5.6-luna` | No | Starting model — see [LLM Service](llm-service.md) for fallback order |
 | `DEFAULT_LLM_TEMPERATURE` | `0.2` | No | Temperature for chat completions |
 | `MAX_TOKENS` | `2000` | No | Max tokens per LLM response |
 | `MAX_LLM_CALL_RETRIES` | `3` | No | Retries per model before switching to fallback |
 | `LLM_REQUEST_TIMEOUT` | `20` | No | Provider request timeout in seconds (positive, capped at the total budget) |
 | `LLM_TOTAL_TIMEOUT` | `60` | No | Max seconds for the entire fallback loop |
+| `LLM_STREAMING` | `true` | No | Enable upstream token streaming. When false, the stream route emits the complete graph answer once |
 | `SESSION_NAMING_ENABLED` | `true` | No | Auto-generate a session title from the user's first message using an LLM background task |
 
 ---
