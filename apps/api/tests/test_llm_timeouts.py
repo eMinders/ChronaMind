@@ -49,7 +49,19 @@ def test_provider_timeout_and_overrides(monkeypatch, adapter_class, constructor)
     for override in ({}, {"timeout": 3}, {"request_timeout": 4}):
         router.llm_router.get_chat_model(provider=adapter.provider_name, **override)
         kwargs = factory.call_args.kwargs
-        assert {k: kwargs[k] for k in ("timeout", "request_timeout") if k in kwargs} == (override or {"timeout": 7.5})
+        expected = override or {"timeout": 7.5}
+        if adapter_class is router.AnthropicAdapter:
+            expected = {"timeout": next(iter(expected.values()))}
+        assert {k: kwargs[k] for k in ("timeout", "request_timeout") if k in kwargs} == expected
+
+
+@pytest.mark.parametrize("alias", ["timeout", "request_timeout", "default_request_timeout"])
+def test_anthropic_effective_timeout(monkeypatch, alias):
+    pytest.importorskip("langchain_anthropic")
+    monkeypatch.setitem(router.llm_router._adapters, "anthropic", router.AnthropicAdapter("test"))
+    model = router.llm_router.get_chat_model(provider="anthropic", **{alias: 4})
+    assert model.default_request_timeout == 4
+    assert not {"timeout", "default_request_timeout", "request_timeout"} & model.model_kwargs.keys()
 
 
 @pytest.mark.parametrize("total_expires", [False, True])

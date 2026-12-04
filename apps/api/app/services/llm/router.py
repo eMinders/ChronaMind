@@ -540,6 +540,12 @@ class DynamicLLMRouter:
     ) -> BaseChatModel:
         """Obtain a LangChain BaseChatModel from the requested or default provider."""
         adapter = self.get_adapter(provider)
+        if isinstance(adapter, AnthropicAdapter):
+            # The Anthropic SDK accepts timeout as an alias for default_request_timeout.
+            # Unknown keywords are forwarded to the Messages API as generation parameters.
+            for alias in ("default_request_timeout", "request_timeout"):
+                if alias in kwargs:
+                    kwargs.setdefault("timeout", kwargs.pop(alias))
         if "timeout" not in kwargs and "request_timeout" not in kwargs:
             kwargs["timeout"] = settings.LLM_REQUEST_TIMEOUT
         return adapter.get_chat_model(
