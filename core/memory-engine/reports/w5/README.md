@@ -10,6 +10,8 @@ The [real-provider follow-up](live_preference_followup.md) reports exact model i
 
 On fresh English, Spanish and French histories, the contextual worker recognized four of five changes immediately, compared with three for the previous worker. It eliminated three conflicting states. One HTTP 429 left two stale decisions, and end-to-end p95 increased from 8.41 to 13.63 seconds. The archive reproduces all 30 ordinary decision snapshots. [Paired worker comparison](contextual_preference.md)
 
+On the ordinary FastAPI chat path, the first profile abstained in all twelve decisions. The compact `literal-v2` profile correctly stored all nine choices on a fresh three-language cohort, including three switches and three temporary exceptions. Both studies retained every source episode and made no extra model calls on whole-history replay. [Chat studies and offline reproduction](contextual_preference.md#ordinary-chat-first-prospective-edition)
+
 ## Development metering provenance
 
 `dev_feasibility_live_llm.json` summarizes the historical development run. The `.example` endpoint and the provider and tariff labels in the three `dev_*.json` files are publication aliases. The export records token usage and the numeric reference rates used to price it. The statement reconciles 102 unique request receipts with the export for a total of $1.4469400 at those rates. An externally issued invoice would be needed to verify an actual charge.
