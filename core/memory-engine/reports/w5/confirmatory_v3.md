@@ -175,10 +175,29 @@ size and gate arithmetic are identical; what changed is how an unusable answer i
 prediction commitment records the revision at which publishing finished, and this paragraph is the
 record of the split rather than a claim that it did not happen.
 
-**At the time of writing the P suite has no verdict.** `v5` is publishing with no failed cell, no
-commitment, and no sealed byte read. When it completes it must still satisfy the same conjunction,
-including zero false admissions. A run that is still going is not a gate that passed, and neither is a
-run that has been stopped twice.
+### The residual failure rate, and what it costs
+
+After both fixes the edition still loses the occasional scenario to an unreproducible `ValueError`.
+Three of roughly 54 scenario-attempts have failed — `p0005` and `p0010` on an unusable answer, `p0045`
+after all sixteen of its `P` calls had settled and before its `X-freeform` arm had sent any — and each
+one produced a different decision when re-attempted in isolation, so the failures are stochastic
+rather than properties of those scenarios. Every one of the three was re-attempted and every re-attempt
+succeeded, which is the design's own rule: a cell is re-attempted only while it has produced **no
+decision**, and a failed cell is never replaced. The partial ledgers of every re-attempted cell are
+retained with their digests.
+
+That policy has a price that must be stated: because a failed attempt yields no outcome, re-attempting
+until a cell produces one is selection on an *infrastructure* failure and not on the result, but a
+scenario whose model proposals the engine rejects may be systematically harder, so the 384 cells are
+not a strictly random draw from the generator. At the observed rate the effect is bounded by a few
+percent of cells and no arm is favoured by construction — the failure happens before either arm's
+scenario probe in two of the three cases — but it is a limitation of this edition and not a footnote to
+be dropped.
+
+**At the time of writing the P suite has no verdict.** `v5` is publishing with no failed cell
+outstanding, no commitment, and no sealed byte read; at the measured rate it needs about five more
+hours. When it completes it must still satisfy the same conjunction, including zero false admissions. A
+run that is still going is not a gate that passed, and neither is a run that has been stopped twice.
 
 ## Two engineering findings closed in this edition
 
