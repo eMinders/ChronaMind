@@ -155,14 +155,20 @@ export async function request<T>(
     body = new URLSearchParams(form);
   }
 
+  const requestSignal = combinedSignal(timeoutMs, signal);
   let response: Response;
+  let payload: unknown;
   try {
     response = await fetch(path, {
       method,
       headers,
       body,
-      signal: combinedSignal(timeoutMs, signal),
+      signal: requestSignal,
     });
+    if (!response.ok) notifyIfUnauthorized(response, auth);
+    payload =
+      response.status === 204 ? null : await response.json().catch(() => null);
+    requestSignal.throwIfAborted();
   } catch (error) {
     if (signal?.aborted) {
       throw error; // the caller cancelled (e.g. a query unmounted): not a failure to report
@@ -174,10 +180,7 @@ export async function request<T>(
     throw new ApiError(0, timedOut ? "timeout" : "network", null);
   }
 
-  const payload: unknown =
-    response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
-    notifyIfUnauthorized(response, auth);
     throw errorFrom(response.status, payload);
   }
   return payload as T;

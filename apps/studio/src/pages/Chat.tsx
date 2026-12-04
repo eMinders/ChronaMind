@@ -54,6 +54,7 @@ function ChatScreen({ session }: { session: AuthSession }) {
   useEffect(() => () => activeSend.current?.abort(), []);
 
   const send = useMutation({
+    onMutate: () => ({ historyAtSend: queryClient.getQueryData(historyKey) }),
     mutationFn: ({ text }: SendTurn): Promise<string | ChatMessage[]> => {
       const controller = new AbortController();
       activeSend.current = controller;
@@ -68,12 +69,13 @@ function ChatScreen({ session }: { session: AuthSession }) {
     onSettled: () => {
       activeSend.current = null;
     },
-    onSuccess: async (reply, { text, keepDraft }) => {
+    onSuccess: async (reply, { text, keepDraft }, context) => {
       if (Array.isArray(reply)) {
         await queryClient.cancelQueries({ queryKey: historyKey, exact: true });
         queryClient.setQueryData(historyKey, reply);
       } else if (
-        queryClient.getQueryData(historyKey) === undefined ||
+        context.historyAtSend === undefined ||
+        queryClient.getQueryData(historyKey) !== context.historyAtSend ||
         queryClient.isFetching({ queryKey: historyKey, exact: true })
       ) {
         // An earlier fetch may have started before the server saved this turn.
