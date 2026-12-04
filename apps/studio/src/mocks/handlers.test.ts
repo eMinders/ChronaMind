@@ -1,7 +1,7 @@
 /** The mock state machine (WEB-13), driven through its handlers without a browser. */
 import { getResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ChatMessage, MemoryView, TimelineView } from "@/api/types";
+import type { MemoryView, TimelineView } from "@/api/types";
 import { LAYLA_EMAIL, LAYLA_HELD_CLAIM_ID } from "./fixtures";
 import { handlers, MOCK_STATE_KEY } from "./handlers";
 
@@ -35,8 +35,49 @@ async function signIn(email: string): Promise<{ user: string; chat: string }> {
   return { user, chat: session.token.access_token };
 }
 
+/** One frame of the mock's reply stream: a token delta, or the empty done-chunk. */
+interface StreamChunk {
+  content: string;
+  done: boolean;
+}
+
+/**
+ * Consume a streamed reply the way the app's `streamChat` does: accumulate
+ * the deltas until the done-chunk and return the finished reply.
+ */
+async function streamReply(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("the mock did not stream a body");
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let full = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let separator: number;
+    while ((separator = buffer.indexOf("\n\n")) !== -1) {
+      const frame = buffer.slice(0, separator);
+      buffer = buffer.slice(separator + 2);
+      const data = frame
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice("data:".length).trimStart())
+        .join("");
+      if (!data) continue;
+      const chunk = JSON.parse(data) as StreamChunk;
+      if (chunk.done) {
+        if (chunk.content) throw new Error(chunk.content);
+        return full;
+      }
+      full += chunk.content;
+    }
+  }
+  return full;
+}
+
 async function say(chat: string, content: string): Promise<void> {
-  await call("/api/v1/chatbot/chat", {
+  const response = await call("/api/v1/chatbot/chat/stream", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${chat}`,
@@ -44,6 +85,7 @@ async function say(chat: string, content: string): Promise<void> {
     },
     body: JSON.stringify({ messages: [{ role: "user", content }] }),
   });
+  await streamReply(response);
 }
 
 async function get<T>(user: string, path: string): Promise<T> {
@@ -76,6 +118,25 @@ describe("mock mode state machine", () => {
     expect(then.beliefs.map((item) => item.content)).toEqual([
       "I live in Berlin",
     ]);
+  });
+
+  it("returns the whole mock session when streaming is disabled", async () => {
+    const { chat } = await signIn("demo@example.com");
+    await say(chat, "I live in Berlin");
+    const response = await call("/api/v1/chatbot/chat", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${chat}` },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Where do I live?" }],
+      }),
+    });
+    const history = await response.json();
+    expect(history).toEqual(await get(chat, "/api/v1/chatbot/messages"));
+    expect(history.messages).toHaveLength(4);
+    expect(history.messages.at(-1)).toEqual({
+      role: "assistant",
+      content: expect.stringContaining("Berlin"),
+    });
   });
 
   it("forgets the present and the past", async () => {
@@ -136,7 +197,7 @@ describe("mock mode state machine", () => {
     const { user, chat } = await signIn("demo@example.com");
     await say(chat, "I live in Berlin");
     await say(chat, "I moved to Paris last week");
-    const ask = await call("/api/v1/chatbot/chat", {
+    const ask = await call("/api/v1/chatbot/chat/stream", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${chat}`,
@@ -146,9 +207,8 @@ describe("mock mode state machine", () => {
         messages: [{ role: "user", content: "Where do I live?" }],
       }),
     });
-    const { messages } = (await ask.json()) as { messages: ChatMessage[] };
     // Checkpoint A, step 5: the answer to "Where do I live?" names Paris.
-    expect(messages.at(-1)?.content).toContain("Paris");
+    expect(await streamReply(ask)).toContain("Paris");
 
     const view = await get<MemoryView>(user, "/api/v1/memory/");
     const record = view.conversation.map((item) => item.content);
@@ -186,7 +246,7 @@ describe("mock mode state machine", () => {
 
   it("answers Layla's question from her seeded memory, and a city message does not move it", async () => {
     const { user, chat } = await signIn(LAYLA_EMAIL);
-    const ask = await call("/api/v1/chatbot/chat", {
+    const ask = await call("/api/v1/chatbot/chat/stream", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${chat}`,
@@ -196,8 +256,7 @@ describe("mock mode state machine", () => {
         messages: [{ role: "user", content: "Where do I live?" }],
       }),
     });
-    const { messages } = (await ask.json()) as { messages: ChatMessage[] };
-    expect(messages.at(-1)?.content).toContain("Cairo");
+    expect(await streamReply(ask)).toContain("Cairo");
 
     await say(chat, "I moved to Paris last week");
     const view = await get<MemoryView>(user, "/api/v1/memory/");

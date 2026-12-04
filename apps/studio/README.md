@@ -75,6 +75,8 @@ signed-in call ends the session; a 401 from the login form ("Incorrect email or 
   After each reply the panel refreshes every 1.5 s for up to 15 s
   (`src/features/chat/memoryPolling.ts`), because the app writes memory a few seconds _after_ it answers. The send time of each message is kept for Time Travel (`turnMarkers.ts`).
 
+Chat streams replies by default. To wait for the complete reply, set `VITE_CHAT_STREAMING=false` when starting Studio. In `apps/studio`, run `VITE_CHAT_STREAMING=false npm run dev`, or add `VITE_CHAT_STREAMING=false` to `.env.local` and restart Vite. For a production or mock bundle, set the variable before `npm run build` or `npm run build:mock` and rebuild. This mode posts the new message to `/api/v1/chatbot/chat`, shows the pending indicator, and replaces the displayed conversation with the server’s full history. The request allows 90 seconds. After a failure, the draft stays in the composer and Retry sends it again only when clicked.
+
 ## Memory Explorer
 
 Open **Memory** to browse five categories and search the signed-in user's memory. The Chat memory panel and Explorer share the current list. The Explorer limits that list to 500 results and sends search terms of 2–300 characters to the memory API.

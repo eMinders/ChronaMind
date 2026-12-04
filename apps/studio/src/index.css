@@ -258,6 +258,17 @@
  * then slides down into view. A plain `:focus` rule (not a Tailwind `focus:`
  * utility) so the show/hide is not subject to cascade-layer ordering.
  */
+/*
+ * Markdown (chat answers): the inline `code` styling from the renderer must
+ * not repeat itself inside a fenced block — the `pre` owns the surface, so
+ * reset the code element when it is the block's content.
+ */
+.markdown pre > code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
 .skip-link {
   position: fixed;
   top: 0.75rem;

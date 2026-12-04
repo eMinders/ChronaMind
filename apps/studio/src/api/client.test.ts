@@ -190,6 +190,24 @@ describe("request: no answer", () => {
     expect([error.status, error.code]).toEqual([0, "network"]);
   });
 
+  it("keeps the deadline active while reading a successful response body", async () => {
+    fetchMock.mockImplementation(
+      async (_path: string, init: RequestInit) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              init.signal?.addEventListener("abort", () =>
+                controller.error(init.signal?.reason),
+              );
+            },
+          }),
+        ),
+    );
+    expect(await caught(request("/chat", { timeoutMs: 20 }))).toMatchObject({
+      code: "timeout",
+    });
+  });
+
   it("a request still pending after its timeout is `timeout`", async () => {
     fetchMock.mockImplementation(
       (_path: string, init: RequestInit) =>

@@ -338,9 +338,8 @@ class LangGraphAgent:
                 # Check if the graph was interrupted during this invocation
                 state = await graph.aget_state(config)
                 if state.next:
-                    interrupt_value = state.tasks[0].interrupts[0].value if state.tasks else "Waiting for input."
-                    logger.info("graph_interrupted", session_id=session_id, interrupt_value=str(interrupt_value))
-                    return [Message(role="assistant", content=str(interrupt_value))]
+                    logger.info("graph_interrupted", session_id=session_id)
+                    return self._visible_history(state)
 
                 openai_msgs = cast(list[dict], convert_to_openai_messages(response["messages"]))
                 asyncio.create_task(
@@ -355,9 +354,8 @@ class LangGraphAgent:
                 return self.__process_messages(response["messages"])
         except GraphInterrupt:
             state = await graph.aget_state(config)
-            interrupt_value = state.tasks[0].interrupts[0].value if state.tasks else "Waiting for input."
-            logger.info("graph_interrupted", session_id=session_id, interrupt_value=str(interrupt_value))
-            return [Message(role="assistant", content=str(interrupt_value))]
+            logger.info("graph_interrupted", session_id=session_id)
+            return self._visible_history(state)
         except Exception as e:
             logger.exception("get_response_failed", error=str(e), session_id=session_id)
             raise
@@ -477,7 +475,14 @@ class LangGraphAgent:
 
         config: RunnableConfig = {"configurable": {"thread_id": session_id}}
         state: StateSnapshot = await graph.aget_state(config=config)
-        return self.__process_messages(state.values["messages"]) if state.values else []
+        return self._visible_history(state)
+
+    def _visible_history(self, state: StateSnapshot) -> list[Message]:
+        """Include the pending human-input prompt alongside the checkpoint's visible messages."""
+        messages = self.__process_messages(state.values.get("messages", [])) if state.values else []
+        for interrupt in state.interrupts:
+            messages.append(Message(role="assistant", content=str(interrupt.value)))
+        return messages
 
     def __process_messages(self, messages: list[BaseMessage]) -> list[Message]:
         openai_style_messages = convert_to_openai_messages(messages)

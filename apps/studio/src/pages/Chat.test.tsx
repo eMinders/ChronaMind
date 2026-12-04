@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import type { MemoryView } from "@/api/types";
 import { AppRoutes } from "@/App";
 import { AUTH_STORAGE_KEY, sessionStore } from "@/auth/sessionStore";
 import { readMarkers } from "@/features/chat/turnMarkers";
-import { json, stubApi, type StubCall } from "@/test/apiStub";
+import { json, sse, stubApi, type StubCall } from "@/test/apiStub";
 
 const SESSION = {
   email: "me@example.com",
@@ -64,13 +64,14 @@ function renderChat() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/chat"]}>
         <AppRoutes devMode={false} availability={false} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { ...view, client };
 }
 
 /** A chat API whose memory answers BEFORE until a message is sent, then AFTER. */
@@ -85,32 +86,71 @@ function chatApi(
     "GET /api/v1/memory/health": json(200, { engine: "up" }),
     "GET /api/v1/chatbot/messages": json(200, { messages: HISTORY }),
     "GET /api/v1/memory/": () => json(200, memory),
-    "POST /api/v1/chatbot/chat": (call) => {
+    "POST /api/v1/chatbot/chat/stream": () => {
       memory = AFTER;
-      const sent = (call.json as { messages: { content: string }[] }).messages;
-      return json(200, {
-        messages: [
-          ...HISTORY,
-          ...sent.map((m) => ({ role: "user", content: m.content })),
-          { role: "assistant", content: "Got it, Paris." },
-        ],
-      });
+      return sse([
+        { content: "Got it, ", done: false },
+        { content: "Paris.", done: false },
+        { content: "", done: true },
+      ]);
     },
     ...overrides,
   });
 }
 
 beforeEach(() => {
+  vi.stubEnv("VITE_CHAT_STREAMING", undefined);
   sessionStorage.clear();
   sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(SESSION));
   sessionStore.reload();
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("Chat", () => {
+  it.each([401, 422])(
+    "expires the stored session after a rejected stream token (%i)",
+    async (status) => {
+      const { fetchMock } = chatApi();
+      renderChat();
+      await screen.findByText("Noted, Berlin.");
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status,
+          headers: { "WWW-Authenticate": "Bearer" },
+        }),
+      );
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "Where do I live?" }));
+      await waitFor(() =>
+        expect(sessionStore.get()).toEqual({
+          session: null,
+          signedOutReason: "expired",
+        }),
+      );
+      expect(sessionStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
+    },
+  );
+
+  it("cancels the active send when leaving the page", async () => {
+    const { fetchMock } = chatApi();
+    const page = renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel })),
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Where do I live?" }));
+    page.unmount();
+    await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  });
+
   it("restores the session's history with the session token", async () => {
     const { calls } = chatApi();
     renderChat();
@@ -118,6 +158,77 @@ describe("Chat", () => {
     expect(await screen.findByText("Noted, Berlin.")).toBeInTheDocument();
     const history = calls.find((c) => c.path === "/api/v1/chatbot/messages");
     expect(history?.headers.Authorization).toBe("Bearer session-tok");
+  });
+
+  it("recovers earlier turns after a successful send when loading history failed", async () => {
+    let loads = 0;
+    chatApi({
+      "GET /api/v1/chatbot/messages": () =>
+        ++loads === 1
+          ? json(500, {})
+          : json(200, {
+              messages: [
+                ...HISTORY,
+                { role: "user", content: "Where do I live?" },
+                { role: "assistant", content: "Got it, Paris." },
+              ],
+            }),
+    });
+    renderChat();
+    await screen.findByText("Couldn't load the conversation");
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Where do I live?" }));
+    expect(await screen.findByText("Noted, Berlin.")).toBeInTheDocument();
+    expect(screen.getAllByText("Got it, Paris.")).toHaveLength(1);
+  });
+
+  it("reconciles a history read that finished before the terminal frame", async () => {
+    const question = "Where do I live?";
+    const latest = [
+      ...HISTORY,
+      { role: "user", content: question },
+      { role: "assistant", content: "Berlin." },
+    ];
+    let persisted = false;
+    let finish!: () => void;
+    const { fetchMock } = chatApi({
+      "GET /api/v1/chatbot/messages": () =>
+        json(200, { messages: persisted ? latest : HISTORY }),
+    });
+    const { client } = renderChat();
+    await screen.findByText("Noted, Berlin.");
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            const encoder = new TextEncoder();
+            controller.enqueue(
+              encoder.encode('data: {"content":"Berlin.","done":false}\n\n'),
+            );
+            finish = () => {
+              controller.enqueue(
+                encoder.encode('data: {"content":"","done":true}\n\n'),
+              );
+              controller.close();
+            };
+          },
+        }),
+      ),
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: question }));
+    persisted = true;
+    await act(() =>
+      client.refetchQueries({ queryKey: ["chat", SESSION.sessionId] }),
+    );
+    expect(screen.getAllByText("Berlin.")).toHaveLength(1);
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getAllByText("Berlin.")).toHaveLength(1);
   });
 
   it("sends only the new message, shows the reply and clears the box", async () => {
@@ -132,13 +243,97 @@ describe("Chat", () => {
     );
     await user.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(await screen.findByText("Got it, Paris.")).toBeInTheDocument();
-    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat");
+    // The reply streams in, then commits; the box clears on success. Wait for
+    // that commit before asserting, so we read the stable message, not the
+    // transient streaming bubble that becomes it.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Got it, Paris.")).toBeInTheDocument();
+    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat/stream");
     expect(send?.json).toEqual({
       messages: [{ role: "user", content: "I moved to Paris last week" }],
     });
     expect(send?.headers.Authorization).toBe("Bearer session-tok");
-    expect(screen.getByLabelText("Message")).toHaveValue("");
+  });
+
+  it("keeps the draft and retries the original prompt when Ask again fails", async () => {
+    const { calls, fetchMock } = chatApi();
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Message"), "A different question");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ detail: "unavailable" }, { status: 500 }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Ask again as a new turn" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("assistant-message")).toHaveLength(2),
+    );
+    await screen.findByText("Got it, Paris.");
+    expect(screen.getByText("Noted, Berlin.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("user-message")).toHaveLength(2);
+    expect(screen.getByLabelText("Message")).toHaveValue(
+      "A different question",
+    );
+    expect(readMarkers(SESSION.email)).toHaveLength(1);
+    expect(calls.find((c) => c.path.endsWith("/stream"))?.json).toEqual({
+      messages: [{ role: "user", content: "I live in Berlin" }],
+    });
+  });
+
+  it("uses full server history when streaming is disabled and retries only on request", async () => {
+    vi.stubEnv("VITE_CHAT_STREAMING", "false");
+    const question = "Where do I live?";
+    const { calls, fetchMock } = chatApi({
+      "POST /api/v1/chatbot/chat": json(500, { detail: "model failed" }),
+    });
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: question }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByLabelText("Message")).toHaveValue(question);
+    expect(calls.filter((call) => call.method === "POST")).toMatchObject([
+      {
+        path: "/api/v1/chatbot/chat",
+        headers: { Authorization: "Bearer session-tok" },
+        json: { messages: [{ role: "user", content: question }] },
+      },
+    ]);
+
+    let finishReply!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishReply = resolve;
+        }),
+    );
+    await user.click(retry);
+    expect(
+      screen.getByLabelText("The assistant is thinking"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toBeDisabled();
+    finishReply(
+      Response.json({
+        messages: [
+          ...HISTORY,
+          { role: "assistant", content: "Previously unseen turn" },
+          { role: "user", content: question },
+          { role: "assistant", content: "Berlin." },
+        ],
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Previously unseen turn")).toBeInTheDocument();
+    expect(screen.getAllByText("Noted, Berlin.")).toHaveLength(1);
+    expect(screen.getAllByTestId("user-message")).toHaveLength(2);
+    expect(readMarkers(SESSION.email)).toHaveLength(1);
   });
 
   it("one click on a suggestion sends it, and the send time is kept for Time Travel", async () => {
@@ -150,8 +345,11 @@ describe("Chat", () => {
       .setup()
       .click(screen.getByRole("button", { name: "انتقلت إلى باريس" }));
 
-    await screen.findByText("Got it, Paris.");
-    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Got it, Paris.")).toBeInTheDocument();
+    const send = calls.find((c) => c.path === "/api/v1/chatbot/chat/stream");
     expect(send?.json).toEqual({
       messages: [{ role: "user", content: "انتقلت إلى باريس" }],
     });
@@ -162,7 +360,9 @@ describe("Chat", () => {
 
   it("a failed reply keeps the typed text and offers Retry", async () => {
     chatApi({
-      "POST /api/v1/chatbot/chat": json(500, { detail: "llm call timed out" }),
+      "POST /api/v1/chatbot/chat/stream": json(500, {
+        detail: "llm call timed out",
+      }),
     });
     renderChat();
     await screen.findByText("Noted, Berlin.");
@@ -184,10 +384,43 @@ describe("Chat", () => {
 
   it("a 5xx reply failure shows a plain sentence, not the server's raw text", async () => {
     chatApi({
-      "POST /api/v1/chatbot/chat": json(500, {
+      "POST /api/v1/chatbot/chat/stream": json(500, {
         detail:
           "failed to get llm response after trying all models: groq answered 429",
       }),
+    });
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Message"), "Where do I live?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(
+      await screen.findByText(
+        "The assistant couldn't answer right now. Try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/failed to get llm response/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("Where do I live?");
+  });
+
+  it("a mid-stream failure shows a plain sentence, not the raw exception", async () => {
+    // The stream starts, then the server ends it with the raw exception as the
+    // final done-chunk (there is no error marker; issue #380). That raw text
+    // must never reach the user.
+    chatApi({
+      "POST /api/v1/chatbot/chat/stream": sse([
+        { content: "Let me check that ", done: false },
+        {
+          content:
+            "failed to get llm response after trying all models: groq answered 429",
+          done: true,
+        },
+      ]),
     });
     renderChat();
     await screen.findByText("Noted, Berlin.");
@@ -216,7 +449,7 @@ describe("Chat", () => {
     "a bare %i on send still says the server can't be reached, not an assistant sentence",
     async (status, body) => {
       chatApi({
-        "POST /api/v1/chatbot/chat": json(status, body),
+        "POST /api/v1/chatbot/chat/stream": json(status, body),
       });
       renderChat();
       await screen.findByText("Noted, Berlin.");
@@ -266,7 +499,9 @@ describe("The memory panel", () => {
       .click(
         screen.getByRole("button", { name: "I moved to Paris last week" }),
       );
-    await screen.findByText("Got it, Paris.");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
 
     await waitFor(
       () => {
@@ -298,7 +533,10 @@ describe("The memory panel", () => {
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Where do I live?" }));
-    expect(await screen.findByText("Got it, Paris.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Got it, Paris.")).toBeInTheDocument();
   });
 
   it("clicking a memory opens its detail drawer", async () => {
@@ -325,13 +563,17 @@ describe("Retrying a failed message", () => {
   it("does not record a second Time Travel marker for the same message", async () => {
     let attempts = 0;
     chatApi({
-      "POST /api/v1/chatbot/chat": () => {
+      "POST /api/v1/chatbot/chat/stream": () => {
         attempts += 1;
         return attempts === 1
-          ? json(500, { detail: "llm call timed out" })
-          : json(200, {
-              messages: [{ role: "assistant", content: "Recovered." }],
-            });
+          ? sse([
+              { content: "Partial reply", done: false },
+              { content: "synthetic model failure", done: true },
+            ])
+          : sse([
+              { content: "Recovered.", done: false },
+              { content: "", done: true },
+            ]);
       },
     });
     renderChat();
@@ -339,9 +581,18 @@ describe("Retrying a failed message", () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "Where do I live?" }));
-    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(attempts).toBe(1);
+    expect(screen.queryByText("Partial reply")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("synthetic model failure"),
+    ).not.toBeInTheDocument();
+    await user.click(retry);
 
-    expect(await screen.findByText("Recovered.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Recovered.")).toBeInTheDocument();
     expect(attempts).toBe(2);
     expect(readMarkers(SESSION.email).map((m) => m.text)).toEqual([
       "Where do I live?",
