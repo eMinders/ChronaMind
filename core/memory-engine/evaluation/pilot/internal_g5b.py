@@ -152,12 +152,19 @@ def commit(root):
         cell = json.loads(path.read_bytes())
         if cell["status"] != "predicted":
             continue
-        tr = root / "traces" / f"{package}-U" / (cell["principal"] + ".json")
-        rows = json.loads(tr.read_bytes())["rows"]
-        assert digest(canonical_json(rows)) == cell["prediction_sha256"]
+        user, noise, arm = (cell[key] for key in ("user", "noise", "arm"))
+        principal = "w5-" + digest(canonical_json([package, user, noise, arm]))
+        if path.name != f"{user}-{noise}-{arm}.json" or cell["principal"] != principal:
+            raise ValueError("cell_trace_mismatch")
+        trace = json.loads((root / "traces" / f"{package}-U" / f"{principal}.json").read_bytes())
+        identity = dict(edition=EDITION, package_sha256=package, suite="U", cluster=user, noise=noise, arm=arm)
+        if trace.get("principal") != principal or any(trace.get(key) != value for key, value in identity.items()):
+            raise ValueError("cell_trace_mismatch")
+        rows = trace["rows"]
+        if digest(canonical_json(rows)) != cell["prediction_sha256"]:
+            raise ValueError("cell_digest_mismatch")
         grid.extend(
-            dict(id=slot_id(EDITION, cell["user"], cell["noise"], cell["arm"], step), decision=row)
-            for step, row in enumerate(rows, 20)
+            dict(id=slot_id(EDITION, user, noise, arm, step), decision=row) for step, row in enumerate(rows, 20)
         )
     raw = canonical_json(grid)
     with (root / ".publication.lock").open("a") as lock:
