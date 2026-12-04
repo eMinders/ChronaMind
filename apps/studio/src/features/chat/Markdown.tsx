@@ -27,8 +27,11 @@ const components: Components = {
       {children}
     </ul>
   ),
-  ol: ({ children }) => (
-    <ol className="my-2 list-decimal space-y-1 pl-5 marker:text-muted-foreground first:mt-0 last:mb-0">
+  ol: ({ children, start }) => (
+    <ol
+      start={start}
+      className="my-2 list-decimal space-y-1 pl-5 marker:text-muted-foreground first:mt-0 last:mb-0"
+    >
       {children}
     </ol>
   ),
@@ -93,14 +96,7 @@ const components: Components = {
   td: ({ children }) => (
     <td className="border border-border px-2 py-1 align-top">{children}</td>
   ),
-  img: ({ src, alt }) => (
-    <img
-      src={src}
-      alt={alt ?? ""}
-      className="my-2 max-w-full rounded-lg"
-      loading="lazy"
-    />
-  ),
+  img: ({ alt }) => <>{alt}</>,
 };
 
 export function Markdown({

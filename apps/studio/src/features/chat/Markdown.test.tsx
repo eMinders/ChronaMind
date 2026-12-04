@@ -23,8 +23,9 @@ describe("Markdown", () => {
     expect(items[1]).toHaveTextContent("Coastline");
   });
 
-  it("renders numbered lists", () => {
-    render(<Markdown content={"1. First\n2. Second"} />);
+  it("keeps the starting number of a continued list", () => {
+    render(<Markdown content={"4. Fourth\n5. Fifth"} />);
+    expect(screen.getByRole("list")).toHaveAttribute("start", "4");
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 
@@ -50,6 +51,14 @@ describe("Markdown", () => {
     expect(link).toHaveAttribute("href", "https://example.com/docs");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel") ?? "").toContain("noopener");
+  });
+
+  it("shows image descriptions without loading model-supplied URLs", () => {
+    const { container } = render(
+      <Markdown content="![Elevation profile](https://example.com/map.png)" />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("Elevation profile")).toBeInTheDocument();
   });
 
   it("renders headings as heading elements", () => {
