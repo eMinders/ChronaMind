@@ -92,11 +92,17 @@ def model(tmp_path: Path, recorder: Recorder, **overrides: object) -> ExternalMe
     )
     _OPEN.append(instance)
     instance.sleeper = sleeper
-    setattr(instance, "sleeps", sleeps)
+    _SLEEPS[id(instance)] = sleeps
     return instance
 
 
 _OPEN: list[ExternalMeteredModel] = []
+_SLEEPS: dict[int, list[float]] = {}
+
+
+def sleeps_for(instance: ExternalMeteredModel) -> list[float]:
+    """The delays the transport asked for, captured without adding test state to the transport."""
+    return _SLEEPS[id(instance)]
 
 
 @pytest.fixture(autouse=True)
@@ -179,7 +185,7 @@ def test_429_honors_retry_after_and_records_the_deadline(tmp_path: Path) -> None
     )
     instance = model(tmp_path, recorder)
     asyncio.run(instance.ask("score", "score", {"p": 1}))
-    assert instance.sleeps == [4.0]
+    assert sleeps_for(instance) == [4.0]
     assert len(recorder.requests) == 2
     rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
     assert [row["status"] for row in rows] == [
