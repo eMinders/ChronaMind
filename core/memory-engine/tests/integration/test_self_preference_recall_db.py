@@ -1,7 +1,7 @@
 """Preference recall and alias resolution through the real governed write."""
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -103,6 +103,7 @@ async def test_alias_writes_check_the_exact_target_and_destination(database, cas
     async with world(database) as (conn, engine, schema):
         old = await store(engine, schema, 1, "I use email for notices.", "notice_channel")
         existing = old.version_id
+        assert isinstance(existing, str)
         if case == "occupied":
             await store(engine, schema, 2, "Chat is the usual place.", "notification_channel")
         if case.startswith("stale"):
@@ -158,6 +159,7 @@ async def test_recall_caps_recent_expansion_and_binds_an_older_semantic_hit(data
         await store(engine, schema, 21, "Future preference.", "future")
         when = NOW + timedelta(days=20)
         (belief,) = (await rows(conn, "SELECT max(lower(recorded_range)) FROM memory_version"))[0]
+        assert isinstance(belief, datetime)
 
         async def recall(limit):
             return await conflict.recall_neighbours(
