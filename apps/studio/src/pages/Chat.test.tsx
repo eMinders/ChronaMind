@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,13 +64,14 @@ function renderChat() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/chat"]}>
         <AppRoutes devMode={false} availability={false} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { ...view, client };
 }
 
 /** A chat API whose memory answers BEFORE until a message is sent, then AFTER. */
@@ -180,6 +181,53 @@ describe("Chat", () => {
       .click(screen.getByRole("button", { name: "Where do I live?" }));
     expect(await screen.findByText("Noted, Berlin.")).toBeInTheDocument();
     expect(screen.getAllByText("Got it, Paris.")).toHaveLength(1);
+  });
+
+  it("reconciles a history read that finished before the terminal frame", async () => {
+    const question = "Where do I live?";
+    const latest = [
+      ...HISTORY,
+      { role: "user", content: question },
+      { role: "assistant", content: "Berlin." },
+    ];
+    let persisted = false;
+    let finish!: () => void;
+    const { fetchMock } = chatApi({
+      "GET /api/v1/chatbot/messages": () =>
+        json(200, { messages: persisted ? latest : HISTORY }),
+    });
+    const { client } = renderChat();
+    await screen.findByText("Noted, Berlin.");
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            const encoder = new TextEncoder();
+            controller.enqueue(
+              encoder.encode('data: {"content":"Berlin.","done":false}\n\n'),
+            );
+            finish = () => {
+              controller.enqueue(
+                encoder.encode('data: {"content":"","done":true}\n\n'),
+              );
+              controller.close();
+            };
+          },
+        }),
+      ),
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: question }));
+    persisted = true;
+    await act(() =>
+      client.refetchQueries({ queryKey: ["chat", SESSION.sessionId] }),
+    );
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getAllByText("Berlin.")).toHaveLength(1);
   });
 
   it("sends only the new message, shows the reply and clears the box", async () => {
