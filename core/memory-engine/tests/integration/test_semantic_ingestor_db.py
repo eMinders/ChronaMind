@@ -429,6 +429,23 @@ async def test_a_duplicate_reinforces_instead_of_accumulating_copies(database) -
         assert await scalar(conn, "SELECT reinforcement_count FROM memory_version") == 1
 
 
+async def test_receipts_follow_the_same_slot_write_without_a_model_judgement(database) -> None:  # noqa: F811
+    async with structure_world(database) as (conn, engine, schema):
+        first = await ingest(engine, schema, turn(), extractor=FakeExtractor(claim()))
+        same = await ingest(engine, schema, turn(turn_id="t2"), extractor=FakeExtractor(claim()))
+        assert same.claims[0].outcome == "reinforced"
+        assert same.claims[0].version_id == first.claims[0].version_id
+        changed = await ingest(
+            engine,
+            schema,
+            turn("Actually I moved to Munich", turn_id="t3"),
+            extractor=FakeExtractor(claim(content="alice lives in Munich", verbatim_quote="moved to Munich")),
+        )
+        current = await scalar(conn, "SELECT id FROM memory_version WHERE upper_inf(recorded_range)")
+        assert changed.claims[0].outcome == "superseded"
+        assert changed.claims[0].version_id == current and current != first.claims[0].version_id
+
+
 async def test_a_correction_supersedes_and_the_old_belief_stays_auditable(database) -> None:  # noqa: F811
     async with structure_world(database) as (conn, engine, schema):
         first = await ingest(engine, schema, turn(), extractor=FakeExtractor(claim()))

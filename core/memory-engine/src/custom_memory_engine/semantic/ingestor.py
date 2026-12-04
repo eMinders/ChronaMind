@@ -498,18 +498,24 @@ async def _ingest_claim(
         version_id=persisted_version_id,
         batch=batch,
     )
-    outcome: Outcome = {
-        "reinforce": "reinforced",
-        "supersede": "superseded",
-        "insert": "written",
-    }.get(resolution.strategy, "written")  # type: ignore[arg-type]
+    outcome: Outcome = "written"
+    reason = applied.decision.reason_code
+    revision = applied.supersession
+    if applied.decision.reason_code == "reinforce_duplicate":
+        outcome = "reinforced"
+        if resolution.strategy == "reinforce":
+            reason = resolution.reason_code
+    elif revision and (revision.closed_version_ids or revision.deleted_version_ids):
+        outcome = "superseded"
+        if resolution.strategy == "supersede":
+            reason = resolution.reason_code
+    elif resolution.strategy == "insert":
+        reason = resolution.reason_code
     return (
         ClaimOutcome(
             outcome,
-            resolution.reason_code,
-            version_id=persisted_version_id
-            if alias_target is not None
-            else (applied.committed.version_id if applied.committed is not None else None),
+            reason,
+            version_id=persisted_version_id,
             existing_version_id=applied.existing_version_id,
         ),
         entity_outcomes,
