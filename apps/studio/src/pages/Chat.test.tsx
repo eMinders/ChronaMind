@@ -248,6 +248,46 @@ describe("Chat", () => {
     expect(screen.getByLabelText("Message")).toHaveValue("Where do I live?");
   });
 
+  it("when the history failed to load, a successful reply refetches it instead of truncating the conversation", async () => {
+    let historyCalls = 0;
+    chatApi({
+      "GET /api/v1/chatbot/messages": () => {
+        historyCalls += 1;
+        // The first load fails; by the time the reply has been written, the
+        // server holds the whole conversation, including the new turns.
+        return historyCalls === 1
+          ? json(500, { detail: "database hiccup" })
+          : json(200, {
+              messages: [
+                ...HISTORY,
+                { role: "user", content: "I moved to Paris last week" },
+                { role: "assistant", content: "Got it, Paris." },
+              ],
+            });
+      },
+    });
+    renderChat();
+    expect(
+      await screen.findByText("Couldn't load the conversation"),
+    ).toBeInTheDocument();
+    const user = userEvent.setup();
+
+    await user.type(
+      screen.getByLabelText("Message"),
+      "I moved to Paris last week",
+    );
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Got it, Paris.")).toBeInTheDocument();
+    // The earlier turns come back from the server's full list; without the
+    // refetch the append starts from an empty history and they are lost.
+    await screen.findByText("Noted, Berlin.");
+    expect(historyCalls).toBe(2);
+  });
+
   it.each([
     [502, null],
     [503, null],

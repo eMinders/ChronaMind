@@ -44,13 +44,21 @@ function ChatScreen({ session }: { session: AuthSession }) {
     mutationFn: (text: string) =>
       streamChat(text, { onToken: (soFar) => setStreamText(soFar) }),
     onSuccess: (reply: string, text: string) => {
-      // The stream returns only the new reply, not the whole history, so the
-      // two new turns are appended to whatever is already loaded.
-      queryClient.setQueryData(historyKey, [
-        ...(history.data ?? []),
-        { role: "user", content: text },
-        { role: "assistant", content: reply },
-      ] satisfies ChatMessage[]);
+      if (history.data === undefined) {
+        // The history query failed or never finished loading: appending would
+        // start from an empty list and drop every earlier turn until a reload.
+        // By the time the stream ends the server already holds the new turns,
+        // so a refetch returns the complete conversation.
+        void history.refetch();
+      } else {
+        // The stream returns only the new reply, not the whole history, so the
+        // two new turns are appended to whatever is already loaded.
+        queryClient.setQueryData(historyKey, [
+          ...history.data,
+          { role: "user", content: text },
+          { role: "assistant", content: reply },
+        ] satisfies ChatMessage[]);
+      }
       setStreamText(null);
       setDraft("");
       setReplyCount((count) => count + 1);
