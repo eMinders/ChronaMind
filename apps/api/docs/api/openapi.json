@@ -1511,11 +1511,13 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Server-sent events with JSON data. Append content until done is true. A failed stream ends with error set to chat_stream_failed."
           },
           "422": {
             "content": {
