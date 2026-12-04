@@ -68,12 +68,19 @@ def paced_inputs() -> dict[str, list[tuple[int, str, str]]]:
     return streams
 
 
-def run(key_file: Path, directory: Path, *, paced: bool = False, bazaar: bool = False) -> None:
+LUNA = "gpt-6-luna"
+REPLICATIONS = {
+    BAZAAR: ("BAZAAR_PREFERENCE_DEV.md", "279270834cccaafa46c00b42186d17e3c91504a7982ffe2cebb2032f4b07c94f", 45, 12),
+    LUNA: ("LUNA_PREFERENCE_DEV.md", "312943863b931dc516b918bee119910fc3f4b3bfa5d2b2a8273082f8aad727b2", 30, 3),
+}
+
+
+def run(key_file: Path, directory: Path, *, paced: bool = False, model: str = MODEL) -> None:
     streams = paced_inputs() if paced else inputs()
-    if bazaar and digest(Path(__file__).with_name("BAZAAR_PREFERENCE_DEV.md").read_bytes()) != (
-        "279270834cccaafa46c00b42186d17e3c91504a7982ffe2cebb2032f4b07c94f"
-    ):
-        raise ValueError("replication_plan_changed")
+    if model != MODEL:
+        filename, expected, _, _ = REPLICATIONS[model]
+        if paced or digest(Path(__file__).with_name(filename).read_bytes()) != expected:
+            raise ValueError("replication_plan_changed")
     root = Path(__file__).resolve().parents[4]
     base = "core/memory-engine/src/custom_memory_engine/"
     sources = [
@@ -91,7 +98,7 @@ def run(key_file: Path, directory: Path, *, paced: bool = False, bazaar: bool = 
         raise ValueError("credential_missing")
     os.umask(0o077)
     directory.mkdir(mode=0o700, exist_ok=False)
-    asyncio.run(publish(key, directory, streams, paced=paced, bazaar=bazaar))
+    asyncio.run(publish(key, directory, streams, paced=paced, model=model))
 
 
 async def measure_attempt(
@@ -152,16 +159,16 @@ async def measure_attempt(
 
 
 async def publish(
-    key: str, directory: Path, streams: dict[str, list[tuple[int, str, str]]], *, paced: bool, bazaar: bool
+    key: str, directory: Path, streams: dict[str, list[tuple[int, str, str]]], *, paced: bool, model: str
 ) -> None:
-    serial = paced or bazaar
+    replication = REPLICATIONS.get(model)
+    serial = paced or replication is not None
     limit = asyncio.Semaphore(1 if serial else 2)
-    model = BAZAAR if bazaar else MODEL
     consecutive_overloads = 0
     next_dispatch = 0.0
     stopped = False
     rows: list[dict[str, Any]] = []
-    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=90 if bazaar else 60) as client:
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=90 if replication else 60) as client:
 
         async def stream(index: int, name: str) -> None:
             nonlocal next_dispatch, stopped, consecutive_overloads
@@ -196,16 +203,18 @@ async def publish(
                             messages,
                             row,
                             model=model,
-                            max_tokens=8192 if bazaar else 2048,
-                            deadline_seconds=90 if bazaar else 60,
+                            max_tokens=8192 if replication else 2048,
+                            deadline_seconds=90 if replication else 60,
                         )
-                        if bazaar:
+                        if replication:
                             status = row.get("http")
                             overloaded = status in (429, 503)
                             consecutive_overloads = consecutive_overloads + 1 if overloaded else 0
                             delay = row.get("retry_after_s", 0)
                             stopped = consecutive_overloads >= 3 or delay > 180 or status in (401, 402, 403)
-                            next_dispatch = time.monotonic() + max(45 if overloaded else 12, delay)
+                            next_dispatch = time.monotonic() + max(
+                                replication[2] if overloaded else replication[3], delay
+                            )
                         elif paced:
                             stopped = row.get("retry_after_s", 0) > 300
                             next_dispatch = time.monotonic() + max(31, row.get("retry_after_s", 0))
@@ -223,6 +232,8 @@ if __name__ == "__main__":
     cli.add_argument("directory", type=Path)
     profile = cli.add_mutually_exclusive_group()
     profile.add_argument("--paced", action="store_true")
-    profile.add_argument("--bazaar", action="store_true")
+    profile.add_argument("--bazaar", dest="model", action="store_const", const=BAZAAR)
+    profile.add_argument("--luna", dest="model", action="store_const", const=LUNA)
+    cli.set_defaults(model=MODEL)
     args = cli.parse_args()
-    run(args.live_key_file, args.directory, paced=args.paced, bazaar=args.bazaar)
+    run(args.live_key_file, args.directory, paced=args.paced, model=args.model)
