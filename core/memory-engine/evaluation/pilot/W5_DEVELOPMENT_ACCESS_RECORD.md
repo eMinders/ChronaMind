@@ -32,4 +32,6 @@ During the preference-adaptation work after `d2c4d5c`, the generator reviewer re
 
 The adaptation engineering reviewer and interaction-clock reviewer also reported initial repository-wide searches outside the assigned source scope. The latter saw historical report excerpts and split metadata. Their conclusions use source inspection and synthetic fixtures. Neither reviewer can attest independent eligibility.
 
+During the December 4 FastAPI preference integration, a delegated implementer reported that a broad repository search returned unrelated LongMemEval reference text. The implementer restricted subsequent searches and reported using none of those passages in the code or fixtures. The live comparisons use newly authored histories. Include this implementer’s exposure in any independent eligibility review.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.
