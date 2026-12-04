@@ -206,6 +206,29 @@ describe("Chat", () => {
     expect(send?.headers.Authorization).toBe("Bearer session-tok");
   });
 
+  it("asks a previous prompt again as a new turn and preserves the current draft", async () => {
+    const { calls } = chatApi();
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Message"), "A different question");
+    await user.click(
+      screen.getByRole("button", { name: "Ask again as a new turn" }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("assistant-message")).toHaveLength(2),
+    );
+    await screen.findByText("Got it, Paris.");
+    expect(screen.getByText("Noted, Berlin.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("user-message")).toHaveLength(2);
+    expect(screen.getByLabelText("Message")).toHaveValue(
+      "A different question",
+    );
+    expect(calls.find((c) => c.path.endsWith("/stream"))?.json).toEqual({
+      messages: [{ role: "user", content: "I live in Berlin" }],
+    });
+  });
+
   it("one click on a suggestion sends it, and the send time is kept for Time Travel", async () => {
     const { calls } = chatApi();
     renderChat();

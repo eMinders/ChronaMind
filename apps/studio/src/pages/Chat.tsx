@@ -19,6 +19,11 @@ import { recordMarker } from "@/features/chat/turnMarkers";
 /** A reply slower than this shows a notice: the model can take up to a minute. */
 const SLOW_REPLY_MS = 10_000;
 
+interface SendTurn {
+  text: string;
+  keepDraft: boolean;
+}
+
 export function Chat() {
   const { auth } = useAuth();
   // RequireAuth keeps signed-out visitors away; this only satisfies the types.
@@ -44,7 +49,7 @@ function ChatScreen({ session }: { session: AuthSession }) {
   useEffect(() => () => activeSend.current?.abort(), []);
 
   const send = useMutation({
-    mutationFn: (text: string) => {
+    mutationFn: ({ text }: SendTurn) => {
       const controller = new AbortController();
       activeSend.current = controller;
       return streamChat(text, {
@@ -55,7 +60,7 @@ function ChatScreen({ session }: { session: AuthSession }) {
     onSettled: () => {
       activeSend.current = null;
     },
-    onSuccess: async (reply: string, text: string) => {
+    onSuccess: async (reply, { text, keepDraft }) => {
       // The stream returns only the new reply, not the whole history, so the
       // two new turns are appended to whatever is already loaded.
       if (
@@ -77,7 +82,7 @@ function ChatScreen({ session }: { session: AuthSession }) {
         );
       }
       setStreamText(null);
-      setDraft("");
+      if (!keepDraft) setDraft((current) => (current === text ? "" : current));
       setReplyCount((count) => count + 1);
     },
     onError: () => {
@@ -93,19 +98,16 @@ function ChatScreen({ session }: { session: AuthSession }) {
     return () => clearTimeout(timer);
   }, [send.isPending]);
 
-  /**
-   * `retry` resends the same message after a failure. Its Time Travel marker is
-   * not recorded again: the first attempt's time is the moment the message was
-   * sent, and a timed-out first attempt may already have reached the server.
-   */
-  function onSend(text: string, retry = false) {
-    if (!retry) {
-      recordMarker(session.email, text);
-    }
+  function sendTurn(turn: SendTurn) {
     setSlow(false);
     setStreamText(null);
-    setDraft(text); // a failed send keeps the text in the box
-    send.mutate(text);
+    send.mutate(turn);
+  }
+
+  function onSend(text: string, keepDraft = false) {
+    recordMarker(session.email, text);
+    if (!keepDraft) setDraft(text);
+    sendTurn({ text, keepDraft });
   }
 
   const timedOut =
@@ -126,7 +128,10 @@ function ChatScreen({ session }: { session: AuthSession }) {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">
-      <section aria-label="Chat" className="flex min-h-[60vh] flex-col gap-4">
+      <section
+        aria-label="Chat"
+        className="flex min-w-0 min-h-[60vh] flex-col gap-4"
+      >
         <h1 className="text-2xl font-semibold tracking-tight">Chat</h1>
 
         {history.error ? (
@@ -138,10 +143,11 @@ function ChatScreen({ session }: { session: AuthSession }) {
           />
         ) : null}
 
-        <div className="flex-1 overflow-y-auto rounded-lg border border-border bg-muted/20 p-3">
+        <div className="flex-1 min-w-0 overflow-y-auto py-2">
           <MessageList
             messages={history.data ?? []}
-            pendingText={send.isPending ? send.variables : null}
+            onAskAgain={(prompt) => onSend(prompt, true)}
+            pendingText={send.isPending ? send.variables.text : null}
             streamingText={send.isPending ? streamText : null}
           />
         </div>
@@ -162,7 +168,7 @@ function ChatScreen({ session }: { session: AuthSession }) {
                   ? CHAT_REPLY_FAILED_MESSAGE
                   : messageFor(send.error)
             }
-            onRetry={() => onSend(draft, true)}
+            onRetry={() => sendTurn(send.variables)}
             retryLabel="Retry"
           />
         ) : null}

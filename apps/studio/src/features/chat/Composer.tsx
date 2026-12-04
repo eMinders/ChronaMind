@@ -1,3 +1,4 @@
+import { ArrowUp } from "lucide-react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { DEMO_CHIPS, MAX_MESSAGE_LENGTH } from "./chatLimits";
@@ -21,7 +22,11 @@ export function Composer({ value, onChange, onSend, disabled }: ComposerProps) {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
       submit();
       event.preventDefault();
     }
@@ -43,7 +48,10 @@ export function Composer({ value, onChange, onSend, disabled }: ComposerProps) {
           </button>
         ))}
       </div>
-      <form onSubmit={submit} className="flex items-end gap-2">
+      <form
+        onSubmit={submit}
+        className="flex items-end gap-2 rounded-2xl border border-input bg-card p-2 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30"
+      >
         <label htmlFor="chat-message" className="sr-only">
           Message
         </label>
@@ -56,14 +64,22 @@ export function Composer({ value, onChange, onSend, disabled }: ComposerProps) {
           onKeyDown={onKeyDown}
           placeholder="Tell the assistant something about yourself…"
           aria-invalid={tooLong}
-          className="min-h-11 flex-1 resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-describedby={tooLong ? "message-length-error" : undefined}
+          className="min-h-11 min-w-0 flex-1 resize-y bg-transparent px-2 py-1.5 text-base leading-relaxed placeholder:text-muted-foreground focus:outline-none sm:text-sm"
         />
-        <Button type="submit" disabled={disabled || !text || tooLong}>
-          Send
+        <Button
+          type="submit"
+          size="icon"
+          className="size-11 rounded-xl"
+          aria-label="Send"
+          title="Send"
+          disabled={disabled || !text || tooLong}
+        >
+          <ArrowUp size={18} aria-hidden="true" />
         </Button>
       </form>
       {tooLong ? (
-        <p className="text-xs text-destructive">
+        <p id="message-length-error" className="text-xs text-destructive">
           At most {MAX_MESSAGE_LENGTH.toLocaleString()} characters per message.
         </p>
       ) : null}

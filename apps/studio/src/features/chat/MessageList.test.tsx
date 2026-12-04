@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "@/api/types";
 import { MessageList } from "./MessageList";
@@ -9,18 +10,28 @@ const MESSAGES: ChatMessage[] = [
 ];
 
 describe("MessageList", () => {
-  it("gives each bubble a tail corner, and lifts the user's own bubble", () => {
+  it("sets quiet user turns apart from full-width answers", () => {
     render(<MessageList messages={MESSAGES} />);
     const classes = (element: Element) => element.className.split(" ");
 
     const user = screen.getByTestId("user-message");
     expect(classes(user)).toContain("rounded-br-sm");
-    expect(classes(user)).toContain("bg-primary");
-    expect(classes(user)).toContain("shadow-sm");
+    expect(classes(user)).toContain("bg-muted");
 
     const assistant = screen.getByTestId("assistant-message");
-    expect(classes(assistant)).toContain("rounded-bl-sm");
-    expect(classes(assistant)).toContain("border");
+    expect(classes(assistant)).toContain("w-full");
+    expect(classes(assistant)).not.toContain("border");
+  });
+
+  it("copies the original answer including its Markdown", async () => {
+    const user = userEvent.setup();
+    render(
+      <MessageList messages={[{ role: "assistant", content: "**Berlin**" }]} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Copy answer" }));
+    expect(await navigator.clipboard.readText()).toBe("**Berlin**");
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ask again/ })).toBeNull();
   });
 
   it("shows thinking dots before the first streamed token", () => {
