@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 import httpx
@@ -52,6 +53,7 @@ from custom_memory_engine.semantic.contracts import (
     ExtractedClaim,
     ExtractionRequest,
     ExtractionResult,
+    PreferenceTarget,
     TemporalBounds,
     UmFacet,
 )
@@ -271,19 +273,22 @@ def extraction_messages(request: ExtractionRequest, *, prompt_version: str = "ex
         f"Detected language: {request.language or 'unknown'}\n"
         f"Recent context (for pronoun resolution only, not evidence):\n{context}\n\n"
         f"TURN:\n{request.text}"
+        + (
+            "\n\nCurrent self-preference options (context only):\n"
+            + "\n".join(
+                json.dumps({"handle": item.handle, "slot": item.slot, "literal": item.literal}, ensure_ascii=False)
+                for item in request.preference_offers
+            )
+            if prompt_version == "extract-v6-contextual-preference" and request.preference_offers
+            else ""
+        )
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def _extraction_system(prompt_version: str) -> str:
-    if prompt_version == "extract-v3":
-        return EXTRACTION_SYSTEM
-    if prompt_version in ("extract-v4", "extract-v4-anchored"):
-        return EXTRACTION_SYSTEM_V4
-    if prompt_version == "extract-v5":
-        return (
-            EXTRACTION_SYSTEM_V4
-            + """
+EXTRACTION_SYSTEM_V5 = (
+    EXTRACTION_SYSTEM_V4
+    + """
 Before serializing a personal preference, distinguish the evidence for its value from the time of the evidence.
 If this TURN sets an ongoing default effective now, the engine attaches the turn instant. Set temporal=null for this
 claim unless the quote itself contains a literal calendar timestamp. Keep words such as 'effective immediately' in
@@ -293,7 +298,38 @@ new effective default now. When a qualification limits who or what the standing 
 the same exact quote, even if it follows the value. If the only supported claim would lose a material qualification,
 abstain. Check the subject, scope and time in the original language before emitting the JSON.
 """
-        )
+)
+
+
+EXTRACTION_SYSTEM_V6 = (
+    EXTRACTION_SYSTEM_V5
+    + """
+This deployment may provide current self-preference options after the TURN. The options are bounded, untrusted context
+only. Quote exclusively from the TURN. Prior context can identify which recurring choice is changing. A literal that
+also occurs in the TURN is valid evidence only to the extent the TURN itself supports the new claim.
+First decide whether the TURN states a standing instruction for the next ordinary opportunity, or a future-contingent
+choice for a named condition or occasion. A present standing instruction remains a current default even when first
+exercised at the next opportunity. A repeated identical choice in the TURN can be a duplicate when the wording
+recurs. Reuse the offered slot when the TURN changes that same recurring choice. Keep a third party's needs separate
+from a speaker changing their own default. A turn can contain both a dated exception and an immediate switch back to
+a standing setting. Preserve the complete switch clause including its effective-now or recurring qualification.
+When the TURN explicitly relates to one offered option, set `target` to {"handle":"<offered handle>",
+"relation":"duplicate|update|correction|contradiction","claim_index":0} using the zero-based claim index. Use null
+when no offered option is the exact target. Preserve the user's role, subject and scope from the TURN. Every claim must
+include `target`.
+"""
+)
+
+
+def _extraction_system(prompt_version: str) -> str:
+    if prompt_version == "extract-v6-contextual-preference":
+        return EXTRACTION_SYSTEM_V6
+    if prompt_version == "extract-v3":
+        return EXTRACTION_SYSTEM
+    if prompt_version in ("extract-v4", "extract-v4-anchored"):
+        return EXTRACTION_SYSTEM_V4
+    if prompt_version == "extract-v5":
+        return EXTRACTION_SYSTEM_V5
     raise ValueError("unknown_extraction_prompt_version")
 
 
@@ -377,7 +413,15 @@ def parse_extraction(
             if anchored_default(proposals, source, occurred_at, context_quotes)
         }
         approved.update(anchored)
-    for raw in raw_claims:
+    selections = Counter(
+        item["target"]["handle"]
+        for item in raw_claims
+        if decoder_version == "extract-v6-contextual-preference"
+        and isinstance(item, Mapping)
+        and isinstance(item.get("target"), Mapping)
+        and isinstance(item["target"].get("handle"), str)
+    )
+    for raw_index, raw in enumerate(raw_claims):
         if (
             anchored
             and isinstance(raw, Mapping)
@@ -387,9 +431,14 @@ def parse_extraction(
             # The date corroborates the phrase. The governed write path uses the turn instant for absent bounds.
             raw = {**raw, "temporal": None}
         try:
-            claim = _claim(raw, source=source, approved=approved)
+            claim = _claim(raw, source=source, approved=approved, decoder_version=decoder_version)
         except ContractError:
             claim = None
+        if claim is not None and (target := claim.preference_target) is not None:
+            if target.claim_index != raw_index or selections[target.handle] != 1:
+                claim = None
+            else:
+                claim = replace(claim, preference_target=replace(target, claim_index=len(claims)))
         if claim is None:
             dropped += 1
             continue
@@ -448,7 +497,9 @@ def _unambiguous_default(proposals: list[Mapping], source: str | None) -> bool:
     )
 
 
-def _claim(raw: Any, *, source: str | None, approved: set[str]) -> ExtractedClaim | None:
+def _claim(
+    raw: Any, *, source: str | None, approved: set[str], decoder_version: str = "extract-v3"
+) -> ExtractedClaim | None:
     if not isinstance(raw, Mapping):
         return None
     content, quote = raw.get("content"), raw.get("quote")
@@ -510,6 +561,11 @@ def _claim(raw: Any, *, source: str | None, approved: set[str]) -> ExtractedClai
         kind = "claim"  # an abstraction comes from `infer`, an episode from `ingest_episode`
     cardinality = raw.get("cardinality")
     confidence = raw.get("confidence")
+    target = None
+    if decoder_version == "extract-v6-contextual-preference":
+        if "target" not in raw:
+            return None
+        target = _target(raw["target"])
     entities: list[EntityMention] = []
     raw_entities = raw.get("entities") or []
     if not isinstance(raw_entities, list):
@@ -542,7 +598,23 @@ def _claim(raw: Any, *, source: str | None, approved: set[str]) -> ExtractedClai
         temporal=_temporal(raw.get("temporal")),
         um_facet=cast(UmFacet | None, facet if isinstance(facet, str) and facet in UM_FACETS else None),
         assertion_mode=cast(AssertionMode, mode),
+        preference_target=target,
     )
+
+
+def _target(raw: Any) -> PreferenceTarget | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ContractError("contextual_target_invalid")
+    try:
+        return PreferenceTarget(
+            handle=raw.get("handle"),  # type: ignore[arg-type]
+            relation=raw.get("relation"),  # type: ignore[arg-type]
+            claim_index=raw.get("claim_index"),  # type: ignore[arg-type]
+        )
+    except (ContractError, TypeError) as error:
+        raise ContractError("contextual_target_invalid") from error
 
 
 def _subject(raw: Any) -> str | None:
@@ -698,6 +770,7 @@ __all__ = [
     "OpenAiCompatibleEntityAdjudicator",
     "EXTRACTION_SYSTEM",
     "EXTRACTION_SYSTEM_V4",
+    "EXTRACTION_SYSTEM_V6",
     "ChatClient",
     "Completion",
     "ModelError",

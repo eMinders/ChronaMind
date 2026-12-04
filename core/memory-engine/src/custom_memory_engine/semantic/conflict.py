@@ -240,6 +240,69 @@ async def recall_neighbours(
     )
 
 
+async def current_slot_occupied(
+    connection: AsyncConnection,
+    *,
+    user_id: str,
+    subject_key: str,
+    scope_path: str,
+    semantic_slot: str,
+    valid_from: datetime,
+    schema_name: str = "cme_engine",
+) -> bool:
+    """Check the exact governed destination before a contextual target can be absent."""
+    versions = sql.Identifier(schema_name, "memory_version")
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT 1 FROM {versions} WHERE user_id = %s AND subject_key = %s AND scope_path = %s "
+                "AND semantic_slot = %s AND single_valued AND status IN ('active', 'archived') "
+                "AND recorded_range IS NOT NULL AND upper_inf(recorded_range) "
+                "AND event_range && tstzrange(%s, NULL, '[)') LIMIT 1"
+            ).format(versions=versions),
+            (user_id, subject_key, scope_path, semantic_slot, valid_from),
+        )
+        return await cursor.fetchone() is not None
+
+
+async def recall_exact_neighbour(
+    connection: AsyncConnection,
+    *,
+    user_id: str,
+    subject_key: str,
+    scope_path: str,
+    version_id: str,
+    preference_at: tuple[datetime, datetime],
+    schema_name: str = "cme_engine",
+) -> Neighbour | None:
+    """Return one exact, still-current target or abstain when its state moved."""
+    versions = sql.Identifier(schema_name, "memory_version")
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT id, content, semantic_slot FROM {versions} "
+                "WHERE user_id = %s AND id = %s AND subject_key = %s AND scope_path = %s "
+                "AND kind = 'claim' AND predicate_key = 'statement' AND um_facet = 'preference' "
+                "AND semantic_slot IS NOT NULL AND cardinality_hint = 'single' "
+                "AND single_valued AND status = 'active' AND lifecycle = 'asserted' "
+                "AND assertion_mode = 'asserted' AND recorded_range IS NOT NULL AND upper_inf(recorded_range) "
+                "AND event_range @> %s AND recorded_range @> %s FOR UPDATE"
+            ).format(versions=versions),
+            (user_id, version_id, subject_key, scope_path, *preference_at),
+        )
+        row = await cursor.fetchone()
+    if row is None:
+        return None
+    evidence = await _evidence_of(connection, user_id, (str(row[0]),), schema_name)
+    return Neighbour(
+        version_id=str(row[0]),
+        content=str(row[1]),
+        similarity=1.0,
+        authority=version_authority(evidence.get(str(row[0]), ())),
+        preference_slot=str(row[2]) if row[2] is not None else None,
+    )
+
+
 async def _evidence_of(
     connection: AsyncConnection, user_id: str, version_ids: Sequence[str], schema_name: str
 ) -> Mapping[str, tuple[tuple[str, str | None], ...]]:
@@ -349,5 +412,7 @@ __all__ = [
     "Resolution",
     "adjudicate",
     "commit_strategy",
+    "current_slot_occupied",
+    "recall_exact_neighbour",
     "recall_neighbours",
 ]

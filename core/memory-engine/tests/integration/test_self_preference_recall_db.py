@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from custom_memory_engine.semantic import conflict
+from custom_memory_engine.semantic.contextual import load_current_preference_offers
 from custom_memory_engine.semantic.contracts import AdjudicatedRelation, ExtractedClaim, TemporalBounds
 from custom_memory_engine.semantic.ingestor import ingest_turn
 from tests.integration.test_api_wiring_structure import database, world  # noqa: F401
@@ -173,6 +174,11 @@ async def test_recall_caps_recent_expansion_and_binds_an_older_semantic_hit(data
                 limit=limit,
             )
 
+        offers = await load_current_preference_offers(
+            conn, user_id="alice", scope_path="/u/alice/", event_at=when, belief_at=belief, schema_name=schema
+        )
+        assert [(o.slot, o.literal) for o in offers] == [(f"slot_{i}", f"Tea choice {i}.") for i in (13, 12, 11)]
+        assert len({o.handle for o in offers}) == 3
         page = await recall(10)
         assert [(item.content, item.preference_slot) for item in page] == [
             (oldest, "notice_channel"),
