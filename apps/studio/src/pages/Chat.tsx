@@ -49,7 +49,9 @@ function ChatScreen({ session }: { session: AuthSession }) {
   useEffect(() => () => activeSend.current?.abort(), []);
 
   const send = useMutation({
-    onMutate: () => ({ historyAtSend: queryClient.getQueryData(historyKey) }),
+    onMutate: () => ({
+      historyAtSend: queryClient.getQueryData<ChatMessage[]>(historyKey),
+    }),
     mutationFn: (text: string): Promise<string | ChatMessage[]> => {
       const controller = new AbortController();
       activeSend.current = controller;
@@ -151,7 +153,10 @@ function ChatScreen({ session }: { session: AuthSession }) {
 
         <div className="flex-1 overflow-y-auto rounded-lg border border-border bg-muted/20 p-3">
           <MessageList
-            messages={history.data ?? []}
+            messages={
+              (send.isPending ? send.context?.historyAtSend : history.data) ??
+              []
+            }
             pendingText={send.isPending ? send.variables : null}
             streamingText={send.isPending ? streamText : null}
           />

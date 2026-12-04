@@ -480,13 +480,8 @@ class LangGraphAgent:
     def _visible_history(self, state: StateSnapshot) -> list[Message]:
         """Include the pending human-input prompt alongside the checkpoint's visible messages."""
         messages = self.__process_messages(state.values.get("messages", [])) if state.values else []
-        if state.next:
-            prompt = (
-                state.tasks[0].interrupts[0].value
-                if state.tasks and state.tasks[0].interrupts
-                else "Waiting for input."
-            )
-            messages.append(Message(role="assistant", content=str(prompt)))
+        for interrupt in state.interrupts:
+            messages.append(Message(role="assistant", content=str(interrupt.value)))
         return messages
 
     def __process_messages(self, messages: list[BaseMessage]) -> list[Message]:

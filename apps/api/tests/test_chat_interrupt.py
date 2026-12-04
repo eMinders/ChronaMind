@@ -17,12 +17,14 @@ def test_interrupt_preserves_prior_turns_and_latest_prompt(monkeypatch: pytest.M
     pending = SimpleNamespace(
         values={"messages": history},
         next=("tool_call",),
-        tasks=[SimpleNamespace(interrupts=[SimpleNamespace(value="Which day?")])],
+        interrupts=(SimpleNamespace(value="Which day?"),),
     )
     graph = AsyncMock()
-    graph.aget_state.side_effect = [SimpleNamespace(next=()), pending, pending]
+    running = SimpleNamespace(values={"messages": history}, next=("chat",), interrupts=())
+    graph.aget_state.side_effect = [SimpleNamespace(next=()), pending, pending, running]
     monkeypatch.setattr(agent, "_get_graph", AsyncMock(return_value=graph))
     monkeypatch.setattr(graph_module.memory_engine, "search", AsyncMock(return_value=""))
     reply = asyncio.run(agent.get_response([Message(role="user", content="Make a booking")], "interrupt", "1"))
     assert [m.content for m in reply] == ["Hello", "Hi", "Make a booking", "Which day?"]
     assert asyncio.run(agent.get_chat_history("interrupt")) == reply
+    assert asyncio.run(agent.get_chat_history("running")) == reply[:-1]
