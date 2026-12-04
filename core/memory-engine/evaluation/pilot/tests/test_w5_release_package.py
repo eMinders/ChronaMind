@@ -384,6 +384,21 @@ def test_distinct_review_roles_require_distinct_public_keys(tmp_path: Path) -> N
         verify_release_package(metadata, trust_root, tmp_path / "repo")
 
 
+@pytest.mark.parametrize("contents", ["# no signer\n", ""])
+def test_rejects_empty_trust_file_as_a_controlled_verification_error(tmp_path: Path, contents: str) -> None:
+    metadata, trust_root, _ = _package(tmp_path)
+    (trust_root / "custodian.trust").write_text(contents)
+    with pytest.raises(ValueError, match="pinned_trust_identity_mismatch"):
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
+
+
+def test_rejects_missing_trust_file_as_a_controlled_verification_error(tmp_path: Path) -> None:
+    metadata, trust_root, _ = _package(tmp_path)
+    (trust_root / "custodian.trust").unlink()
+    with pytest.raises(ValueError, match="pinned_trust_file_unavailable"):
+        verify_release_package(metadata, trust_root, tmp_path / "repo")
+
+
 def test_w5_release_package_rejects_tampered_metadata(tmp_path: Path) -> None:
     metadata, trust_root, _ = _package(tmp_path)
     value = json.loads(metadata.read_text())

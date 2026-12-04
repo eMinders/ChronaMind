@@ -266,11 +266,14 @@ def _verify_signature(data: bytes, identity: str, trust_path: Path, signature_pa
 
 
 def _trust_identity(path: Path, expected: str) -> str:
-    lines = [
-        line.strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
+    try:
+        lines = [
+            line.strip()
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+    except OSError:
+        raise ValueError("pinned_trust_file_unavailable") from None
     fields = lines[0].split() if len(lines) == 1 else []
     if len(fields) < 3 or fields[0] != expected or fields[1] != "ssh-ed25519":
         raise ValueError("pinned_trust_identity_mismatch")
