@@ -14,6 +14,7 @@ import gzip
 import json
 import os
 import sys
+import traceback
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -318,11 +319,26 @@ async def publish_p(root: Path) -> None:
                         ),
                     )
                 except Exception as error:  # noqa: BLE001 - the cell records its own failure
-                    journal(root, "p", dict(cluster=case.cluster, status="failed", error=type(error).__name__))
+                    # The message is recorded with the cell, because a type alone cannot tell a
+                    # spent provider budget from an answer this edition cannot use, and a failed
+                    # cell is never replaced. Nothing sealed or secret is in these messages.
+                    detail = str(error)[:200]
+                    journal(
+                        root,
+                        "p",
+                        dict(cluster=case.cluster, status="failed", error=type(error).__name__, detail=detail),
+                    )
                     write(
                         path,
-                        dict(cluster=case.cluster, status="failed", error=type(error).__name__, ended=now()),
+                        dict(
+                            cluster=case.cluster,
+                            status="failed",
+                            error=type(error).__name__,
+                            error_detail=detail,
+                            ended=now(),
+                        ),
                     )
+                    traceback.print_exc()
                 print(case.cluster, read(path)["status"], now(), flush=True)
 
 
