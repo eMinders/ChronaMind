@@ -16,7 +16,7 @@
  * **Chat.** The scripted demo messages get scripted replies ("Where do I live?" answers from the step in force after the
  * move, so it names Paris once the Paris message has landed; on Layla's account it answers from her seeded memory, and
  * a city message there does not acknowledge a move that did not happen); anything else gets the `MOCK_REPLY` fallback.
- * A reply arrives over `POST /chatbot/chat/stream` as server-sent events, word by word, like the real route.
+ * `/chatbot/chat/stream` streams the new reply word by word. `/chatbot/chat` returns the session's complete history.
  * Every message is recorded as an episode with the instant it landed, like the engine's `ingest_episode`: an account's
  * conversation record is its actual turns (Layla's seeded record is extended, not replaced), and Time Travel filters it
  * by the asked instant.
@@ -298,6 +298,40 @@ function changesBetween(acc: Account, start: number, end: number) {
   };
 }
 
+function chatHistory(turns: StoredTurn[]) {
+  return json({
+    messages: turns.map(({ role, content }) => ({ role, content })),
+  });
+}
+
+async function answerChat(request: Request, streaming: boolean) {
+  const session = bearer(request, SESSION_TOKEN);
+  if (!session) return unauthorized();
+  const { messages } = (await request.json()) as { messages: ChatMessage[] };
+  const text = messages.at(-1)?.content ?? "";
+  const state = load();
+  const acc = account(state, emailOf(session, SESSION_TOKEN));
+  const before = stepAt(acc, Date.now());
+  if (before === "empty" && /Berlin|برلين/i.test(text)) moveTo(acc, "berlin");
+  if (
+    (before === "empty" || before === "berlin") &&
+    /Paris|باريس/i.test(text)
+  ) {
+    moveTo(acc, "paris");
+  }
+  const now = Date.now();
+  // Both turns are recorded when the request lands, before the first token
+  // streams out, exactly like the engine's episode write after a reply.
+  const reply = replyFor(text, before, stepAt(acc, now));
+  acc.sessions[session] = [
+    ...(acc.sessions[session] ?? []),
+    { role: "user", content: text, at: now },
+    { role: "assistant", content: reply, at: now },
+  ] satisfies StoredTurn[];
+  save(state);
+  return streaming ? sseReply(reply) : chatHistory(acc.sessions[session]);
+}
+
 const MEMORY = "/api/v1/memory";
 
 export const handlers = [
@@ -349,42 +383,15 @@ export const handlers = [
     if (!session) return unauthorized();
     const acc = account(load(), emailOf(session, SESSION_TOKEN));
     // the send time is mock-internal; the API message is role and content only
-    const history = acc.sessions[session] ?? [];
-    return json({
-      messages: history.map((turn) => ({
-        role: turn.role,
-        content: turn.content,
-      })),
-    });
+    return chatHistory(acc.sessions[session] ?? []);
   }),
 
-  http.post("/api/v1/chatbot/chat/stream", async ({ request }) => {
-    const session = bearer(request, SESSION_TOKEN);
-    if (!session) return unauthorized();
-    const { messages } = (await request.json()) as { messages: ChatMessage[] };
-    const text = messages.at(-1)?.content ?? "";
-    const state = load();
-    const acc = account(state, emailOf(session, SESSION_TOKEN));
-    const before = stepAt(acc, Date.now());
-    if (before === "empty" && /Berlin|برلين/i.test(text)) moveTo(acc, "berlin");
-    if (
-      (before === "empty" || before === "berlin") &&
-      /Paris|باريس/i.test(text)
-    ) {
-      moveTo(acc, "paris");
-    }
-    const now = Date.now();
-    // Both turns are recorded when the request lands, before the first token
-    // streams out, exactly like the engine's episode write after a reply.
-    const reply = replyFor(text, before, stepAt(acc, now));
-    acc.sessions[session] = [
-      ...(acc.sessions[session] ?? []),
-      { role: "user", content: text, at: now },
-      { role: "assistant", content: reply, at: now },
-    ] satisfies StoredTurn[];
-    save(state);
-    return sseReply(reply);
-  }),
+  http.post("/api/v1/chatbot/chat", ({ request }) =>
+    answerChat(request, false),
+  ),
+  http.post("/api/v1/chatbot/chat/stream", ({ request }) =>
+    answerChat(request, true),
+  ),
 
   http.get(`${MEMORY}/`, ({ request }) => {
     const user = signedIn(request);

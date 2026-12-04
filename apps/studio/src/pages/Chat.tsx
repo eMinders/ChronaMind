@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { ChatStreamError, getHistory, streamChat } from "@/api/chat";
+import {
+  ChatStreamError,
+  getHistory,
+  sendMessage,
+  streamChat,
+} from "@/api/chat";
 import { ApiError } from "@/api/client";
 import {
   CHAT_REPLY_FAILED_MESSAGE,
@@ -44,9 +49,12 @@ function ChatScreen({ session }: { session: AuthSession }) {
   useEffect(() => () => activeSend.current?.abort(), []);
 
   const send = useMutation({
-    mutationFn: (text: string) => {
+    mutationFn: (text: string): Promise<string | ChatMessage[]> => {
       const controller = new AbortController();
       activeSend.current = controller;
+      if (import.meta.env.VITE_CHAT_STREAMING === "false") {
+        return sendMessage(text, controller.signal);
+      }
       return streamChat(text, {
         onToken: setStreamText,
         signal: controller.signal,
@@ -55,10 +63,11 @@ function ChatScreen({ session }: { session: AuthSession }) {
     onSettled: () => {
       activeSend.current = null;
     },
-    onSuccess: async (reply: string, text: string) => {
-      // The stream returns only the new reply, not the whole history, so the
-      // two new turns are appended to whatever is already loaded.
-      if (
+    onSuccess: async (reply, text) => {
+      if (Array.isArray(reply)) {
+        await queryClient.cancelQueries({ queryKey: historyKey, exact: true });
+        queryClient.setQueryData(historyKey, reply);
+      } else if (
         queryClient.getQueryData(historyKey) === undefined ||
         queryClient.isFetching({ queryKey: historyKey, exact: true })
       ) {
