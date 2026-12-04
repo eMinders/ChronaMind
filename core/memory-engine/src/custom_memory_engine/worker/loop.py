@@ -145,7 +145,14 @@ def _model_failure(code: int | str) -> JobFailure:
     """Only known diagnostic codes can reach queue logs, even for an injected extractor."""
     if isinstance(code, str) and (match := re.fullmatch(r"model_http_([45][0-9]{2})", code)):
         return JobFailure(code, terminal=int(match[1]) not in RETRYABLE_STATUS)
-    if code in ("model_output_not_json", "model_output_not_an_object", "model_output_missing_claims"):
+    if code == "model_identity_unverified":
+        return JobFailure("model_identity_unverified", terminal=True)
+    if code in (
+        "model_output_not_json",
+        "model_output_not_an_object",
+        "model_output_missing_claims",
+        "model_output_truncated",
+    ):
         return JobFailure(str(code))
     return JobFailure("extraction_model_error")
 
@@ -326,7 +333,13 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
     entity_model = environment.get("CME_ENTITY_ADJUDICATOR_MODEL", "").strip() or adjudicator_model
 
     def client(model: str) -> object:
-        return client_for(base_url=base_url, api_key=api_key, model=model, protocol=protocol)
+        return client_for(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            protocol=protocol,
+            require_exact_model=environment.get("CME_LLM_REQUIRE_EXACT_MODEL", "0") == "1",
+        )
 
     assets = embedding_assets(dict(environment))
     adjudicating = environment.get("CME_ADJUDICATE", "1").strip() not in {"0", "false", "no"}

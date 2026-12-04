@@ -32,6 +32,7 @@ import httpx
 import structlog
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_random_exponential
 
+from custom_memory_engine.integrations.anchored_preferences import anchored_default
 from custom_memory_engine.integrations.attempts import post
 from custom_memory_engine.integrations.wire import (
     RETRYABLE_STATUS,
@@ -76,6 +77,7 @@ class ChatClient:
     #: The optional request fields this model accepts. Mutable because it is *learned* from the provider's refusals.
     capabilities: set[str] = field(default_factory=lambda: {"temperature", "response_format"})
     _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    require_exact_model: bool = False
 
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -142,6 +144,8 @@ class ChatClient:
                 break
             if "choices" in body or not payload:
                 break
+        if self.require_exact_model and body.get("model") != self.model:
+            raise ModelError("model_identity_unverified")
         completion = _completion(body, self.model, (time.perf_counter() - started) * 1000)
         if self.on_completion is not None:
             self.on_completion(completion)
@@ -171,6 +175,8 @@ class ChatClient:
     async def complete_json(self, messages: Sequence[Mapping[str, str]], *, max_tokens: int = 2048) -> Any:
         """A completion whose content parses as JSON, or ``model_output_not_json``."""
         completion = await self.complete(messages, max_tokens=max_tokens)
+        if completion.finish_reason == "length":
+            raise ModelError("model_output_truncated")
         return parse_json_text(completion.text)
 
 
@@ -272,7 +278,7 @@ def extraction_messages(request: ExtractionRequest, *, prompt_version: str = "ex
 def _extraction_system(prompt_version: str) -> str:
     if prompt_version == "extract-v3":
         return EXTRACTION_SYSTEM
-    if prompt_version == "extract-v4":
+    if prompt_version in ("extract-v4", "extract-v4-anchored"):
         return EXTRACTION_SYSTEM_V4
     raise ValueError("unknown_extraction_prompt_version")
 
@@ -297,7 +303,8 @@ class OpenAiCompatibleExtractor:
             messages = extraction_messages(request, prompt_version=self.prompt_version)
             document = await self.client.complete_json(messages)
             return parse_extraction(
-                document, version=self.version, fallback_language=request.language, source=request.text
+                document, version=self.version, fallback_language=request.language, source=request.text,
+                decoder_version=self.prompt_version, occurred_at=request.occurred_at,
             )
         except ModelError as error:
             logger.warning("extraction_model_failed", model=self.client.model, code=error.code)
@@ -310,9 +317,11 @@ class OpenAiCompatibleExtractor:
 
 
 def parse_extraction(
-    document: Any, *, version: str, fallback_language: str | None, source: str | None = None
+    document: Any, *, version: str, fallback_language: str | None, source: str | None = None,
+    decoder_version: str = "extract-v3", occurred_at: str | None = None,
 ) -> ExtractionResult:
     """Turn a model's JSON into typed claims, dropping what cannot be grounded."""
+    _extraction_system(decoder_version)  # Reject unknown decoder versions even for offline replay.
     if not isinstance(document, Mapping):
         raise ModelError("model_output_not_an_object")
     raw_claims = document.get("claims")
@@ -326,7 +335,15 @@ def parse_extraction(
         if isinstance(raw, Mapping) and (key := _preference_slot(raw)):
             by_slot.setdefault(key, []).append(raw)
     approved = {key for key, proposals in by_slot.items() if _unambiguous_default(proposals, source)}
+    anchored = {
+        key for key, proposals in by_slot.items()
+        if decoder_version == "extract-v4-anchored" and anchored_default(proposals, source, occurred_at)
+    }
+    approved.update(anchored)
     for raw in raw_claims:
+        if anchored and isinstance(raw, Mapping) and raw.get("preference_scope") == "current_default" and _preference_slot(raw) in anchored:
+            # The date corroborates the phrase. The governed write path uses the turn instant for absent bounds.
+            raw = {**raw, "temporal": None}
         try:
             claim = _claim(raw, source=source, approved=approved)
         except ContractError:

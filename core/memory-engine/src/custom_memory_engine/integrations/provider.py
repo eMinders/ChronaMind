@@ -38,6 +38,7 @@ def client_for(
     protocol: str | None = None,
     json_mode: bool = True,
     timeout: float = 120.0,
+    require_exact_model: bool = False,
     on_completion: Callable[[Completion], None] | None = None,
 ) -> ModelClient:
     """Build the client for one model. Same surface either way, so nothing downstream knows which it got."""
@@ -47,6 +48,7 @@ def client_for(
             base_url=base_url,
             api_key=api_key,
             model=model,
+            require_exact_model=require_exact_model,
             timeout=timeout,
             json_mode=json_mode,
             on_completion=on_completion,
@@ -55,6 +57,7 @@ def client_for(
         base_url=base_url,
         api_key=api_key,
         model=model,
+        require_exact_model=require_exact_model,
         timeout=timeout,
         json_mode=json_mode,
         on_completion=on_completion,

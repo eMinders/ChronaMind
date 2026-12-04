@@ -54,6 +54,7 @@ class MessagesClient:
     on_completion: Callable[[Completion], None] | None = None
     capabilities: set[str] = field(default_factory=lambda: {"temperature"})
     _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    require_exact_model: bool = False
 
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -113,6 +114,8 @@ class MessagesClient:
                 break
             if body:
                 break
+        if self.require_exact_model and body.get("model") != self.model:
+            raise ModelError("model_identity_unverified")
         completion = _completion(body, self.model, (time.perf_counter() - started) * 1000)
         if self.on_completion is not None:
             self.on_completion(completion)
@@ -120,6 +123,8 @@ class MessagesClient:
 
     async def complete_json(self, messages: Sequence[Mapping[str, str]], *, max_tokens: int = 2048) -> Any:
         completion = await self.complete(messages, max_tokens=max_tokens)
+        if completion.finish_reason == "max_tokens":
+            raise ModelError("model_output_truncated")
         return parse_json_text(completion.text)
 
 
