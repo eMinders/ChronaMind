@@ -2,6 +2,10 @@
 
 The [research specialist](../../../../.claude/agents/chronamind-research.md) maintains the AI-led studies. Its first investigations measured [G5 sample-size sensitivity and PostgreSQL controls](ai_g5_study.md) and [G5b stale form choices across synthetic schedules](ai_decision_clock.md). The [PostgreSQL follow-up](ai_pg_stale_v1.md) compares both policies on all three noise regimes for two prespecified users and records the accuracy loss under violation noise. Each record identifies the population, measurements, limitations and reproduction command.
 
+## Adaptive preference follow-up
+
+The [paired PostgreSQL experiment](ai_pg_paired.md) compares three policy versions under fixed schedules. The [behavioral stress study](preference_conflict_stress.md) isolates conflicts, missing observations, and identical actions with two possible intentions. The [language study](feedback_language_v1.md) tests grounded defaults and dated exceptions, including PostgreSQL persistence. The [live comparison](preference_live_dev.md) records the provider refusals separately. The [seven-arm assessment](internal_g5b_v1.md) links its frozen protocol, prediction commitment, scores and development observer limitations.
+
 ## Development metering provenance
 
 `dev_feasibility_live_llm.json` summarizes the historical development run. The `.example` endpoint and the provider and tariff labels in the three `dev_*.json` files are publication aliases. The export records token usage and the numeric reference rates used to price it. The statement reconciles 102 unique request receipts with the export for a total of $1.4469400 at those rates. An externally issued invoice would be needed to verify an actual charge.

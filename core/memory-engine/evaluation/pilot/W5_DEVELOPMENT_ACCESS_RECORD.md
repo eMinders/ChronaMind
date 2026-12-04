@@ -30,4 +30,6 @@ During the first AI-led G5 sensitivity study, a delegated researcher reported th
 
 During the preference-adaptation work after `d2c4d5c`, the generator reviewer reported that an initial repository-wide text search surfaced historical report and reference excerpts beyond the assigned source paths. The original internal G5b development launcher archived the engine tree to a temporary checkout, which copied historical benchmark paths along with the source. This is an access disclosure. The internal study used its own newly generated synthetic edition, and neither session supplies independent eligibility or custody.
 
+The adaptation engineering reviewer and interaction-clock reviewer also reported initial repository-wide searches outside the assigned source scope. The latter saw historical report excerpts and split metadata. Their conclusions use source inspection and synthetic fixtures. Neither reviewer can attest independent eligibility.
+
 Preserve these disclosures with the prospective study's access history. An independent custodian must assess eligibility before using affected material in a confirmatory study. This record makes no finding about split eligibility and does not reproduce the manifest hash. The existing `own_P` quarantine continues under issue #343.
