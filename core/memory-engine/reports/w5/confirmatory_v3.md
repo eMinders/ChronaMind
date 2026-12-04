@@ -152,8 +152,8 @@ between one credential's requests, and one retry rule. All three sit inside the 
 each change produced a new edition rather than an edited one, and each is recorded as a dated deviation
 in the preregistration instead of being folded into its body.
 
-Measured on `v5`: ~60 seconds per scenario against 153 s for a single key, which puts 384 scenarios at
-roughly six hours inside a 14 h window.
+Measured on `v5`: 60–72 seconds per scenario against 153 s for a single key, which puts 384 scenarios at
+six to seven hours inside a 14 h window.
 
 ### A third defect: an answer that settled and still could not be used
 
@@ -201,7 +201,7 @@ width-without-slot, and that an unset provider keeps the previous ONNX and lexic
 `audit_event (user_id) WHERE event_type = 'clock_allocated'`
 ([`038_clock_audit_index.sql`](../../src/custom_memory_engine/schema/038_clock_audit_index.sql)). Before,
 a tenant-scoped allocation read scanned the table and removed 16,384 rows; after, `EXPLAIN ANALYZE`
-shows a bitmap index scan returning 64 rows from 3 heap blocks. The rollback restores catalog version
+shows a bitmap index scan returning 64 rows. The rollback restores catalog version
 37 and the index is reapplied cleanly
 (`test_clock_index_rollback_restores_previous_catalog_and_preserves_receipts`), and the allocator's two
 audit reads are pinned to the index (`test_allocator_uses_the_clock_index_for_both_tenant_scoped_audit_reads`).
