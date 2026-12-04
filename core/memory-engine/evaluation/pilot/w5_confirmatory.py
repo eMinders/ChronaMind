@@ -95,6 +95,15 @@ def digest(raw: bytes) -> str:
     return sha256(raw).hexdigest()
 
 
+def journal(root: Path, tag: str, entry: dict[str, Any]) -> None:
+    """Append-only attempt record; never rewritten by a resumed run."""
+    path = root / f"attempts-{os.environ.get('W5_TRACE_TAG', '1')}.jsonl"
+    with path.open("a") as handle:
+        handle.write(canonical_json({"tag": tag, "at": now(), **entry}).decode())
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def write(path: Path, value: object) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_bytes(canonical_json(value))
@@ -107,6 +116,15 @@ def read(path: Path) -> Any:
 
 def _json(path: Path) -> Any:
     return json.loads(path.read_bytes())
+
+
+def _p_traces(root: Path, package: str, cluster: str) -> list[Path]:
+    """Every retained P trace for one scenario, across all launches of this edition."""
+    found = []
+    for path in root.glob(f"traces-*/{package}-P/*.json"):
+        if _json(path).get("cluster") == cluster:
+            found.append(path)
+    return found
 
 
 def root_of(location: str) -> Path:
@@ -259,12 +277,18 @@ async def publish_p(root: Path) -> None:
             for case in public.scenarios:
                 path = cells / f"{case.cluster}.json"
                 if path.exists() and _json(path)["status"] == "predicted":
+                    # A resumed run must find the retained trace before it trusts the cell;
+                    # a hash alone cannot reconstruct the decisions the scorer needs.
+                    if not _p_traces(root, package, case.cluster):
+                        raise ValueError(f"predicted_cell_without_trace:{case.cluster}")
                     continue
+                journal(root, "p", dict(cluster=case.cluster, status="started"))
                 write(path, dict(cluster=case.cluster, status="started", started=now()))
                 try:
                     rows = await execute_pattern(
                         config, conninfo, package, case, ledgers, deadline, None, token, True, trace
                     )
+                    journal(root, "p", dict(cluster=case.cluster, status="predicted", rows=len(rows)))
                     write(
                         path,
                         dict(
@@ -276,6 +300,7 @@ async def publish_p(root: Path) -> None:
                         ),
                     )
                 except Exception as error:  # noqa: BLE001 - the cell records its own failure
+                    journal(root, "p", dict(cluster=case.cluster, status="failed", error=type(error).__name__))
                     write(
                         path,
                         dict(cluster=case.cluster, status="failed", error=type(error).__name__, ended=now()),
@@ -407,7 +432,10 @@ def u_grid(root: Path) -> list[dict[str, Any]]:
                     raise ValueError(f"incomplete_u_cell:{cluster}:{noise}:{arm}:{cell['status']}")
                 package = package_of(root, "U")
                 principal = "w5-" + digest(canonical_json([package, cluster, noise, arm]))
-                trace = read(root / "traces" / f"{package}-U" / f"{principal}.json")
+                matches = sorted(root.glob(f"traces-*/{package}-U/{principal}.json"))
+                if len(matches) != 1:
+                    raise ValueError(f"missing_or_duplicate_trace:{cluster}:{noise}:{arm}")
+                trace = read(matches[0])
                 if digest(canonical_json(trace["rows"])) != cell["prediction_sha256"]:
                     raise ValueError(f"cell_digest_mismatch:{cluster}:{noise}:{arm}")
                 for step, decision in enumerate(trace["rows"], 20):
@@ -535,9 +563,16 @@ def score(root: Path) -> None:
             arms=tuple(arms),
         )
         audit_bytes = canonical_json(audit.model_dump(mode="json"))
-        (root / f"{suite}.audit.json.gz").write_bytes(gzip.compress(audit_bytes, mtime=0))
+        audit_path = root / f"{suite}.audit.json.gz"
+        if audit_path.exists() and gzip.decompress(audit_path.read_bytes()) != audit_bytes:
+            raise ValueError("conflicting_execution_audit")
+        audit_path.write_bytes(gzip.compress(audit_bytes, mtime=0))
         outcome = _score(raw, sealed, binding, record["grid_sha256"], audit, digest(audit_bytes))
-        (root / f"{suite}.scores.json.gz").write_bytes(gzip.compress(canonical_json(outcome), mtime=0))
+        scores_path = root / f"{suite}.scores.json.gz"
+        encoded = gzip.compress(canonical_json(outcome), mtime=0)
+        if scores_path.exists() and scores_path.read_bytes() != encoded:
+            raise ValueError("conflicting_scored_result")
+        scores_path.write_bytes(encoded)
         results[suite] = outcome["decision"]
         print(suite, json.dumps(outcome["decision"]), flush=True)
     write(root / "decisions.json", {"scored_utc": now(), "revision": _revision(), "suites": results})
