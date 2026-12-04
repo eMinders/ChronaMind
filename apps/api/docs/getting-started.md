@@ -98,6 +98,8 @@ curl -X POST http://localhost:8000/api/v1/chatbot/chat/stream \
   -d '{"messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
+Each SSE `data` frame contains JSON. Append `content` while `done` is false. The final frame has `done: true`. A successful stream ends with empty `content`. A failed stream includes `error: "chat_stream_failed"` and a short message safe to display.
+
 ## Customising the agent
 
 The parts you'll most likely change:

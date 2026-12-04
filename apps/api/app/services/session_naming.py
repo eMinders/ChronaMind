@@ -5,7 +5,7 @@ On the first message of a new session this module:
      across concurrent requests and multiple uvicorn workers).
   2. Writes a placeholder name derived from the user's message so the session
      always has a sensible name even if the LLM call later fails.
-  3. Fires a background asyncio task that calls a fast nano model with
+  3. Fires a background asyncio task that calls the configured default model with
      structured output to generate a proper title and overwrites the placeholder.
 """
 
@@ -17,8 +17,10 @@ from sqlmodel import (
     update,
 )
 
+from app.core.config import settings
 from app.core.logging import logger
 from app.core.metrics import session_names_generated_total
+from app.core.observability import langfuse_callback_handler
 from app.core.prompts import SESSION_TITLE_PROMPT
 from app.models.session import Session as ChatSession
 from app.schemas.chat import SessionTitle
@@ -59,9 +61,13 @@ async def _persist_session_name(session_id: str, user_message: str) -> None:
                 SystemMessage(content=SESSION_TITLE_PROMPT),
                 HumanMessage(content=user_message[:500]),
             ],
-            model_name="gpt-5.4-nano",
+            model_name=settings.DEFAULT_LLM_MODEL.strip(),
             response_format=SessionTitle,
-            reasoning={"effort": "low"},
+            config={
+                "callbacks": [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else [],
+                "run_name": "session_naming",
+            },
+            fallback=False,
             max_tokens=32,
             temperature=0.3,
         )
