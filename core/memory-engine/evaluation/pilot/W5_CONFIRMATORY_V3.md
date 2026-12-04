@@ -171,3 +171,23 @@ condition. No condition, threshold or denominator is redefined, and the scorer i
    of the measured ceiling, so the run no longer depends on sitting exactly at a limit. Provider,
    model, sampling, prompts, procedures, the 384 scenarios, the gate arithmetic and the decision rule
    are unchanged. The P suite is regenerated as **`own_P_prospective_v5`**. Suites U is untouched.
+5. **2026-12-04 — a settled answer that cannot be used now costs a schema attempt.** The v5 publication
+   stopped after 2 of 18 published scenarios had failed (`p0005`, `p0010`) with a bare `ValueError`.
+   The ledgers localise it: **every** posted request settled, no call was left unreconciled, and no
+   ledger held more than two schema violations — so neither the transport nor the schema budget
+   expired. The failure was raised *after* settlement, in the code that inspects an accepted answer: a
+   response whose `finish_reason` was not `stop`, or that carried no single completion, still killed
+   the cell outright, because those two checks sat outside the bounded schema retry. A truncated
+   document is a structurally invalid document, which the design already bounds at four attempts, so
+   this was a classification defect rather than a protocol decision. Both checks now cost a schema
+   attempt and are recorded as `document_violation` with their code and no document; four unusable
+   answers in a row still fail the call. `ask` still raises the same `ValueError` subclasses, so any
+   caller that reads it directly sees what it saw before.
+
+   The two failed cells produced no decision, so the edition's own rule permits a re-attempt; their
+   partial ledgers are moved aside and retained with their digests (`abandoned-ledgers` in the run
+   directory). The cohort, seeds, prompts, procedures, sample size and gate arithmetic of
+   `own_P_prospective_v5` are unchanged, and its earlier cells stand: what changed is how an unusable
+   answer is classified, not what the edition measures. The prediction commitment records the revision
+   at which publishing finished, so the two pre-fix cells and the rest of the edition are published
+   under different code revisions and the same frozen plan; this note is the record of that.

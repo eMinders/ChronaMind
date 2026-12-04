@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from chronamind_cognition.candidates import Predicate
 from evaluation.pilot import w5_external_provider as external
 from evaluation.pilot.w5_external_provider import (
     ExternalMeteredModel,
@@ -582,3 +583,62 @@ def test_a_short_retry_after_cannot_shorten_the_backoff(tmp_path: Path) -> None:
         "retry_scheduled",
         "retry_scheduled",
     ]
+
+
+def test_a_truncated_answer_costs_a_schema_attempt_instead_of_the_cell(tmp_path: Path) -> None:
+    import asyncio
+
+    truncated = {
+        "model": "model-one",
+        "choices": [{"finish_reason": "length", "message": {"content": None}}],
+        "usage": {"prompt_tokens": 12, "completion_tokens": 256, "total_tokens": 268},
+    }
+    recorder = Recorder(
+        [
+            httpx.Response(200, json=truncated, headers={"x-request-id": "short-1"}),
+            httpx.Response(200, json=chat_body(), headers={"x-request-id": "short-2"}),
+        ]
+    )
+    instance = model(tmp_path, recorder)
+    assert asyncio.run(instance.propose(("a",))) is None
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    violations = [row for row in rows if row.get("status") == "invalid_output"]
+    assert violations and violations[0]["error"] == "document_violation"
+    assert violations[0]["code"] == "model_output_truncated"
+    assert "content_sha256" not in violations[0]
+
+
+def test_a_choice_less_answer_costs_a_schema_attempt_instead_of_the_cell(tmp_path: Path) -> None:
+    import asyncio
+
+    empty = {
+        "model": "model-one",
+        "choices": [],
+        "usage": {"prompt_tokens": 12, "completion_tokens": 0, "total_tokens": 12},
+    }
+    recorder = Recorder(
+        [
+            httpx.Response(200, json=empty, headers={"x-request-id": "empty-1"}),
+            httpx.Response(200, json=chat_body(), headers={"x-request-id": "empty-2"}),
+        ]
+    )
+    instance = model(tmp_path, recorder)
+    assert asyncio.run(instance.predict(("a",))) is None
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert [row["code"] for row in rows if row.get("status") == "invalid_output"] == ["incomplete_p_provider_response"]
+
+
+def test_four_unusable_documents_still_fail_the_call(tmp_path: Path) -> None:
+    import asyncio
+
+    truncated = {
+        "model": "model-one",
+        "choices": [{"finish_reason": "length", "message": {"content": None}}],
+        "usage": {"prompt_tokens": 12, "completion_tokens": 256, "total_tokens": 268},
+    }
+    recorder = Recorder([httpx.Response(200, json=truncated, headers={"x-request-id": f"d{i}"}) for i in range(4)])
+    instance = model(tmp_path, recorder, max_attempts_per_call=4)
+    predicate = Predicate(context="the anchor locks", outcome="the beacon holds")
+    with pytest.raises(ValueError, match="model_output_invalid"):
+        asyncio.run(instance.score(predicate, "passage"))
+    assert len(recorder.requests) == 4

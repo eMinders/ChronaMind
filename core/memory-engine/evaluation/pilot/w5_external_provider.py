@@ -35,6 +35,16 @@ RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 529})
 _MAX_RETRY_AFTER_SECONDS = 90.0
 
 
+class _InvalidDocument(ValueError):
+    """A 200 response whose document this edition cannot use.
+
+    A truncated or choice-less answer is structurally invalid in exactly the sense the frozen
+    design already bounds, so it costs a schema attempt instead of killing the cell. It stays a
+    ``ValueError`` with the same message, because callers that read ``ask`` directly still see the
+    failure they saw before.
+    """
+
+
 class ExternalProviderBudget(Record):
     calls: int = Field(gt=0, le=64)
     input_tokens: int = Field(gt=0)
@@ -542,12 +552,12 @@ class ExternalMeteredModel:
         )
         choices = reply.get("choices")
         if not isinstance(choices, list) or len(choices) != 1:
-            raise ValueError("incomplete_p_provider_response")
+            raise _InvalidDocument("incomplete_p_provider_response")
         choice = choices[0]
         message = choice.get("message") or {}
         content = message.get("content")
         if choice.get("finish_reason") != "stop" or not isinstance(content, str) or not content.strip():
-            raise ValueError("model_output_truncated")
+            raise _InvalidDocument("model_output_truncated")
         return content
 
     async def _validated(self, operation: str, instruction: str, payload: Mapping, kind: type) -> Any:
@@ -560,8 +570,8 @@ class ExternalMeteredModel:
         from pydantic import ValidationError
 
         for _ in range(self.plan.max_attempts_per_call):
-            content = await self.ask(operation, instruction, payload)
             try:
+                content = await self.ask(operation, instruction, payload)
                 return kind.model_validate_json(content)
             except ValidationError as error:
                 self.record(
@@ -572,6 +582,17 @@ class ExternalMeteredModel:
                         error="schema_violation",
                         content_sha256=sha256(content.encode("utf-8")).hexdigest(),
                         locations=[list(map(str, item["loc"])) for item in error.errors()],
+                    )
+                )
+            except _InvalidDocument as error:
+                # No document to hash: the answer was empty, truncated or not a single completion.
+                self.record(
+                    dict(
+                        attempt=self.attempts,
+                        operation=operation,
+                        status="invalid_output",
+                        error="document_violation",
+                        code=str(error),
                     )
                 )
         # The chained cause renders the rejected document, which the provider controls.
