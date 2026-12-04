@@ -30,6 +30,14 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
 RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+MAX_COOLDOWN_SECONDS = 365 * 24 * 3600
+
+
+class RetryableModelFailure(Exception):
+    """A transport may defer a failed model request without exposing its private response."""
+
+    code: str
+    retry_after_seconds: int
 
 type AssertionMode = Literal["asserted", "hedged", "hypothetical", "planned", "quoted", "third_party", "joking"]
 type Cardinality = Literal["single", "multi", "event"]

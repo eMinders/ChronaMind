@@ -16,17 +16,18 @@ from custom_memory_engine.deletion.closure import current_deletion_epoch, requir
 from custom_memory_engine.deletion.markers import RestoreNotReconciled, TurnErased, turn_is_erased
 from custom_memory_engine.engine.index_maintenance import JOB_KIND, logical_index, perform_inline, reindex_concurrently
 from custom_memory_engine.engine.ingest import TurnInput
-from custom_memory_engine.integrations.wire import MAX_COOLDOWN_SECONDS, ProviderStatusError
 from custom_memory_engine.queue.contracts import Job
 from custom_memory_engine.security.scoping import tenant_scope
 from custom_memory_engine.semantic import judgements
 from custom_memory_engine.semantic.contextual import load_current_preference_offers
 from custom_memory_engine.semantic.contracts import (
+    MAX_COOLDOWN_SECONDS,
     RETRYABLE_STATUS,
     Embedder,
     ExtractionRequest,
     ExtractionResult,
     RelationAdjudicator,
+    RetryableModelFailure,
     StructuredExtractor,
 )
 from custom_memory_engine.semantic.entities import EntityAdjudicator
@@ -240,7 +241,7 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             adjudicator=settings.adjudicator,
             entity_adjudicator=settings.entity_adjudicator,
         )
-    except ProviderStatusError as error:
+    except RetryableModelFailure as error:
         failure = JobFailure(
             error.code,
             retry_after_seconds=error.retry_after_seconds,

@@ -17,12 +17,10 @@ import structlog
 from tenacity import AsyncRetrying, RetryCallState, retry_if_exception, stop_after_attempt, wait_random_exponential
 
 from custom_memory_engine.integrations.attempts import post
-from custom_memory_engine.semantic.contracts import RETRYABLE_STATUS
+from custom_memory_engine.semantic.contracts import MAX_COOLDOWN_SECONDS, RETRYABLE_STATUS, RetryableModelFailure
 
 logger = structlog.get_logger(__name__)
 _INLINE_SECONDS = 8
-# A larger instruction needs operator attention. Never shorten it and dispatch early.
-MAX_COOLDOWN_SECONDS = 365 * 24 * 3600
 _jitter = wait_random_exponential(multiplier=0.5, max=_INLINE_SECONDS)
 _overload_jitter = wait_random_exponential(multiplier=2, min=2, max=_INLINE_SECONDS)
 
@@ -45,7 +43,7 @@ def _retry_after(value: str) -> int:
     return 0
 
 
-class ProviderStatusError(httpx.HTTPStatusError):
+class ProviderStatusError(httpx.HTTPStatusError, RetryableModelFailure):
     """Transient provider response, also catchable by existing HTTP status handlers."""
 
     def __init__(self, response: httpx.Response) -> None:
