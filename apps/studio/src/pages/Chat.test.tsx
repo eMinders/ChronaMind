@@ -223,6 +223,7 @@ describe("Chat", () => {
     await act(() =>
       client.refetchQueries({ queryKey: ["chat", SESSION.sessionId] }),
     );
+    expect(screen.getAllByText("Berlin.")).toHaveLength(1);
     await act(async () => finish());
     await waitFor(() =>
       expect(screen.getByLabelText("Message")).toHaveValue(""),
