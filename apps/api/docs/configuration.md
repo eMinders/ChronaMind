@@ -53,6 +53,8 @@ cp .env.example .env.development
 | `LONG_TERM_MEMORY_COLLECTION_NAME` | `longterm_memory` | pgvector collection name |
 | `MEMORY_SLOT_CLASSIFIER` | `llm` | `llm` recognises single-valued facts with a language model; anything else disables it |
 | `MEMORY_SLOT_CLASSIFIER_MODEL` | *(empty)* | The one model the classifier may use; empty means `DEFAULT_LLM_MODEL` |
+| `MEMORY_SLOT_TEMPORAL_ROUTING` | `off` | Routes grounded hypothetical slot values through the engine's existing assertion gate |
+| `MEMORY_SLOT_PREFERENCE_CAPTURE` | `off` | Opts into explicit speaker-wide feedback-format and caption-language defaults using the same single structured call |
 
 Both engine tokens must also be registered on the engine host in `CME_HOST_TOKENS`, each with `"delegate": true` and its
 tier (`B` for `MEMORY_ENGINE_TOKEN`, `C` for `MEMORY_ENGINE_USER_TOKEN`). See [Memory](memory.md#configuration).

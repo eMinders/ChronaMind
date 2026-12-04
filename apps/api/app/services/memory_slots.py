@@ -66,8 +66,13 @@ EMPLOYER = "employer"
 #: What the user is called.
 NAME = "name"
 
-#: Every slot this module can emit. The engine normalizes slots (``semantic.slots.normalize_slot``); these are already
-#: in that canonical form, so the spelling sent is the spelling stored.
+#: Bounded product slots this module can emit. The preference namespace is deliberately separate from the engine's
+#: other semantic slots, so a feedback or caption claim cannot supersede an unrelated app claim.
+PREFERENCE_SLOTS = {
+    "feedback_format": "app_preference_feedback_format",
+    "caption_language": "app_preference_caption_language",
+}
+#: Slots recognized by the default classifier.
 SLOT_VOCABULARY: frozenset[str] = frozenset({RESIDENCE, EMPLOYER, NAME})
 
 #: The lowest self-reported confidence accepted. A soft extra gate: the hard ones are tense, subject and grounding.
@@ -81,22 +86,23 @@ MAX_MESSAGE_CHARS = 1000
 
 
 class SlotClassification(NamedTuple):
-    """``("single", slot)`` for a clear single-valued state statement, otherwise ``("multi", None)``.
+    """``("single", slot)`` for a clear speaker-wide update, otherwise ``("multi", None)``.
 
-    ``claim`` is false only for :data:`QUESTION`: a message that states nothing, so nothing is asserted (#320).
-    ``assertion_mode`` is used only when temporal routing is explicitly enabled. Its default preserves the original
-    fast-lane behavior.
+    A false ``claim`` keeps the verbatim episode alone. An accepted preference uses the user's complete statement
+    as evidence. The replay cache retains only this decision.
     """
 
     cardinality: Cardinality
     semantic_slot: str | None
     claim: bool = True
     assertion_mode: Literal["hypothetical"] | None = None
+    preference: bool = False
 
 
 MULTI = SlotClassification("multi", None)
-#: A message that only asks something: recorded as conversation, never asserted as a claim (#320).
-QUESTION = SlotClassification("multi", None, claim=False)
+EPISODE_ONLY = SlotClassification("multi", None, claim=False)
+#: A question is one reason to keep only the verbatim episode (#320).
+QUESTION = EPISODE_ONLY
 
 
 class SlotExtraction(BaseModel):
@@ -129,6 +135,25 @@ class SlotExtraction(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0, description="How certain you are, from 0 to 1.")
 
 
+class PreferenceSlotExtraction(SlotExtraction):
+    """Opt-in schema for the two app-owned preference slots."""
+
+    preference_slot: Literal["feedback_format", "caption_language", "none"] = Field(
+        description="The preference discussed, including when qualified. For a preference set slot='none'."
+    )
+    preference_value: str = Field(description="Exact words for the selected format or language. Otherwise empty.")
+    scope: Literal["standing", "temporary", "contextual", "uncertain", "hypothetical", "mixed", "other"] = Field(
+        description="'standing' means an explicit speaker-wide default. Qualifiers use the other values.",
+    )
+    supporting_clause: str = Field(
+        description="Copy the complete preference statement with its qualifiers. Otherwise empty."
+    )
+    default_cue: str = Field(description="Copy the words expressing the speaker's standing choice. Otherwise empty.")
+    limiting_context: str = Field(
+        description="Copy any restriction on where, when, for whom or for which content this applies. Otherwise empty."
+    )
+
+
 SYSTEM_PROMPT = """You label one chat message from a user to an assistant.
 The message may be written in any language, in any script, or in a mix of languages. Understand its meaning; do not
 rely on particular words.
@@ -158,6 +183,21 @@ A value that applies only to a particular occasion or temporary arrangement is '
 its qualification. Use 'current' for a stated change to the speaker's standing value. A wish or condition stays
 'hypothetical'. Judge the scope from the speaker's words in context, in the original language."""
 
+_PREFERENCE_INSTRUCTIONS = """
+Independently identify whether this message concerns the format of feedback the speaker receives (feedback_format) or
+which language their captions/subtitles use (caption_language). Use preference_slot even for limited or unclear claims.
+For a message about neither, use preference_slot='none', scope='other', and empty strings for the preference fields.
+The original slot and value fields still describe residence, employer and name only. Never select one for a mixed turn.
+For a preference, copy the new value and the complete supporting statement, including every qualification, literally
+from the current user message. A speaker may explicitly change their general default, including returning to an old
+value. Mark such a change 'standing' and 'current' only if the user's statement independently supports the new choice.
+Check what the preference applies to. A recurring preference for a project, activity, audience, series, genre, language
+class, or particular kind of feedback is 'contextual' even if described as the usual or default choice in that setting.
+A single occasion is 'temporary'. A condition, speculation, wish, quotation, someone else's claim, suggestion from the
+assistant, or multiple independent claims cannot establish a standing choice. Mark mixed claims 'mixed'. Earlier
+messages may reveal a restriction but cannot supply the value, establish ownership, or broaden the scope. Copy the
+standing-choice cue and any limiting context separately. Return original-language words in every quote field."""
+
 
 def _comparable(text: str) -> str:
     """NFKC, case-folded, combining marks removed and whitespace collapsed: one spelling per string, in any script."""
@@ -184,12 +224,47 @@ def is_grounded(value: str, message: str) -> bool:
     return needle in _comparable(message)
 
 
-def decide(message: str, extraction: SlotExtraction, *, temporal_routing: bool = False) -> SlotClassification:
+def _preference_decision(message: str, extraction: PreferenceSlotExtraction) -> SlotClassification:
+    """A default needs a self-contained literal statement. Never crop away a qualifier or conjoin other claims."""
+    clause = extraction.supporting_clause.strip()
+    value = extraction.preference_value.strip()
+    cue = extraction.default_cue.strip()
+    if (
+        extraction.slot != "none"
+        or extraction.scope != "standing"
+        or extraction.limiting_context.strip()
+        or extraction.temporal_status != "current"
+        or not extraction.subject_is_speaker
+        or extraction.confidence < MIN_CONFIDENCE
+        or not clause
+        or len(message.strip()) > 512  # public assert's source_span limit
+        or not any(char.isalnum() for char in value)
+        or not any(char.isalnum() for char in cue)
+        or cue in value
+        or cue not in clause
+        or value not in clause
+    ):
+        return EPISODE_ONLY
+    statement = message.strip()
+    # An omitted prefix or suffix could change the speaker or scope. Allow a model to omit final punctuation.
+    if not statement.startswith(clause) or statement[len(clause) :].strip(".!。！"):
+        return EPISODE_ONLY
+    return SlotClassification("single", PREFERENCE_SLOTS[extraction.preference_slot], preference=True)
+
+
+def decide(
+    message: str, extraction: SlotExtraction, *, temporal_routing: bool = False, preference_capture: bool = False
+) -> SlotClassification:
     """Accept the model's extraction as a single-valued slot update only when every language-independent check passes.
 
     A confident ``question`` answer is :data:`QUESTION` (not a claim). Below :data:`MIN_CONFIDENCE` it is ``multi``:
     withholding a claim is the direction that could lose a statement, so it needs the same confidence as a supersession.
     """
+    if preference_capture and isinstance(extraction, PreferenceSlotExtraction):
+        if extraction.preference_slot != "none":
+            return _preference_decision(message, extraction)
+        if extraction.scope == "mixed":
+            return EPISODE_ONLY
     if extraction.temporal_status == "question":
         return QUESTION if extraction.confidence >= MIN_CONFIDENCE else MULTI
     if extraction.slot not in SLOT_VOCABULARY:
@@ -227,12 +302,22 @@ class NullSlotClassifier:
 type Extract = Callable[[list[BaseMessage], RunnableConfig], Awaitable[SlotExtraction]]
 
 
-def build_messages(message: str, context: Sequence[str], *, temporal_routing: bool = False) -> list[BaseMessage]:
+def build_messages(
+    message: str,
+    context: Sequence[str],
+    *,
+    temporal_routing: bool = False,
+    preference_capture: bool = False,
+) -> list[BaseMessage]:
     """The model input: the instructions, then the recent context, then the message being labelled."""
     recent = [line for line in context if line.strip()][-CONTEXT_MESSAGES:]
     context_block = "\n".join(f"- {line[:MAX_MESSAGE_CHARS]}" for line in recent) or "(none)"
     return [
-        SystemMessage(content=SYSTEM_PROMPT + _TEMPORAL_INSTRUCTIONS if temporal_routing else SYSTEM_PROMPT),
+        SystemMessage(
+            content=SYSTEM_PROMPT
+            + (_TEMPORAL_INSTRUCTIONS if temporal_routing else "")
+            + (_PREFERENCE_INSTRUCTIONS if preference_capture else "")
+        ),
         HumanMessage(content=f"Earlier messages (context only):\n{context_block}\n\nMessage to label:\n{message}"),
     ]
 
@@ -251,7 +336,10 @@ class LLMSlotClassifier:
         callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
         config: RunnableConfig = {"callbacks": callbacks, "run_name": "memory_slot_classification"}
         temporal_routing = settings.MEMORY_SLOT_TEMPORAL_ROUTING
-        messages = build_messages(message, context, temporal_routing=temporal_routing)
+        preference_capture = settings.MEMORY_SLOT_PREFERENCE_CAPTURE
+        messages = build_messages(
+            message, context, temporal_routing=temporal_routing, preference_capture=preference_capture
+        )
         extraction: SlotExtraction | None = None
         try:
             # a malformed structured answer (a ValueError, pydantic's ValidationError included) is asked once more;
@@ -271,7 +359,9 @@ class LLMSlotClassifier:
             return MULTI
         if extraction is None:  # unreachable: the retry either assigned it or re-raised
             return MULTI
-        classification = decide(message, extraction, temporal_routing=temporal_routing)
+        classification = decide(
+            message, extraction, temporal_routing=temporal_routing, preference_capture=preference_capture
+        )
         # content-free: the slot and the outcome, never the message or the value
         logger.info(
             "memory_slot_classified",
@@ -289,11 +379,14 @@ def classifier_model() -> str:
 
 
 def llm_service_extract(messages: list[BaseMessage], config: RunnableConfig) -> Awaitable[SlotExtraction]:
-    """The production :data:`Extract`: the app's LLM service with structured output, on one model only."""
+    """The production :data:`Extract`: one configured model and the opt-in schema when enabled."""
+    response_format: type[SlotExtraction] = (
+        PreferenceSlotExtraction if settings.MEMORY_SLOT_PREFERENCE_CAPTURE else SlotExtraction
+    )
     return llm_service.call(
         messages,
         model_name=classifier_model(),
-        response_format=SlotExtraction,
+        response_format=response_format,
         config=config,
         fallback=False,
         temperature=0,

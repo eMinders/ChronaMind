@@ -193,6 +193,89 @@ def test_opt_in_hypothetical_hold_requires_the_grounded_speakers_slot(
     assert decide("Si j'habitais à Paris", answer) == MULTI
 
 
+def preference_answer(message: str, **fields: object) -> memory_slots.PreferenceSlotExtraction:
+    return memory_slots.PreferenceSlotExtraction.model_validate(
+        {
+            "slot": "none",
+            "value": "",
+            "preference_slot": "caption_language",
+            "preference_value": "italiano",
+            "scope": "standing",
+            "subject_is_speaker": True,
+            "temporal_status": "current",
+            "confidence": 0.95,
+            "supporting_clause": message,
+            "default_cue": "Por defecto",
+            "limiting_context": "",
+        }
+        | fields
+    )
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"scope": status} for status in ("temporary", "contextual", "uncertain", "hypothetical", "mixed", "other")]
+    + [
+        {"limiting_context": "en el taller"},
+        {"supporting_clause": "italiano"},
+        {"supporting_clause": "Por defecto elijo subtítulos"},
+        {"preference_value": "Italian"},
+        {"preference_value": "ITALIANO"},
+        {"default_cue": "italiano"},
+        {"default_cue": ""},
+        {"confidence": 0.79},
+        {"subject_is_speaker": False},
+        {"temporal_status": "hypothetical"},
+        {"slot": "employer"},
+    ],
+)
+def test_preference_requires_one_current_grounded_speaker_wide_statement(fields: dict[str, object]) -> None:
+    message = "Por defecto elijo subtítulos en italiano."
+    result = decide(message, preference_answer(message, **fields), preference_capture=True)
+    assert result == memory_slots.EPISODE_ONLY
+
+
+def test_preference_cannot_drop_a_scope_qualifier_or_borrow_a_value_from_context() -> None:
+    clause = "Por defecto elijo subtítulos en italiano"
+    answer = preference_answer(clause)
+    for text in (f"Durante el taller, {clause}", f"{clause} en el taller.", "Me parece bien.", f"«{clause}»"):
+        assert decide(text, answer, preference_capture=True) == memory_slots.EPISODE_ONLY
+    assert decide(clause + ".", answer, preference_capture=True) == SlotClassification(
+        "single", "app_preference_caption_language", preference=True
+    )
+    assert decide(clause, answer) == MULTI
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_configured_model_receives_one_matching_schema_and_prompt(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    calls: list[type[SlotExtraction]] = []
+    message = "My name is Elin."
+
+    async def record(messages: list[BaseMessage], *, response_format: type[SlotExtraction], **kwargs: object):
+        calls.append(response_format)
+        assert kwargs["fallback"] is False
+        assert ("caption_language" in str(messages[0].content)) == enabled
+        fields = current("name", "Elin").model_dump()
+        if enabled:
+            fields.update(
+                preference_slot="none",
+                preference_value="",
+                scope="other",
+                supporting_clause="",
+                default_cue="",
+                limiting_context="",
+            )
+        return response_format.model_validate(fields)
+
+    monkeypatch.setattr(memory_slots.settings, "MEMORY_SLOT_PREFERENCE_CAPTURE", enabled)
+    monkeypatch.setattr(memory_slots.llm_service, "call", record)
+    result = await LLMSlotClassifier(memory_slots.llm_service_extract).classify(message, [])
+    assert calls == [memory_slots.PreferenceSlotExtraction if enabled else SlotExtraction]
+    assert result == SlotClassification("single", NAME)
+
+
 def test_temporary_scope_instructions_are_opt_in() -> None:
     assert build_messages("Rome", [])[0].content == memory_slots.SYSTEM_PROMPT
     assert "temporary arrangement" in str(build_messages("Rome", [], temporal_routing=True)[0].content)

@@ -298,7 +298,7 @@ class MemoryEngineClient:
                         self._classifications.move_to_end(key)
                     if classification.claim:
                         await self._post(user_id, "assert", _claim_arguments(scope, text, turn_id, classification))
-                if not settings.MEMORY_SLOT_TEMPORAL_ROUTING:
+                if not (settings.MEMORY_SLOT_TEMPORAL_ROUTING or settings.MEMORY_SLOT_PREFERENCE_CAPTURE):
                     context.append(text)
                 elif role in ("user", "assistant"):
                     context.append(f"{role}: {text}")
@@ -398,6 +398,11 @@ def _claim_arguments(scope: str, text: str, turn_id: str, classification: SlotCl
     }
     if classification.semantic_slot is not None:
         arguments["semantic_slot"] = classification.semantic_slot
+    if classification.preference:
+        clause = text.strip()
+        arguments["um_facet"] = "preference"
+        arguments["content"] = clause
+        arguments["evidence"][0]["span"] = clause
     if classification.assertion_mode is not None:
         arguments["assertion_mode"] = classification.assertion_mode
     return arguments
