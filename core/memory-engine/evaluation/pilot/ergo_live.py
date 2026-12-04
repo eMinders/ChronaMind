@@ -22,6 +22,8 @@ from custom_memory_engine.semantic.contracts import ExtractionRequest
 
 MODEL = "ergo-1-0"
 URL = "https://coarena.ai/api/v1/chat/completions"
+BAZAAR = "deepseek-v4-flash-0731free"
+BAZAAR_URL = "https://api.bazaarlink.ai/v1/chat/completions"
 REV = "40215cf287add6f66ef622285cd6944f3269ba6d"
 PLAN_HASH = "329144184a07d008e3fc48bd34bb05575bcf80a8ddd0c3a9dc8331e19aa23d1c"
 PROMPTS = {
@@ -66,17 +68,30 @@ def paced_inputs() -> dict[str, list[tuple[int, str, str]]]:
     return streams
 
 
-def run(key_file: Path, directory: Path, *, paced: bool = False) -> None:
+def run(key_file: Path, directory: Path, *, paced: bool = False, bazaar: bool = False) -> None:
     streams = paced_inputs() if paced else inputs()
+    if bazaar and digest(Path(__file__).with_name("BAZAAR_PREFERENCE_DEV.md").read_bytes()) != (
+        "279270834cccaafa46c00b42186d17e3c91504a7982ffe2cebb2032f4b07c94f"
+    ):
+        raise ValueError("replication_plan_changed")
     root = Path(__file__).resolve().parents[4]
-    subtree = "core/memory-engine/src"
-    subprocess.run(["git", "diff", "--quiet", REV, "--", subtree], cwd=root, check=True)
+    base = "core/memory-engine/src/custom_memory_engine/"
+    sources = [
+        base + p
+        for p in (
+            "integrations/openai_compatible.py",
+            "integrations/wire.py",
+            "semantic/contracts.py",
+            "semantic/slots.py",
+        )
+    ]
+    subprocess.run(["git", "diff", "--quiet", REV, "--", *sources], cwd=root, check=True)
     key = key_file.read_text().strip()
     if not key:
         raise ValueError("credential_missing")
     os.umask(0o077)
     directory.mkdir(mode=0o700, exist_ok=False)
-    asyncio.run(publish(key, directory, streams, paced=paced))
+    asyncio.run(publish(key, directory, streams, paced=paced, bazaar=bazaar))
 
 
 async def measure_attempt(
@@ -94,7 +109,7 @@ async def measure_attempt(
     try:
         async with asyncio.timeout(deadline_seconds):
             response = await client.post(
-                URL,
+                BAZAAR_URL if model == BAZAAR else URL,
                 headers={"Authorization": f"Bearer {key}"},
                 json={"model": model, "messages": messages, "max_tokens": max_tokens},
             )
@@ -136,15 +151,20 @@ async def measure_attempt(
     row["elapsed_seconds"] = round(time.monotonic() - start, 4)
 
 
-async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, str, str]]], *, paced: bool) -> None:
-    limit = asyncio.Semaphore(1 if paced else 2)
+async def publish(
+    key: str, directory: Path, streams: dict[str, list[tuple[int, str, str]]], *, paced: bool, bazaar: bool
+) -> None:
+    serial = paced or bazaar
+    limit = asyncio.Semaphore(1 if serial else 2)
+    model = BAZAAR if bazaar else MODEL
+    consecutive_overloads = 0
     next_dispatch = 0.0
     stopped = False
     rows: list[dict[str, Any]] = []
-    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=60) as client:
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=90 if bazaar else 60) as client:
 
         async def stream(index: int, name: str) -> None:
-            nonlocal next_dispatch, stopped
+            nonlocal next_dispatch, stopped, consecutive_overloads
             async with limit:
                 context: list[str] = []
                 for turn, lang, text in streams[name]:
@@ -159,21 +179,34 @@ async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, 
                         if digest(messages[0]["content"].encode()) != PROMPTS[arm]:
                             raise ValueError("prompt_changed")
                         row: dict[str, Any] = dict(
-                            stream=name, turn=turn, language=lang, text=text, arm=arm, model=MODEL, reason="reserved"
+                            stream=name, turn=turn, language=lang, text=text, arm=arm, model=model, reason="reserved"
                         )
                         path = directory / f"{name}-{turn}-{arm}.json"
                         if stopped:
-                            row["reason"] = "unattempted_retry_after"
+                            row["reason"] = "unattempted_provider_stop"
                             persist(path, row)
                             rows.append(row)
                             continue
-                        if paced:
+                        if serial:
                             await asyncio.sleep(max(0, next_dispatch - time.monotonic()))
                         persist(path, row)
                         await measure_attempt(
-                            client, key, messages, row, model=MODEL, max_tokens=2048, deadline_seconds=60
+                            client,
+                            key,
+                            messages,
+                            row,
+                            model=model,
+                            max_tokens=8192 if bazaar else 2048,
+                            deadline_seconds=90 if bazaar else 60,
                         )
-                        if paced:
+                        if bazaar:
+                            status = row.get("http")
+                            overloaded = status in (429, 503)
+                            consecutive_overloads = consecutive_overloads + 1 if overloaded else 0
+                            delay = row.get("retry_after_s", 0)
+                            stopped = consecutive_overloads >= 3 or delay > 180 or status in (401, 402, 403)
+                            next_dispatch = time.monotonic() + max(45 if overloaded else 12, delay)
+                        elif paced:
                             stopped = row.get("retry_after_s", 0) > 300
                             next_dispatch = time.monotonic() + max(31, row.get("retry_after_s", 0))
                         persist(path, row)
@@ -188,6 +221,8 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--live-key-file", type=Path, required=True)
     cli.add_argument("directory", type=Path)
-    cli.add_argument("--paced", action="store_true")
+    profile = cli.add_mutually_exclusive_group()
+    profile.add_argument("--paced", action="store_true")
+    profile.add_argument("--bazaar", action="store_true")
     args = cli.parse_args()
-    run(args.live_key_file, args.directory, paced=args.paced)
+    run(args.live_key_file, args.directory, paced=args.paced, bazaar=args.bazaar)
