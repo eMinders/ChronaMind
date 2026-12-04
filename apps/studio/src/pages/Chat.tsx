@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChatStreamError, getHistory, streamChat } from "@/api/chat";
 import { ApiError } from "@/api/client";
 import {
@@ -22,7 +22,7 @@ const SLOW_REPLY_MS = 10_000;
 export function Chat() {
   const { auth } = useAuth();
   // RequireAuth keeps signed-out visitors away; this only satisfies the types.
-  return auth ? <ChatScreen session={auth} /> : null;
+  return auth ? <ChatScreen key={auth.sessionId} session={auth} /> : null;
 }
 
 function ChatScreen({ session }: { session: AuthSession }) {
@@ -40,17 +40,42 @@ function ChatScreen({ session }: { session: AuthSession }) {
   // The streamed reply so far; null until the first token arrives.
   const [streamText, setStreamText] = useState<string | null>(null);
 
+  const activeSend = useRef<AbortController | null>(null);
+  useEffect(() => () => activeSend.current?.abort(), []);
+
   const send = useMutation({
-    mutationFn: (text: string) =>
-      streamChat(text, { onToken: (soFar) => setStreamText(soFar) }),
-    onSuccess: (reply: string, text: string) => {
+    mutationFn: (text: string) => {
+      const controller = new AbortController();
+      activeSend.current = controller;
+      return streamChat(text, {
+        onToken: setStreamText,
+        signal: controller.signal,
+      });
+    },
+    onSettled: () => {
+      activeSend.current = null;
+    },
+    onSuccess: async (reply: string, text: string) => {
       // The stream returns only the new reply, not the whole history, so the
       // two new turns are appended to whatever is already loaded.
-      queryClient.setQueryData(historyKey, [
-        ...(history.data ?? []),
-        { role: "user", content: text },
-        { role: "assistant", content: reply },
-      ] satisfies ChatMessage[]);
+      if (
+        queryClient.getQueryData(historyKey) === undefined ||
+        queryClient.isFetching({ queryKey: historyKey, exact: true })
+      ) {
+        // An earlier fetch may have started before the server saved this turn.
+        await queryClient.cancelQueries({ queryKey: historyKey, exact: true });
+        await history.refetch();
+      } else {
+        queryClient.setQueryData<ChatMessage[]>(
+          historyKey,
+          (previous) =>
+            previous && [
+              ...previous,
+              { role: "user", content: text },
+              { role: "assistant", content: reply },
+            ],
+        );
+      }
       setStreamText(null);
       setDraft("");
       setReplyCount((count) => count + 1);

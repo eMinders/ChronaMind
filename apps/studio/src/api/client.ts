@@ -61,6 +61,17 @@ export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
 }
 
+export function notifyIfUnauthorized(
+  response: Response,
+  auth: TokenKind,
+): void {
+  const invalidToken =
+    response.status === 422 &&
+    response.headers.get("WWW-Authenticate") === "Bearer";
+  if (auth !== "none" && (response.status === 401 || invalidToken))
+    onUnauthorized();
+}
+
 export const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface RequestOptions {
@@ -166,15 +177,8 @@ export async function request<T>(
   const payload: unknown =
     response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
-    const error = errorFrom(response.status, payload);
-    // The auth dependency also issues a Bearer challenge with 422 for a malformed token.
-    const invalidToken =
-      response.status === 422 &&
-      response.headers.get("WWW-Authenticate") === "Bearer";
-    if (auth !== "none" && (response.status === 401 || invalidToken)) {
-      onUnauthorized();
-    }
-    throw error;
+    notifyIfUnauthorized(response, auth);
+    throw errorFrom(response.status, payload);
   }
   return payload as T;
 }

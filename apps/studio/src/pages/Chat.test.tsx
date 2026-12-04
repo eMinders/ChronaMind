@@ -108,6 +108,46 @@ afterEach(() => {
 });
 
 describe("Chat", () => {
+  it.each([401, 422])(
+    "expires the stored session after a rejected stream token (%i)",
+    async (status) => {
+      const { fetchMock } = chatApi();
+      renderChat();
+      await screen.findByText("Noted, Berlin.");
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status,
+          headers: { "WWW-Authenticate": "Bearer" },
+        }),
+      );
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "Where do I live?" }));
+      await waitFor(() =>
+        expect(sessionStore.get()).toEqual({
+          session: null,
+          signedOutReason: "expired",
+        }),
+      );
+      expect(sessionStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
+    },
+  );
+
+  it("cancels the active send when leaving the page", async () => {
+    const { fetchMock } = chatApi();
+    const page = renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel })),
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Where do I live?" }));
+    page.unmount();
+    await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  });
+
   it("restores the session's history with the session token", async () => {
     const { calls } = chatApi();
     renderChat();
@@ -115,6 +155,29 @@ describe("Chat", () => {
     expect(await screen.findByText("Noted, Berlin.")).toBeInTheDocument();
     const history = calls.find((c) => c.path === "/api/v1/chatbot/messages");
     expect(history?.headers.Authorization).toBe("Bearer session-tok");
+  });
+
+  it("recovers earlier turns after a successful send when loading history failed", async () => {
+    let loads = 0;
+    chatApi({
+      "GET /api/v1/chatbot/messages": () =>
+        ++loads === 1
+          ? json(500, {})
+          : json(200, {
+              messages: [
+                ...HISTORY,
+                { role: "user", content: "Where do I live?" },
+                { role: "assistant", content: "Got it, Paris." },
+              ],
+            }),
+    });
+    renderChat();
+    await screen.findByText("Couldn't load the conversation");
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Where do I live?" }));
+    expect(await screen.findByText("Noted, Berlin.")).toBeInTheDocument();
+    expect(screen.getAllByText("Got it, Paris.")).toHaveLength(1);
   });
 
   it("sends only the new message, shows the reply and clears the box", async () => {
@@ -387,7 +450,10 @@ describe("Retrying a failed message", () => {
     await user.click(screen.getByRole("button", { name: "Where do I live?" }));
     await user.click(await screen.findByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByText("Recovered.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Recovered.")).toBeInTheDocument();
     expect(attempts).toBe(2);
     expect(readMarkers(SESSION.email).map((m) => m.text)).toEqual([
       "Where do I live?",

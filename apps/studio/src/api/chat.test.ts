@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTokenSource } from "./client";
+import { setTokenSource, setUnauthorizedHandler } from "./client";
 import { ChatStreamError, streamChat } from "./chat";
 import { json, sse, stubApi } from "@/test/apiStub";
 
@@ -10,6 +10,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setUnauthorizedHandler(() => {});
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -35,6 +36,95 @@ function silentAfter(first: unknown) {
 }
 
 describe("streamChat", () => {
+  it.each(["headers", "error body"])(
+    "bounds a stalled %s",
+    async (phase) => {
+      const fetchMock = vi.fn(() =>
+        phase === "headers"
+          ? new Promise<Response>(() => {})
+          : Promise.resolve(
+              new Response(new ReadableStream(), { status: 500 }),
+            ),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(
+        streamChat("hi", { onToken: vi.fn(), idleTimeoutMs: 20 }),
+      ).rejects.toMatchObject({ code: "timeout" });
+    },
+    500,
+  );
+
+  it.each([
+    [401, false, 1],
+    [422, true, 1],
+    [422, false, 0],
+  ] as const)(
+    "applies auth expiration for %i, challenge %s",
+    async (status, challenged, expected) => {
+      const expire = vi.fn();
+      setUnauthorizedHandler(expire);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(null, {
+            status,
+            headers: challenged ? { "WWW-Authenticate": "Bearer" } : {},
+          }),
+        ),
+      );
+      await expect(
+        streamChat("hi", { onToken: vi.fn() }),
+      ).rejects.toMatchObject({ status });
+      expect(expire).toHaveBeenCalledTimes(expected);
+    },
+  );
+
+  it("uses the terminal error code even with empty content", async () => {
+    stubApi({
+      [STREAM]: sse([{ content: "", done: true, error: "chat_stream_failed" }]),
+    });
+    await expect(streamChat("hi", { onToken: vi.fn() })).rejects.toMatchObject({
+      raw: "chat_stream_failed",
+    });
+  });
+
+  it("rejects EOF after a partial reply", async () => {
+    stubApi({ [STREAM]: sse([{ content: "partial", done: false }]) });
+    await expect(streamChat("hi", { onToken: vi.fn() })).rejects.toBeInstanceOf(
+      ChatStreamError,
+    );
+  });
+
+  it("reads CRLF frames split across chunks", async () => {
+    const parts = [
+      'data: {"content":"hi","done":false}\r\n\r',
+      '\ndata: {"content":"","done":true}\r\n\r\n',
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const part of parts)
+                controller.enqueue(new TextEncoder().encode(part));
+              controller.close();
+            },
+          }),
+        ),
+      ),
+    );
+    await expect(streamChat("hi", { onToken: vi.fn() })).resolves.toBe("hi");
+  });
+
+  it("skips the request when already cancelled", async () => {
+    const { fetchMock } = stubApi({ [STREAM]: sse([]) });
+    await expect(
+      streamChat("hi", { onToken: vi.fn(), signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("accumulates the streamed tokens and resolves with the full answer", async () => {
     const { calls } = stubApi({
       [STREAM]: sse([
