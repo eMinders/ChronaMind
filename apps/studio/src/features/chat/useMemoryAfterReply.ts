@@ -12,8 +12,8 @@ import {
 } from "./memoryPolling";
 
 /**
- * The signed-in user's memory, refreshed after each chat reply until it
- * settles (see `memoryPolling.ts`). `replyCount` goes up by one per reply.
+ * The signed-in user's memory, refreshed after each chat reply for the 15 s
+ * polling window (see `memoryPolling.ts`). `replyCount` goes up by one per reply.
  */
 export function useMemoryAfterReply(userKey: string, replyCount: number) {
   const [poll, setPoll] = useState<PollState | null>(null);
