@@ -477,7 +477,9 @@ async def _ingest_claim(
             batch=batch,
         )
         refused: Outcome = (
-            "conflict" if alias_target is not None and applied.decision.decision == "hold" else "rejected"
+            "conflict"
+            if applied.decision.decision == "hold" and (alias_target is not None or applied.supersession is not None)
+            else "rejected"
         )
         return ClaimOutcome(refused, applied.decision.reason_code, version_id=candidate.version_id), entity_outcomes
     persisted_version_id = (

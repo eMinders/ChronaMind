@@ -254,6 +254,7 @@ async def existing_relation(
     subject_key: str,
     predicate_key: str,
     candidate_content: str,
+    scope_path: str | None = None,
     semantic_slot: str | None = None,
     valid_from: datetime | None = None,
     schema_name: str = "cme_engine",
@@ -280,11 +281,12 @@ async def existing_relation(
             sql.SQL(
                 "SELECT id, content, event_range FROM {v} "
                 "WHERE user_id = %s AND subject_key = %s AND predicate_key = %s "
+                "AND scope_path = COALESCE(%s::text, scope_path) "
                 "AND COALESCE(semantic_slot, predicate_key) = COALESCE(%s, predicate_key) "
                 "AND single_valued = true AND status = 'active' AND upper_inf(recorded_range) "
                 "ORDER BY lower(event_range) DESC, id LIMIT 5"
             ).format(v=sql.Identifier(schema_name, "memory_version")),
-            (user_id, subject_key, predicate_key, semantic_slot),
+            (user_id, subject_key, predicate_key, scope_path, semantic_slot),
         )
         rows = await cursor.fetchall()
     normalized = " ".join(candidate_content.lower().split())

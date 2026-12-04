@@ -271,6 +271,7 @@ async def apply_candidate(
             subject_key=candidate.subject_key,
             predicate_key=candidate.predicate_key,
             candidate_content=candidate.content,
+            scope_path=candidate.scope_path,
             semantic_slot=candidate.semantic_slot,
             valid_from=candidate.valid_from,
             schema_name=schema_name,
@@ -342,6 +343,7 @@ async def apply_candidate(
                 subject_key=target.subject_key,
                 predicate_key=target.predicate_key,
                 candidate_content=target.content,
+                scope_path=target.scope_path,
                 semantic_slot=target.semantic_slot,
                 schema_name=schema_name,
             )
@@ -354,7 +356,13 @@ async def apply_candidate(
                 ablation=ablation,
                 allow_a2b=allow_a2b,
                 alias_version_id=existing_version_id if adjudicated_alias is not None else None,
+                existing_scope=target.scope_path,
+                decided_by=decided_by,
             )
+            if outcome.held_in_conflict_pending:
+                # R2 already persisted the hold and its evidence. A second verdict would contradict the audit.
+                held = GateDecision("hold", "valid_from_precedes_active", decision.checked, "conflict_pending")
+                return AppliedCandidate(held, supersession=outcome, existing_version_id=recorded_existing)
             await store_embedding(target.version_id)
             await _record(connection, schema_name, target, decision, recorded_existing, decided_by)
             logger.info(

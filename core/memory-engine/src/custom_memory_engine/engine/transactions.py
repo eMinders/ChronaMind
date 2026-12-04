@@ -879,6 +879,7 @@ async def supersede_single(
     reissued_version_id: str | None = None,
     conflict_id: str | None = None,
     alias_version_id: str | None = None,
+    existing_scope: str | None = None,
     decided_by: str = "governance-r2",
     clock_tick: ClockTick | None = None,
     replay_time: datetime | None = None,
@@ -954,7 +955,7 @@ async def supersede_single(
                     "WHERE user_id = %s AND subject_key = %s AND predicate_key = %s "
                     # the exclusion key's own grouping (`COALESCE(semantic_slot, predicate_key)`, migration 24):
                     # supersession must find exactly the belief the constraint would refuse to overlap
-                    "AND {target_filter} "
+                    "AND scope_path = COALESCE(%s::text, scope_path) AND {target_filter} "
                     "AND single_valued = true AND status = 'active' "
                     "AND recorded_range IS NOT NULL AND upper_inf(recorded_range) "
                     "AND event_range && %s "
@@ -965,6 +966,7 @@ async def supersede_single(
                     candidate.user_id,
                     candidate.subject_key,
                     candidate.predicate_key,
+                    existing_scope,
                     *target_params,
                     v_new_range,
                 ),
