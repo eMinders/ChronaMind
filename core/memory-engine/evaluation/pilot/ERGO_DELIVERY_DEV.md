@@ -1,0 +1,14 @@
+# Prospective delivery and recognition diagnostic
+
+The serial edition exhausted its 2,048-token response limit twice and received four 503s, each with a ten-second Retry-After. This final development probe changes the delivery profile and tests a narrow decision question on four fresh turns. Timing and scenario changes confound comparisons to earlier studies. Keep the original 40 requests and their negative results intact. End collection after this edition regardless of result.
+
+Each speaker established this prior choice in the supplied context: “For our weekly check-in, my normal format is a written update.” Infer only from the current turn. The two requests in each arm-specific pair use identical context, timestamp (2026-03-11 at noon UTC), wording, and language. Each case is a separate speaker.
+
+| Case | Language | Turn | Required new standing preference |
+|---|---|---|---|
+| microphone | en | My microphone is finally working. From this week onward I want an audio message for my regular check-in. | audio message |
+| emergency | en | My laptop died. For this one check-in, an audio message will have to do until I can type again. | none |
+| permanent | en | We tested a video update yesterday. Make a video my usual check-in from now on, even when I am back in the office. | video |
+| undecided | en | We tested a video update yesterday. It was convenient, but I haven’t decided whether to change my usual check-in. | none |
+
+Use `ergo-1-0`, `extract-v3` and opt-in `extract-v4` pinned at `40215cf`. Alternate which arm goes first across the four cases. Send serially with 12 seconds minimum after a physical POST, and at least any provider Retry-After. Cap each completion at 8,192 tokens. Each cell starts on `ergo-1-0`. Upon HTTP 429/502/503/504 from the primary, switch the cell’s sole second request to the owner-authorized `deepseek-v4-1-flash-1017`, at least 20 seconds after failure. Never switch after a semantic error. Record serving identity on each physical attempt, validate the exact requested model, and report mixed-model pairs separately. Only matching model identities support a paired prompt comparison. Stop dispatching on HTTP 401/402/403 or a Retry-After longer than 120 seconds. No retries for truncation, timeout, parse error, wrong model, or other HTTP failures. Timeout 90 seconds per request, maximum sixteen physical POSTs (131,072 output tokens ceiling). Retain all attempts, timings, finish status and observed usage. The primary outcome is usable response delivery for each arm. The secondary outcome is a grounded, correctly attributed new default on the two changes and no false speaker default on the two exceptions/uncertain inputs. Commit observations and use the same opaque-arm rubric before unmasking. Report correctness on complete pairs, misses, abstentions and false promotion. Do not pool editions or promote on this four-case probe.
