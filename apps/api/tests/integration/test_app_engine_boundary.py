@@ -461,7 +461,10 @@ async def test_opt_in_temporary_and_hypothetical_values_preserve_the_standing_sl
     assert_all_accepted(transport)
 
 
-async def test_preference_defaults_through_app_add(configured: EngineHost, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("profile", ["literal-v1", "literal-v2"])
+async def test_preference_defaults_through_app_add(
+    configured: EngineHost, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
     """Only the provider answer is recorded. The product classifier and both public writes run normally."""
     feedback = "I generally prefer feedback as annotated sketches."
     captions = "Por defecto prefiero los subtítulos en catalán."
@@ -493,10 +496,23 @@ async def test_preference_defaults_through_app_add(configured: EngineHost, monke
     asked: list[str] = []
 
     async def recorded_call(messages, *, response_format, **kwargs):  # type: ignore[no-untyped-def]
-        assert response_format is memory_slots.PreferenceSlotExtraction
         text = str(messages[-1].content).rsplit("Message to label:\n", 1)[1]
         asked.append(text)
         slot, value, scope, cue, limit = proposals.get(text, ("none", "", "other", "", ""))
+        if profile == "literal-v2":
+            assert response_format is memory_slots.LiteralSlotExtraction
+            proposal = (
+                current("residence", "Turku").model_dump()
+                if text == home
+                else {
+                    "slot": slot,
+                    "value": value,
+                    "owner": "speaker",
+                    "scope": scope,
+                }
+            )
+            return response_format.model_validate({"proposal": proposal})
+        assert response_format is memory_slots.PreferenceSlotExtraction
         legacy = (
             current("residence", "Turku")
             if text == home
@@ -517,6 +533,7 @@ async def test_preference_defaults_through_app_add(configured: EngineHost, monke
         )
 
     monkeypatch.setattr(settings, "MEMORY_SLOT_PREFERENCE_CAPTURE", True)
+    monkeypatch.setattr(settings, "MEMORY_SLOT_PREFERENCE_PROFILE", profile)
     monkeypatch.setattr(settings, "MEMORY_SLOT_CLASSIFIER", "llm")
     monkeypatch.setattr(memory_slots.llm_service, "call", recorded_call)
     transport = ObservedTransport()

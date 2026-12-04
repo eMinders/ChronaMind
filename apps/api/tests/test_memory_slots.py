@@ -276,6 +276,58 @@ async def test_configured_model_receives_one_matching_schema_and_prompt(
     assert result == SlotClassification("single", NAME)
 
 
+@pytest.mark.parametrize(
+    ("message", "owner", "scope", "value", "accepted"),
+    [
+        ("Mon format de retour par défaut est une carte mentale.", "speaker", "standing", "carte mentale", True),
+        ("De ahora en adelante mis subtítulos serán en euskera.", "speaker", "standing", "euskera", True),
+        ("Her default captions are in Tagalog.", "other", "standing", "Tagalog", False),
+        ("My default captions for documentaries are in Tagalog.", "speaker", "contextual", "Tagalog", False),
+        ("This time give me feedback as a diagram.", "speaker", "temporary", "diagram", False),
+        ("Maybe a diagram would help.", "speaker", "uncertain", "diagram", False),
+        ("If I used diagrams for feedback, I'd need a bigger screen.", "speaker", "hypothetical", "diagrams", False),
+        ("I like diagrams, but I want a table for this feedback.", "speaker", "mixed", "table", False),
+        ("Use the language mentioned earlier.", "speaker", "standing", "Tagalog", False),
+        ("Tagalog.", "speaker", "standing", "Tagalog", False),
+        ("Mis subtítulos suelen estar en portugués.", "speaker", "standing", "Portuguese", False),
+    ],
+)
+async def test_literal_v2_uses_only_the_preference_branch_and_current_message(
+    monkeypatch: pytest.MonkeyPatch, message: str, owner: str, scope: str, value: str, accepted: bool
+) -> None:
+    monkeypatch.setattr(memory_slots.settings, "MEMORY_SLOT_PREFERENCE_CAPTURE", True)
+    monkeypatch.setattr(memory_slots.settings, "MEMORY_SLOT_PREFERENCE_PROFILE", "literal-v2")
+    calls = []
+
+    async def recorded(messages, config):  # type: ignore[no-untyped-def]
+        calls.append(messages)
+        return memory_slots.LiteralSlotExtraction.model_validate(
+            {
+                "proposal": {
+                    "slot": "feedback_format"
+                    if value in {"carte mentale", "diagram", "diagrams", "table"}
+                    else "caption_language",
+                    "value": value,
+                    "owner": owner,
+                    "scope": scope,
+                }
+            }
+        )
+
+    result = await LLMSlotClassifier(recorded).classify(message, ["assistant: Tagalog"])
+    assert result.preference == accepted
+    assert result.claim == accepted
+    assert len(calls) == 1
+
+
+def test_literal_v2_cannot_combine_preference_and_legacy_fields() -> None:
+    proposal = {"slot": "caption_language", "value": "galego", "scope": "standing", "owner": "speaker"}
+    with pytest.raises(ValueError):
+        memory_slots.LiteralSlotExtraction.model_validate({"proposal": proposal | {"temporal_status": "past"}})
+    with pytest.raises(ValueError):
+        memory_slots.LiteralSlotExtraction.model_validate({"proposal": proposal | {"slot": "employer"}})
+
+
 def test_temporary_scope_instructions_are_opt_in() -> None:
     assert build_messages("Rome", [])[0].content == memory_slots.SYSTEM_PROMPT
     assert "temporary arrangement" in str(build_messages("Rome", [], temporal_routing=True)[0].content)

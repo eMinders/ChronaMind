@@ -76,6 +76,7 @@ when episode and claim writes are replayed.
 | `MEMORY_SLOT_CLASSIFIER_MODEL` | *(default model)* | the model the classifier asks; one the app's LLM registry does not serve turns the classifier off with a start-up warning |
 | `MEMORY_SLOT_TEMPORAL_ROUTING` | `off` | `on` asks the same classifier to distinguish temporary exceptions from standing changes and routes grounded hypothetical slot values to the engine for confirmation |
 | `MEMORY_SLOT_PREFERENCE_CAPTURE` | `off` | `on` extends that classifier to recognize the speaker's standing defaults for feedback format and caption language |
+| `MEMORY_SLOT_PREFERENCE_PROFILE` | `literal-v1` | Selects `literal-v1` or `literal-v2` when preference capture is on |
 
 With temporal routing enabled, the classifier sees recent user and assistant messages labelled by speaker. System and
 tool output stays outside its context. A stay or assignment classified as temporary is stored with its full wording as a
@@ -97,12 +98,19 @@ value the speaker supplies. A confident current default or reversal is written w
 `app_preference_feedback_format` or `app_preference_caption_language` under the authenticated user's root scope.
 Each correction supersedes only the previous value of its own slot.
 
-The model classifies the scope and identifies the complete supporting statement, its value, the words expressing a
+The original profile (`literal-v1`) classifies the scope and identifies the complete supporting statement, its value, the words expressing a
 standing choice, and any restriction. The app checks that the quoted value and cue occur literally in that statement,
 that the statement covers the entire current user message apart from outer whitespace and final punctuation, and that
 the classifier found no limiting context. Scope interpretation depends on the selected model. A project-wide habit or
 a recurring choice for one genre still has a limiting context. Recent user and assistant messages may reveal such a
 restriction. Only the current user message can supply evidence.
+
+For `literal-v2`, set `MEMORY_SLOT_PREFERENCE_PROFILE=literal-v2` alongside `MEMORY_SLOT_PREFERENCE_CAPTURE=on`
+and restart the API. The response contains one proposal. For a preference, the model supplies the slot, owner,
+scope and literal value. The app accepts a value only for `owner="speaker"` and `scope="standing"`, checks that the
+value occurs in the current message, and takes the whole supporting statement directly from the transcript. A bare
+value is insufficient. The personal-attribute branch uses the original residence, employer, name and question checks.
+Both branches share one model call and the same retry policy. An unknown profile disables preference capture.
 
 The complete user text remains a verbatim episode. For an admitted preference the public `assert` cites the complete
 trimmed statement as its external span, the full original text's hash, and the episode's `app://session/` reference.

@@ -154,6 +154,31 @@ class PreferenceSlotExtraction(SlotExtraction):
     )
 
 
+class LiteralPreference(BaseModel):
+    """The four fields used to admit or withhold a literal-v2 preference."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    slot: Literal["feedback_format", "caption_language"]
+    owner: Literal["speaker", "other", "unclear"]
+    scope: Literal["standing", "temporary", "contextual", "uncertain", "hypothetical", "mixed", "other"]
+    value: str = Field(description="Copy the newly selected format or language literally from the current user turn.")
+
+
+class PersonalAttribute(SlotExtraction):
+    """The other literal-v2 branch accepts exactly the original personal-attribute fields."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class LiteralSlotExtraction(BaseModel):
+    """Select one proposal by its slot. The two branches accept disjoint slot names and field sets."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    proposal: LiteralPreference | PersonalAttribute
+
+
 SYSTEM_PROMPT = """You label one chat message from a user to an assistant.
 The message may be written in any language, in any script, or in a mix of languages. Understand its meaning; do not
 rely on particular words.
@@ -197,6 +222,49 @@ A single occasion is 'temporary'. A condition, speculation, wish, quotation, som
 assistant, or multiple independent claims cannot establish a standing choice. Mark mixed claims 'mixed'. Earlier
 messages may reveal a restriction but cannot supply the value, establish ownership, or broaden the scope. Copy the
 standing-choice cue and any limiting context separately. Return original-language words in every quote field."""
+
+
+_LITERAL_V2_PROMPT = """Classify the current user turn in its own language. Choose exactly one proposal.
+
+If the turn discusses the format of feedback or the language of captions/subtitles, choose feedback_format or
+caption_language even for exceptions, questions, or someone else's preference. Report whose choice it is (owner), its
+scope, and its literal value. The application already has the full supporting turn. Copy only the new choice, exactly
+as the user wrote it. Use an empty value if the current user turn supplies none.
+
+Use owner='speaker', scope='standing' when this turn explicitly states or adopts the speaker's general default.
+A clear change of mind replaces the prior default, including a return to an old choice. A reference to the old value
+in the same correction is compatible with one clear new choice. A choice limited to one occasion is 'temporary'.
+A recurring choice limited to a project, audience, task, genre, series or other setting is 'contextual', even if it is
+the default within that setting. Use 'uncertain' or 'hypothetical' for tentative or conditional choices, 'mixed' for
+independent claims or competing choices and 'other' for questions, quotations and unclear scope. A suggestion in chat
+history cannot provide the speaker's ownership, value or general default. History can reveal a narrower context.
+
+For all other turns choose a personal attribute or none. Apply the rules below only to this personal-attribute branch.
+"""
+
+
+def _literal_preference_decision(message: str, proposal: LiteralPreference) -> SlotClassification:
+    """The current user supplied the evidence. Keep the complete statement, including every qualification."""
+    statement = message.strip()
+    value = proposal.value.strip()
+    if (
+        proposal.owner != "speaker"
+        or proposal.scope != "standing"
+        or not any(char.isalnum() for char in value)
+        or value not in statement
+        or _strip_edges(statement) == _strip_edges(value)
+        or len(statement) > 512  # public assert's source_span limit
+    ):
+        return EPISODE_ONLY
+    return SlotClassification("single", PREFERENCE_SLOTS[proposal.slot], preference=True)
+
+
+def configured_preference_profile() -> str | None:
+    """Both switches must select a supported capture profile."""
+    profile = settings.MEMORY_SLOT_PREFERENCE_PROFILE
+    if settings.MEMORY_SLOT_PREFERENCE_CAPTURE and profile in ("literal-v1", "literal-v2"):
+        return profile
+    return None
 
 
 def _comparable(text: str) -> str:
@@ -299,7 +367,7 @@ class NullSlotClassifier:
 
 #: ``(messages, config) -> SlotExtraction``: one structured-output model call. Injected so a test can drive the
 #: decision path with a recorded answer and the live evaluation with any OpenAI-compatible endpoint.
-type Extract = Callable[[list[BaseMessage], RunnableConfig], Awaitable[SlotExtraction]]
+type Extract = Callable[[list[BaseMessage], RunnableConfig], Awaitable[SlotExtraction | LiteralSlotExtraction]]
 
 
 def build_messages(
@@ -308,16 +376,18 @@ def build_messages(
     *,
     temporal_routing: bool = False,
     preference_capture: bool = False,
+    preference_profile: str = "literal-v1",
 ) -> list[BaseMessage]:
     """The model input: the instructions, then the recent context, then the message being labelled."""
     recent = [line for line in context if line.strip()][-CONTEXT_MESSAGES:]
     context_block = "\n".join(f"- {line[:MAX_MESSAGE_CHARS]}" for line in recent) or "(none)"
+    instructions = SYSTEM_PROMPT + (_TEMPORAL_INSTRUCTIONS if temporal_routing else "")
+    if preference_capture and preference_profile == "literal-v2":
+        instructions = _LITERAL_V2_PROMPT + instructions
+    elif preference_capture and preference_profile == "literal-v1":
+        instructions += _PREFERENCE_INSTRUCTIONS
     return [
-        SystemMessage(
-            content=SYSTEM_PROMPT
-            + (_TEMPORAL_INSTRUCTIONS if temporal_routing else "")
-            + (_PREFERENCE_INSTRUCTIONS if preference_capture else "")
-        ),
+        SystemMessage(content=instructions),
         HumanMessage(content=f"Earlier messages (context only):\n{context_block}\n\nMessage to label:\n{message}"),
     ]
 
@@ -336,11 +406,15 @@ class LLMSlotClassifier:
         callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
         config: RunnableConfig = {"callbacks": callbacks, "run_name": "memory_slot_classification"}
         temporal_routing = settings.MEMORY_SLOT_TEMPORAL_ROUTING
-        preference_capture = settings.MEMORY_SLOT_PREFERENCE_CAPTURE
+        profile = configured_preference_profile()
         messages = build_messages(
-            message, context, temporal_routing=temporal_routing, preference_capture=preference_capture
+            message,
+            context,
+            temporal_routing=temporal_routing,
+            preference_capture=profile is not None,
+            preference_profile=profile or "literal-v1",
         )
-        extraction: SlotExtraction | None = None
+        extraction: SlotExtraction | LiteralSlotExtraction | None = None
         try:
             # a malformed structured answer (a ValueError, pydantic's ValidationError included) is asked once more;
             # transport errors are already retried by the LLM service
@@ -359,14 +433,22 @@ class LLMSlotClassifier:
             return MULTI
         if extraction is None:  # unreachable: the retry either assigned it or re-raised
             return MULTI
-        classification = decide(
-            message, extraction, temporal_routing=temporal_routing, preference_capture=preference_capture
-        )
+        proposal = extraction.proposal if isinstance(extraction, LiteralSlotExtraction) else extraction
+        if isinstance(proposal, LiteralPreference):
+            classification = (
+                _literal_preference_decision(message, proposal) if profile == "literal-v2" else EPISODE_ONLY
+            )
+            status = proposal.scope
+        else:
+            classification = decide(
+                message, proposal, temporal_routing=temporal_routing, preference_capture=profile == "literal-v1"
+            )
+            status = proposal.temporal_status
         # content-free: the slot and the outcome, never the message or the value
         logger.info(
             "memory_slot_classified",
-            proposed_slot=extraction.slot,
-            temporal_status=extraction.temporal_status,
+            proposed_slot=proposal.slot,
+            temporal_status=status,
             cardinality=classification.cardinality,
             claim=classification.claim,
         )
@@ -378,11 +460,16 @@ def classifier_model() -> str:
     return settings.MEMORY_SLOT_CLASSIFIER_MODEL or settings.DEFAULT_LLM_MODEL
 
 
-def llm_service_extract(messages: list[BaseMessage], config: RunnableConfig) -> Awaitable[SlotExtraction]:
-    """The production :data:`Extract`: one configured model and the opt-in schema when enabled."""
-    response_format: type[SlotExtraction] = (
-        PreferenceSlotExtraction if settings.MEMORY_SLOT_PREFERENCE_CAPTURE else SlotExtraction
-    )
+def llm_service_extract(
+    messages: list[BaseMessage], config: RunnableConfig
+) -> Awaitable[SlotExtraction | LiteralSlotExtraction]:
+    """The production :data:`Extract`: one configured model and the selected schema."""
+    profile = configured_preference_profile()
+    response_format: type[SlotExtraction | LiteralSlotExtraction] = SlotExtraction
+    if profile == "literal-v1":
+        response_format = PreferenceSlotExtraction
+    elif profile == "literal-v2":
+        response_format = LiteralSlotExtraction
     return llm_service.call(
         messages,
         model_name=classifier_model(),

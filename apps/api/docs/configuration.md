@@ -55,6 +55,7 @@ cp .env.example .env.development
 | `MEMORY_SLOT_CLASSIFIER_MODEL` | *(empty)* | The one model the classifier may use; empty means `DEFAULT_LLM_MODEL` |
 | `MEMORY_SLOT_TEMPORAL_ROUTING` | `off` | Routes grounded hypothetical slot values through the engine's existing assertion gate |
 | `MEMORY_SLOT_PREFERENCE_CAPTURE` | `off` | Opts into explicit speaker-wide feedback-format and caption-language defaults using the same single structured call |
+| `MEMORY_SLOT_PREFERENCE_PROFILE` | `literal-v1` | With capture enabled, `literal-v1` selects the original checks. `literal-v2` selects separate preference and personal-attribute response shapes. An unknown profile disables preference capture |
 
 Both engine tokens must also be registered on the engine host in `CME_HOST_TOKENS`, each with `"delegate": true` and its
 tier (`B` for `MEMORY_ENGINE_TOKEN`, `C` for `MEMORY_ENGINE_USER_TOKEN`). See [Memory](memory.md#configuration).

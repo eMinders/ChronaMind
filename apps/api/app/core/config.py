@@ -199,6 +199,7 @@ class Settings:
         self.MEMORY_SLOT_PREFERENCE_CAPTURE = (
             os.getenv("MEMORY_SLOT_PREFERENCE_CAPTURE", "off").strip().lower() == "on"
         )
+        self.MEMORY_SLOT_PREFERENCE_PROFILE = os.getenv("MEMORY_SLOT_PREFERENCE_PROFILE", "literal-v1").strip().lower()
         self.LONG_TERM_MEMORY_COLLECTION_NAME = os.getenv("LONG_TERM_MEMORY_COLLECTION_NAME", "longterm_memory")
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")

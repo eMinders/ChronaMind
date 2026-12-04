@@ -63,6 +63,7 @@ from app.services.memory_slots import (
     SlotClassification,
     SlotClassifier,
     configured_classifier,
+    configured_preference_profile,
 )
 
 #: How many per-message classifications one client remembers (#320). Only identities and typed decisions are kept,
@@ -298,7 +299,7 @@ class MemoryEngineClient:
                         self._classifications.move_to_end(key)
                     if classification.claim:
                         await self._post(user_id, "assert", _claim_arguments(scope, text, turn_id, classification))
-                if not (settings.MEMORY_SLOT_TEMPORAL_ROUTING or settings.MEMORY_SLOT_PREFERENCE_CAPTURE):
+                if not (settings.MEMORY_SLOT_TEMPORAL_ROUTING or configured_preference_profile()):
                     context.append(text)
                 elif role in ("user", "assistant"):
                     context.append(f"{role}: {text}")
