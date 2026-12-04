@@ -64,6 +64,19 @@ from app.utils import (
 PostgresConnPool = AsyncConnectionPool[AsyncConnection[DictRow]]
 
 
+def _turn_input(state: StateSnapshot, messages: list[Message], relevant_memory: str) -> Command | dict | None:
+    if state.interrupts:
+        return Command(resume=messages[-1].content)
+    incoming = dump_messages(messages)
+    if state.next == ("chat",) and any(task.error for task in state.tasks):
+        # A failed chat node has already checkpointed its input. A retry can continue it,
+        # while a different submission must enter the graph as a new message.
+        previous = convert_to_openai_messages(state.values["messages"][-len(messages) :])
+        if [(m["role"], m["content"]) for m in previous] == [(m.role, m.content) for m in messages]:
+            return None
+    return {"messages": incoming, "long_term_memory": relevant_memory or "No relevant memory found."}
+
+
 class LangGraphAgent:
     """Manages the LangGraph Agent/workflow and interactions with the LLM.
 
@@ -322,18 +335,7 @@ class LangGraphAgent:
                     memory_engine.search(user_id, messages[-1].content),
                 )
 
-                if state.next:
-                    logger.info("resuming_interrupted_graph", session_id=session_id, next_nodes=state.next)
-                    response = await graph.ainvoke(
-                        Command(resume=messages[-1].content),
-                        config=config,
-                    )
-                else:
-                    relevant_memory = relevant_memory or "No relevant memory found."
-                    response = await graph.ainvoke(
-                        input={"messages": dump_messages(messages), "long_term_memory": relevant_memory},
-                        config=config,
-                    )
+                response = await graph.ainvoke(_turn_input(state, messages, relevant_memory), config=config)
 
                 # Check if the graph was interrupted during this invocation
                 state = await graph.aget_state(config)
@@ -415,12 +417,7 @@ class LangGraphAgent:
                     memory_engine.search(user_id, messages[-1].content),
                 )
 
-                if state.next:
-                    logger.info("resuming_interrupted_graph_stream", session_id=session_id, next_nodes=state.next)
-                    graph_input = Command(resume=messages[-1].content)
-                else:
-                    relevant_memory = relevant_memory or "No relevant memory found."
-                    graph_input = {"messages": dump_messages(messages), "long_term_memory": relevant_memory}
+                graph_input = _turn_input(state, messages, relevant_memory)
 
                 async for token, _ in graph.astream(
                     graph_input,
