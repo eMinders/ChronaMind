@@ -7,6 +7,9 @@ from time import monotonic_ns
 from typing import Protocol
 
 import httpx
+import structlog
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +19,8 @@ class AttemptUsage:
     input_tokens: int | None = None
     output_tokens: int | None = None
     provider_request_id: str | None = None
+    provider: str | None = None
+    model: str | None = None
 
 
 class AttemptObserver(Protocol):
@@ -29,11 +34,13 @@ def _tokens(raw: object) -> int | None:
     return raw if type(raw) is int and raw >= 0 else None
 
 
-async def post(client: httpx.AsyncClient, route: str, payload: Mapping[str, object]) -> httpx.Response:
+async def post(
+    client: httpx.AsyncClient, route: str, payload: Mapping[str, object], *, gemini_embedding_model: str | None = None
+) -> httpx.Response:
     active = observer.get()
-    if active is None:
+    if active is None and gemini_embedding_model is None:
         return await client.post(route, json=payload)
-    finish = active.reserve()
+    finish = active.reserve() if active is not None else None
     started = monotonic_ns()
     success = False
     inputs = outputs = request_id = None
@@ -44,11 +51,24 @@ async def post(client: httpx.AsyncClient, route: str, payload: Mapping[str, obje
         try:
             body = response.json()
             usage = body.get("usage") if isinstance(body, dict) else None
-            if isinstance(usage, dict):
+            if gemini_embedding_model is not None:
+                metadata = body.get("usageMetadata") if isinstance(body, dict) else None
+                if isinstance(metadata, dict):
+                    inputs = _tokens(metadata.get("promptTokenCount"))
+            elif isinstance(usage, dict):
                 inputs = _tokens(usage.get("prompt_tokens", usage.get("input_tokens")))
                 outputs = _tokens(usage.get("completion_tokens", usage.get("output_tokens")))
         except ValueError:
             pass
         return response
     finally:
-        finish(AttemptUsage(success, monotonic_ns() - started, inputs, outputs, request_id))
+        provider = None
+        if gemini_embedding_model is not None:
+            provider = "gemini"
+            logger.info("embedding_request_usage", success=success, prompt_tokens=inputs)
+        if finish is not None:
+            finish(
+                AttemptUsage(
+                    success, monotonic_ns() - started, inputs, outputs, request_id, provider, gemini_embedding_model
+                )
+            )

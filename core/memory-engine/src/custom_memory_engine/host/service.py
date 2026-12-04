@@ -464,28 +464,34 @@ class HostService:
 
 
 def embedder_from_environment(environment: Mapping[str, str]) -> Embedder | None:
-    """The deployment's query embedder, or ``None`` when ``CME_EMBEDDING_ASSET`` is unset.
+    """Select the host and worker embedder and verify its pgvector slot before serving traffic."""
+    provider = environment.get("CME_EMBEDDING_PROVIDER", "onnx").strip()
+    if provider == "onnx":
+        from custom_memory_engine.integrations.onnx_embedder import OnnxEmbedder, assets_from_environment
 
-    Two failures are refused at start-up rather than at the first question, because both are deployment mistakes that
-    would otherwise surface as a permanently lexical engine (reads still answer, so nothing looks broken) or as a
-    vector stored in a slot nothing indexes:
+        assets = assets_from_environment(dict(environment))
+        if assets is None:
+            return None
+        embedder = OnnxEmbedder(assets)
+    elif provider == "gemini":
+        from custom_memory_engine.integrations.gemini_embedder import DEFAULT_DIMENSIONS, DEFAULT_MODEL, GeminiEmbedder
 
-    * the asset's declared width must be one ``hybrid.EMBEDDING_SLOTS`` can index;
-    * the asset's files must exist, which :func:`assets_for` checks.
-
-    The model is *not* loaded here: :class:`~custom_memory_engine.integrations.onnx_embedder.OnnxEmbedder` loads its
-    session on first use and then keeps it, so start-up does not pay for it and every request afterwards reuses it.
-    """
-    from custom_memory_engine.integrations.onnx_embedder import OnnxEmbedder, assets_from_environment
-
-    assets = assets_from_environment(dict(environment))
-    if assets is None:
-        return None
+        try:
+            dimensions = int(environment.get("CME_EMBEDDING_DIMENSIONS", str(DEFAULT_DIMENSIONS)))
+        except ValueError:
+            raise ValueError("cme_embedding_dimensions_invalid") from None
+        embedder = GeminiEmbedder(
+            api_key=environment.get("CME_GEMINI_API_KEY", "").strip(),
+            model=environment.get("CME_EMBEDDING_MODEL", "").strip() or DEFAULT_MODEL,
+            dimensions=dimensions,
+        )
+    else:
+        raise ValueError("cme_embedding_provider_invalid")
     try:
-        slot_for_dimension(assets.dimensions)
+        slot_for_dimension(embedder.dimensions)
     except RecallError:
         raise EntryError("validation_error", "embedding_dimensions_unsupported") from None
-    return OnnxEmbedder(assets)
+    return embedder
 
 
 def judge_from_environment(environment: Mapping[str, str]) -> RelevanceJudge | None:

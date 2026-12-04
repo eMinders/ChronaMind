@@ -67,6 +67,8 @@ class ReflectionMeter:
                 output_tokens=usage.output_tokens,
                 elapsed_ns=usage.elapsed_ns,
                 provenance_ref=ref,
+                provider=usage.provider,
+                model=usage.model,
             )
         )
         entry = (self.batch, self.sequence, measurement)
@@ -139,6 +141,11 @@ async def flush_pending(
         for batch, seq, measurement in rows:
             data = json.loads(measurement)
             source = data.pop("source")
+            provider = data.pop("provider", None) or (config.provider if source == "provider" else "local")
+            model = (
+                data.pop("model", None)
+                or {"provider": config.model, "embedding": config.embedding_model, "engine": "engine"}[source]
+            )
             latency_ms = Decimal(data.pop("elapsed_ns")) / 1_000_000
             events.append(
                 CostEvent(
@@ -147,8 +154,8 @@ async def flush_pending(
                     idempotency_key=f"{batch}.{seq}",
                     profile=config.profile,
                     configuration_id=config.configuration_id,
-                    provider=config.provider if source == "provider" else "local",
-                    model={"provider": config.model, "embedding": config.embedding_model, "engine": "engine"}[source],
+                    provider=provider,
+                    model=model,
                 )
             )
         await engine.call(replace(ctx, cognition_events=tuple(events)), "cost", {})

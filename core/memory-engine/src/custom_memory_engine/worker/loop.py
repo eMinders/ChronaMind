@@ -358,8 +358,8 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
     The adapters are constructed here, from ``integrations``, so the loop above stays provider-free; this is the same
     split ``host.service.settings_from_environment`` makes.
     """
-    from custom_memory_engine.integrations.onnx_embedder import OnnxEmbedder
-    from custom_memory_engine.integrations.onnx_embedder import assets_from_environment as embedding_assets
+    from custom_memory_engine.api.entry import EntryError
+    from custom_memory_engine.host.service import embedder_from_environment
     from custom_memory_engine.integrations.openai_compatible import (
         OpenAiCompatibleAdjudicator,
         OpenAiCompatibleEntityAdjudicator,
@@ -393,7 +393,10 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
             require_exact_model=environment.get("CME_LLM_REQUIRE_EXACT_MODEL", "0") == "1",
         )
 
-    assets = embedding_assets(dict(environment))
+    try:
+        embedder = embedder_from_environment(environment)
+    except EntryError as error:
+        raise ValueError(error.detail or error.code) from None
     adjudicating = environment.get("CME_ADJUDICATE", "1").strip() not in {"0", "false", "no"}
     preference_recall = environment.get("CME_SELF_PREFERENCE_RECALL", "0").strip().lower() in {"1", "true", "yes"}
     contextual_preferences = environment.get("CME_CONTEXTUAL_PREFERENCE_EXTRACTION", "0").strip().lower() in {
@@ -412,7 +415,7 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
             client(extractor_model),  # type: ignore[arg-type]
             prompt_version=prompt_version,
         ),
-        embedder=OnnxEmbedder(assets) if assets is not None else None,
+        embedder=embedder,
         adjudicator=OpenAiCompatibleAdjudicator(client(adjudicator_model)) if adjudicating else None,  # type: ignore[arg-type]
         entity_adjudicator=(
             OpenAiCompatibleEntityAdjudicator(client(entity_model)) if adjudicating else None  # type: ignore[arg-type]

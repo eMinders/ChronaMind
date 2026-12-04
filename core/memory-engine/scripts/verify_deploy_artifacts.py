@@ -40,6 +40,7 @@ _SECRET_VARS = frozenset(
         "CME_PROVENANCE_KEY",
         "CME_DELETION_RECEIPT_KEY",
         "CME_LLM_API_KEY",
+        "CME_GEMINI_API_KEY",
         "CME_LLM_BASE_URL",
     }
 )

@@ -84,7 +84,10 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_MAINTENANCE_INDEXES` | maintenance | comma-separated logical indexes to enqueue (`fts,vector,closure_hash`) |
 | `CME_MAINTENANCE_PROFILE` | maintenance | optional path to a JSON/TOML profile overriding the default `V2-D14` expiry windows |
 | `CME_RERANKER_ASSET`, `CME_RERANKER_DIR`, `CME_RERANKER_FLOOR` | host | relevance judge (`V2-D104`): `bge-reranker-v2-m3`, or unset to return the fused page unjudged (default floor `-8.8`) |
-| `CME_EMBEDDING_ASSET`, `CME_EMBEDDING_DIR` | host, worker | local embedding model, or unset for lexical-only. **Both must agree** (`V2-D98`) |
+| `CME_EMBEDDING_PROVIDER` | host, worker | `onnx` (default) or `gemini`. Use the same provider, model and dimensions for reads and writes. Gemini sends document and query text to Google. |
+| `CME_GEMINI_API_KEY` | host, worker | Google API key required for `gemini`. Supply it through the deployment secret environment. |
+| `CME_EMBEDDING_MODEL`, `CME_EMBEDDING_DIMENSIONS` | host, worker | Gemini model ID (default `gemini-embedding-2`) and requested vector width (default `1024`). Startup checks the pgvector slot. Each response must have the configured width and unit L2 norm within `1e-5`. |
+| `CME_EMBEDDING_ASSET`, `CME_EMBEDDING_DIR` | host, worker | local model for `onnx`. An unset asset selects lexical-only retrieval. |
 | `CME_MODEL_CACHE` | compose | optional host directory mounted read-only at `/models` in `deploy/compose.worker.yaml` (default `../.model-cache`) |
 
 The anchored decoder checks two English expressions in grounded affirmative current-default clauses. `Starting today`

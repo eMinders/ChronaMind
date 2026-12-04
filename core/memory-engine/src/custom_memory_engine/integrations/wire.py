@@ -25,7 +25,7 @@ _jitter = wait_random_exponential(multiplier=0.5, max=_INLINE_SECONDS)
 _overload_jitter = wait_random_exponential(multiplier=2, min=2, max=_INLINE_SECONDS)
 
 
-def _retry_after(value: str) -> int:
+def retry_after_seconds(value: str) -> int:
     value = value.strip()
     if value.isascii() and value.isdecimal():
         digits = value.lstrip("0") or "0"
@@ -48,7 +48,7 @@ class ProviderStatusError(httpx.HTTPStatusError, RetryableModelFailure):
 
     def __init__(self, response: httpx.Response) -> None:
         self.code = f"model_http_{response.status_code}"
-        self.retry_after_seconds = _retry_after(response.headers.get("Retry-After", ""))
+        self.retry_after_seconds = retry_after_seconds(response.headers.get("Retry-After", ""))
         super().__init__(self.code, request=response.request, response=response)
 
 
