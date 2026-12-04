@@ -150,3 +150,24 @@ condition. No condition, threshold or denominator is redefined, and the scorer i
    generation record. Suite U is unaffected: it makes zero provider calls, keeps edition
    `own_U_prospective_v2` generated under the v3 plan, and was committed and scored under that plan
    before this change.
+4. **2026-12-04 — the v4 envelope ran at its ceiling and is superseded.** The v4 edition published 16
+   scenarios and recorded **3 failed**. The ledger of one of them shows why, and it is not a model
+   failure: a `score` call received HTTP 429 on **four consecutive attempts, each on a different
+   credential**, with `Retry-After` of 4, 3 and 2 seconds. Those values were shorter than this
+   transport's own backoff, so the four-attempt ladder was spent in nine seconds against a
+   per-minute bucket, and the call raised `provider_http_error`. A failed cell is permanent, so an
+   edition that fails cells at that rate can never commit.
+
+   Two defects produced it. First, the run sat at ~97% of each key's allowance (6.2 s ≈ 9.7
+   requests/minute per key, four keys ≈ 39/minute), so the buckets were emptied by construction and
+   every key tipped at the same time — rotation does not help when all credentials are saturated
+   simultaneously. Second, `Retry-After` **shortened** the exponential backoff instead of only
+   bounding it below, which removed the very waiting that refills a per-minute bucket.
+
+   Both are fixed. `Retry-After` is now a floor: the delay is the larger of the provider's advice and
+   this transport's own backoff, so the ladder spans 10 + 20 + 40 = 70 s and covers a full minute
+   window. The per-credential spacing is 10 s, after measuring that four credentials sustain 40
+   requests/minute with **zero** refusals: that is 6/minute per key and ~24/minute in aggregate — 60%
+   of the measured ceiling, so the run no longer depends on sitting exactly at a limit. Provider,
+   model, sampling, prompts, procedures, the 384 scenarios, the gate arithmetic and the decision rule
+   are unchanged. The P suite is regenerated as **`own_P_prospective_v5`**. Suites U is untouched.

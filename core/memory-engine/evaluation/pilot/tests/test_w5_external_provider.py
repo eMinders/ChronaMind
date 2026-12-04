@@ -559,3 +559,26 @@ def test_each_credential_keeps_its_own_spacing_clock(tmp_path: Path) -> None:
     # about one interval, not five. A single shared clock would take at least 1.0 s here.
     assert elapsed < 1.0, "rotation did not open independent spacing clocks"
     assert elapsed >= 0.18, "each credential must still wait for its own signed interval"
+
+
+def test_a_short_retry_after_cannot_shorten_the_backoff(tmp_path: Path) -> None:
+    import asyncio
+
+    # A per-minute bucket answers "4" while it is still empty. A ladder that shrank to that value
+    # would spend every attempt inside one window and fail a call one more window would settle.
+    recorder = Recorder(
+        [
+            httpx.Response(429, headers={"retry-after": "0"}, json={"error": "slow down"}),
+            httpx.Response(429, headers={"retry-after": "0"}, json={"error": "slow down"}),
+            httpx.Response(200, json=chat_body(), headers={"x-request-id": "settled-later"}),
+        ]
+    )
+    instance = model(tmp_path, recorder, min_interval_seconds=Decimal("0.05"), max_attempts_per_call=3)
+    asyncio.run(instance.ask("score", "score", {}))
+    # The backoff floor wins over the provider's shorter advice both times, so the ladder still grows.
+    assert sleeps_for(instance) == [0.05, 0.1]
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert [row["status"] for row in rows if row["status"] == "retry_scheduled"] == [
+        "retry_scheduled",
+        "retry_scheduled",
+    ]

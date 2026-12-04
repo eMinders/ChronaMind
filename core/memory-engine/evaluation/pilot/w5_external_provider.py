@@ -381,11 +381,12 @@ class ExternalMeteredModel:
             if response.status_code != 200:
                 wait = _retry_after(response, body)
                 if response.status_code in RETRYABLE_STATUS and attempt < plan.max_attempts_per_call:
-                    delay = (
-                        wait
-                        if wait is not None
-                        else min(float(plan.min_interval_seconds) * (2 ** (attempt - 1)), _MAX_RETRY_AFTER_SECONDS)
-                    )
+                    # ``Retry-After`` is a floor, never a discount on this transport's own backoff. A
+                    # rate limiter answers with a few seconds while its per-minute bucket is still
+                    # empty, so honouring a *shorter* value than the backoff would spend every attempt
+                    # inside one window and fail a call that one more window would have settled.
+                    backoff = min(float(plan.min_interval_seconds) * (2 ** (attempt - 1)), _MAX_RETRY_AFTER_SECONDS)
+                    delay = backoff if wait is None else max(wait, backoff)
                     self.record(
                         dict(
                             attempt=self.attempts,
