@@ -47,6 +47,8 @@ All results are AI-led development measurements on authored cases. CoArena and B
 
 Each responses file is gzipped UTF-8 JSON with every scheduled cell. The delivery file includes each physical attempt. The ratings join opaque handles to arms after review. Each PG file contains the input digest, ordered snapshots, source evidence, timing and the state after that turn. The design commits preceded dispatch. The original direct Luna source is `40215cf`. A response refusal, a truncated completion and an unattempted cell all stay outside semantic accuracy denominators.
 
+The state summary can be reproduced offline from the engine directory with `uv run --no-sync python -m evaluation.pilot.luna_state_report reports/w5/luna_pg_snapshots.json.gz`. To inspect the action at a particular turn, the snapshot lists both the active statement and the turn that supplied its evidence. The collector rejects a changed study implementation. For code inspection or a separately authorized rerun, use git revision `dc5c800` for Ergo timelines, `4b18634` for serial, `0f15ccf` for failover, `f4993e2` for BazaarLink, `8e086e9` for Luna timelines and `a70b8ba` for transfer. Existing response ledgers suffice for offline replay. The semantic rating files preserve the reasons for each human-readable verdict.
+
 - [Ergo responses](ergo_live_responses.json.gz) · [Masked ratings](ergo_live_ratings.json) · [PG snapshots](ergo_pg_snapshots.json.gz)
 - [Serial responses](ergo_paced_responses.json.gz) · [Masked ratings](ergo_paced_ratings.json)
 - [Failover attempts](ergo_delivery_responses.json.gz) · [Masked ratings](ergo_delivery_ratings.json)
