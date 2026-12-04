@@ -13,6 +13,7 @@ from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
+    RemoveMessage,
     ToolMessage,
     convert_to_openai_messages,
 )
@@ -67,14 +68,37 @@ PostgresConnPool = AsyncConnectionPool[AsyncConnection[DictRow]]
 def _turn_input(state: StateSnapshot, messages: list[Message], relevant_memory: str) -> Command | dict | None:
     if state.interrupts:
         return Command(resume=messages[-1].content)
-    incoming = dump_messages(messages)
-    if state.next == ("chat",) and any(task.error for task in state.tasks):
-        # A failed chat node has already checkpointed its input. A retry can continue it,
-        # while a different submission must enter the graph as a new message.
-        previous = convert_to_openai_messages(state.values["messages"][-len(messages) :])
+    turn = {
+        "messages": dump_messages(messages),
+        "long_term_memory": relevant_memory or "No relevant memory found.",
+        "submission_size": len(messages),
+    }
+    if not any(task.error for task in state.tasks):
+        return turn
+
+    history = state.values["messages"]
+    end = len(history)
+    # Tool rounds belong to this attempt, but were never part of the submitted prompt.
+    while end:
+        last = history[end - 1]
+        if not (isinstance(last, ToolMessage) or (isinstance(last, AIMessage) and last.tool_calls)):
+            break
+        end -= 1
+    size = len(messages)
+    if state.values.get("submission_size", size) == size and end >= size:
+        previous = convert_to_openai_messages(history[end - size : end])
         if [(m["role"], m["content"]) for m in previous] == [(m.role, m.content) for m in messages]:
-            return None
-    return {"messages": incoming, "long_term_memory": relevant_memory or "No relevant memory found."}
+            return None  # Resume the failed node with any completed tool results intact.
+
+    if state.next == ("tool_call",):
+        # The new prompt supersedes the failed tool call. Retain any visible assistant text,
+        # but do not leave an unanswered tool request in the next provider conversation.
+        pending = history[-1]
+        replacement = (
+            AIMessage(content=pending.content, id=pending.id) if pending.content else RemoveMessage(id=pending.id)
+        )
+        turn["messages"].insert(0, replacement)
+    return turn
 
 
 class LangGraphAgent:
