@@ -138,8 +138,8 @@ def test_anthropic_stop_reason_cannot_substitute_for_message_stop(monkeypatch):
     asyncio.run(read())
 
 
-@pytest.mark.parametrize("complete", [False, True])
-def test_responses_api_stream_requires_protocol_terminal(monkeypatch, complete):
+@pytest.mark.parametrize("terminal", [None, "response.completed", "response.incomplete", "response.failed", "error"])
+def test_responses_api_stream_requires_successful_completion(monkeypatch, terminal):
     model = DynamicLLMRouter().get_chat_model(provider="openai", model="demo", use_responses_api=True)
 
     async def send(client, request, **kwargs):
@@ -154,17 +154,21 @@ def test_responses_api_stream_requires_protocol_terminal(monkeypatch, complete):
                 "delta": "hello",
             }
         ]
-        if complete:
+        if terminal == "error":
+            events.append(
+                {"type": "error", "code": "server_error", "message": "failed", "param": None, "sequence_number": 2}
+            )
+        elif terminal:
             events.append(
                 {
-                    "type": "response.completed",
+                    "type": terminal,
                     "sequence_number": 2,
                     "response": {
                         "id": "resp_test",
                         "created_at": 1,
                         "object": "response",
                         "model": "demo",
-                        "status": "completed",
+                        "status": terminal.removeprefix("response."),
                         "output": [],
                     },
                 }
@@ -177,7 +181,7 @@ def test_responses_api_stream_requires_protocol_terminal(monkeypatch, complete):
     async def read():
         return "".join([chunk.text async for chunk in model.astream("hi")])
 
-    if complete:
+    if terminal == "response.completed":
         assert asyncio.run(read()) == "hello"
     else:
         with pytest.raises(IncompleteProviderStream):

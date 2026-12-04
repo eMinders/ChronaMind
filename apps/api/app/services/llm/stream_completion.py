@@ -59,12 +59,14 @@ class _ChatCompletionStream(openai.AsyncStream[ChatCompletionChunk]):
 class _ResponsesStream(openai.AsyncStream[ResponseStreamEvent]):
     @override
     async def __stream__(self) -> AsyncIterator[ResponseStreamEvent]:
-        ended = False
+        completed = False
         async for event in _without_replay(super().__stream__()):
-            if event.type in ("response.completed", "response.incomplete", "response.failed", "error"):
-                ended = True
+            if event.type in ("response.incomplete", "response.failed", "error"):
+                raise IncompleteProviderStream(f"OpenAI Responses stream terminated with {event.type}")
+            if event.type == "response.completed":
+                completed = True
             yield event
-        if not ended:
+        if not completed:
             raise IncompleteProviderStream("OpenAI Responses stream ended without a terminal event")
 
 
