@@ -56,6 +56,8 @@ flowchart TD
 - Wait: exponential backoff, 2s min, 10s max
 - Retries on: `RateLimitError`, `APITimeoutError`, `APIError`
 
+`LLM_REQUEST_TIMEOUT` sets the provider client timeout in seconds (default 20). Set it below the total budget to leave time for another attempt after a stalled connection.
+
 **Total timeout**: `LLM_TOTAL_TIMEOUT` seconds (default: 60s) caps the entire loop. Without this, worst case is `retries × models × max_wait` — potentially 2+ minutes.
 
 **Fallback order**: circular through `LLMRegistry.LLMS`. After the last model, wraps back to the first and stops after one full cycle.

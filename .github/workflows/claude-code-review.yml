@@ -13,6 +13,9 @@ name: Claude Code Review
 #
 # Two reviewers must never run on one PR. If Code Review (the managed service, an Owner setting) is enabled for this
 # repository, set the repository variable CLAUDE_REVIEW_MODE=native and this job skips before minting any token.
+# A bounded operational pause is available through CLAUDE_REVIEW_PAUSED_UNTIL, a UTC ISO timestamp repository variable.
+# While that timestamp is in the future, this automatic advisory job reports the pause and skips Claude. The timestamp
+# expires on its own. On-demand `@claude review` requests remain available through claude.yml.
 #
 # Same-repository, non-draft, non-Dependabot PRs only: fork and Dependabot PRs never receive the OAuth secret.
 #
@@ -107,8 +110,38 @@ jobs:
               >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Resolve the review standard from the base branch, not from the pull request
+      - name: Check the automatic review pause
+        id: pause
         if: steps.gate.outputs.review == 'true'
+        env:
+          CLAUDE_REVIEW_PAUSED_UNTIL: ${{ vars.CLAUDE_REVIEW_PAUSED_UNTIL }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from datetime import datetime, timezone
+
+          value = os.environ["CLAUDE_REVIEW_PAUSED_UNTIL"].strip()
+          if not value:
+              raise SystemExit
+          try:
+              until = datetime.fromisoformat(value)
+              if until.utcoffset() != timezone.utc.utcoffset(None):
+                  raise ValueError
+          except ValueError:
+              print("::warning::Ignoring invalid CLAUDE_REVIEW_PAUSED_UNTIL. Use a UTC ISO timestamp.")
+              raise SystemExit
+
+          if until > datetime.now(timezone.utc):
+              expiry = until.isoformat().replace("+00:00", "Z")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  print(f"### Claude review skipped\n\nAutomatic advisory review is paused until `{expiry}` "
+                        "by `CLAUDE_REVIEW_PAUSED_UNTIL`.", file=summary)
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  print("paused=true", file=output)
+          PY
+
+      - name: Resolve the review standard from the base branch, not from the pull request
+        if: steps.gate.outputs.review == 'true' && steps.pause.outputs.paused != 'true'
         # Three copies coexist, and each has one job:
         #   workspace root  the base branch's instructions, trusted. The action itself restores `CLAUDE.md`, `AGENTS.md`
         #                   and `.claude/` here, and a `/skill-name` prompt resolves its SKILL.md from here too.
@@ -143,7 +176,7 @@ jobs:
 
       - name: Run the review
         id: claude-review
-        if: steps.gate.outputs.review == 'true'
+        if: steps.gate.outputs.review == 'true' && steps.pause.outputs.paused != 'true'
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         env:
           # `--model` reads the environment, so the depth/cost trade-off is a repository variable rather than an edit to
@@ -213,7 +246,7 @@ jobs:
         # because a review is the safe default. Resolution is the opposite: a thread left open is what a human would see
         # anyway, so the safe default is to resolve nothing, and a pull request never gets to run its own resolver with
         # a write-scoped token.
-        if: always() && steps.gate.outputs.review == 'true'
+        if: always() && steps.gate.outputs.review == 'true' && steps.pause.outputs.paused != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}

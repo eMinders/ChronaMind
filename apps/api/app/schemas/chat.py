@@ -87,6 +87,7 @@ class StreamResponse(BaseResponse):
 
     content: str = Field(default="", description="The content of the current chunk")
     done: bool = Field(default=False, description="Whether the stream is complete")
+    error: Literal["chat_stream_failed"] | None = Field(default=None, description="Error code on a failed stream")
 
 
 class SessionTitle(BaseModel):
