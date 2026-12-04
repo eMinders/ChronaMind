@@ -32,6 +32,7 @@ from custom_memory_engine.semantic.ingestor import IngestionReport, apply_extrac
 from tests.integration.test_api_wiring_structure import caller, database  # noqa: F401
 from tests.integration.test_api_wiring_structure import world as structure_world
 from tests.integration.test_migration_m1 import rows
+from tests.test_anchored_preferences import VERSION, development_row
 from tests.test_preference_language import CHANGE, MIXED, TODAY, USUAL, proposal
 
 pytestmark = pytest.mark.integration
@@ -173,6 +174,29 @@ async def test_a_grounded_claim_is_written_with_every_governed_field(database) -
         assert await scalar(conn, "SELECT extractor_version FROM memory_version") == "fake-extractor@1"
         # the embedding landed in the 1024 slot, which is the one the dense arm searches
         assert await scalar(conn, "SELECT vector_dims(embedding_1024) FROM memory_embedding") == 1024
+
+
+@pytest.mark.parametrize("stream", ["microphone", "calendar"])
+async def test_anchored_preference_starts_at_turn_with_exact_evidence(database, stream):  # noqa: F811
+    row = development_row(stream)
+    current = row["document"]["claims"][-1]
+    quote = current["quote"]
+    client = Mock(spec=ChatClient, model="ergo-1-0")
+    client.complete_json.return_value = row["document"]
+    extractor = OpenAiCompatibleExtractor(client, prompt_version=VERSION)
+    async with structure_world(database) as (conn, engine, schema):
+        utterance = replace(turn(row["text"]), occurred_at=NOW.replace(day=11))
+        await ingest(engine, schema, utterance, extractor=extractor)
+        current["temporal"]["valid_from"] = "2026-03-12"
+        await ingest(engine, schema, replace(utterance, turn_id="t2", sequence_no=102), extractor=extractor)
+        assert await rows(
+            conn,
+            """
+            SELECT v.content, e.evidence_span, e.turn_id, lower(v.event_range), upper_inf(v.event_range),
+                   v.extractor_version
+            FROM memory_version v JOIN memory_evidence e ON e.version_id = v.id WHERE v.um_facet = 'preference'
+        """,
+        ) == [(quote, quote, "t1", utterance.occurred_at, True, f"ergo-1-0/{VERSION}")]
 
 
 @pytest.mark.parametrize("alias", ["feedback format", "feedback-format"])

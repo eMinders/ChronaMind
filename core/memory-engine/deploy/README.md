@@ -74,7 +74,7 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_WORKER_USERS` | worker, maintenance, probe | the principals served — the queue is tenant-scoped, so this is the workers' and scheduler's whole remit |
 | `CME_LLM_REQUIRE_EXACT_MODEL` | worker | Set `1` when the deployment requires pinned model identities. A missing or different returned identity refuses the model output. Default `0` permits provider aliases. |
 | `CME_LLM_BASE_URL`, `CME_LLM_API_KEY`, `CME_LLM_PROTOCOL` | worker | the provider (credential from env file only) and wire protocol: Claude on `/v1/messages`, GPT on `/v1/chat/completions` |
-| `CME_EXTRACTOR_PROMPT_VERSION` | worker | defaults to `extract-v3`. Set `extract-v4` to opt in. The worker records the selected version on extracted claims. |
+| `CME_EXTRACTOR_PROMPT_VERSION` | worker | defaults to `extract-v3`. Set `extract-v4` for the v4 prompt or `extract-v4-anchored` for that same prompt with anchored date decoding. The worker records the model and selected version on extracted claims. |
 | `CME_EXTRACTOR_MODEL`, `CME_ADJUDICATOR_MODEL`, `CME_ENTITY_ADJUDICATOR_MODEL` | worker | measured selection per capability (`reports/model_selection/README.md`); entity adjudicator falls back to relation adjudicator when unset |
 | `CME_ADJUDICATE` | worker | `0` disables both adjudicators; default on |
 | `CME_WORKER_IDLE_POLL` | worker | seconds between polls when idle (default `5`); also the cadence at which expired leases are returned |
@@ -84,6 +84,14 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_RERANKER_ASSET`, `CME_RERANKER_DIR`, `CME_RERANKER_FLOOR` | host | relevance judge (`V2-D104`): `bge-reranker-v2-m3`, or unset to return the fused page unjudged (default floor `-8.8`) |
 | `CME_EMBEDDING_ASSET`, `CME_EMBEDDING_DIR` | host, worker | local embedding model, or unset for lexical-only. **Both must agree** (`V2-D98`) |
 | `CME_MODEL_CACHE` | compose | optional host directory mounted read-only at `/models` in `deploy/compose.worker.yaml` (default `../.model-cache`) |
+
+The anchored decoder checks two English expressions in grounded affirmative current-default clauses. `Starting today`
+requires the UTC date of the aware turn timestamp. `From this week onward` requires that UTC week's Monday. Both
+write validity from the turn instant. The date waiver accepts the narrow forms `I want a/an … for my regular …` and
+`my normal … is a/an …` after the temporal phrase. Earlier clauses must have grounded proposals. A separate `I used to prefer …` sentence may stand aside when its proposed
+end matches the turn date and its span is disjoint from the current choice and any temporary exception. The model
+still supplies the scope classification. These rules were developed post hoc from the CoArena delivery microphone
+(v4) and serial calendar (v3) documents. Their replay tests exercise the decoder on known development examples.
 
 Secrets live in `/etc/chronamind/worker.env` (mode `0600`, owned by `chronamind`) and in the host's equivalent. They
 are never in units, never in container images, and never in the repository — `.env`, `.env.*`, and `.model-cache/` are

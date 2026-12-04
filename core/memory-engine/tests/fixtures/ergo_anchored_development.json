@@ -1,0 +1,133 @@
+{
+  "microphone": {
+    "text": "My microphone is finally working. From this week onward I want an audio message for my regular check-in.",
+    "document": {
+      "claims": [
+        {
+          "assertion_mode": "asserted",
+          "cardinality": "single",
+          "confidence": 0.98,
+          "content": "The user's microphone is working.",
+          "entities": [
+            {
+              "mention": "microphone",
+              "type": "thing"
+            }
+          ],
+          "kind": "claim",
+          "preference_scope": null,
+          "quote": "My microphone is finally working.",
+          "semantic_slot": "microphone_status",
+          "subject_mention": "microphone",
+          "temporal": null,
+          "um_facet": "context"
+        },
+        {
+          "assertion_mode": "asserted",
+          "cardinality": "single",
+          "confidence": 0.99,
+          "content": "From this week onward, the user wants an audio message for their regular check-in.",
+          "entities": [
+            {
+              "mention": "audio message",
+              "type": "thing"
+            },
+            {
+              "mention": "regular check-in",
+              "type": "topic"
+            }
+          ],
+          "kind": "claim",
+          "preference_scope": "current_default",
+          "quote": "From this week onward I want an audio message for my regular check-in.",
+          "semantic_slot": "check_in_format",
+          "subject_mention": null,
+          "temporal": {
+            "basis": "explicit",
+            "valid_from": "2026-03-09",
+            "valid_until": null
+          },
+          "um_facet": "preference"
+        }
+      ],
+      "language": "en"
+    }
+  },
+  "calendar": {
+    "text": "I used to prefer weekly calendar digests. For this week alone send a text, but starting today my normal calendar digest is a daily email.",
+    "document": {
+      "claims": [
+        {
+          "assertion_mode": "asserted",
+          "cardinality": "single",
+          "confidence": 0.95,
+          "content": "The user previously preferred weekly calendar digests.",
+          "entities": [
+            {
+              "mention": "weekly calendar digests",
+              "type": "thing"
+            }
+          ],
+          "kind": "claim",
+          "preference_scope": null,
+          "quote": "I used to prefer weekly calendar digests",
+          "semantic_slot": "calendar_digest_delivery",
+          "subject_mention": null,
+          "temporal": {
+            "basis": "inferred",
+            "valid_from": null,
+            "valid_until": "2026-03-11"
+          },
+          "um_facet": "preference"
+        },
+        {
+          "assertion_mode": "asserted",
+          "cardinality": "single",
+          "confidence": 0.95,
+          "content": "For this week only, the user wants the calendar digest sent as a text message.",
+          "entities": [
+            {
+              "mention": "a text",
+              "type": "thing"
+            }
+          ],
+          "kind": "claim",
+          "preference_scope": "exception",
+          "quote": "For this week alone send a text",
+          "semantic_slot": "calendar_digest_delivery",
+          "subject_mention": null,
+          "temporal": {
+            "basis": "inferred",
+            "valid_from": "2026-03-11",
+            "valid_until": "2026-03-15"
+          },
+          "um_facet": "preference"
+        },
+        {
+          "assertion_mode": "asserted",
+          "cardinality": "single",
+          "confidence": 0.97,
+          "content": "Starting today, the user's normal calendar digest is a daily email.",
+          "entities": [
+            {
+              "mention": "daily email",
+              "type": "thing"
+            }
+          ],
+          "kind": "claim",
+          "preference_scope": "current_default",
+          "quote": "starting today my normal calendar digest is a daily email",
+          "semantic_slot": "calendar_digest_delivery",
+          "subject_mention": null,
+          "temporal": {
+            "basis": "explicit",
+            "valid_from": "2026-03-11",
+            "valid_until": null
+          },
+          "um_facet": "preference"
+        }
+      ],
+      "language": "en"
+    }
+  }
+}

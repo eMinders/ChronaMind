@@ -303,8 +303,12 @@ class OpenAiCompatibleExtractor:
             messages = extraction_messages(request, prompt_version=self.prompt_version)
             document = await self.client.complete_json(messages)
             return parse_extraction(
-                document, version=self.version, fallback_language=request.language, source=request.text,
-                decoder_version=self.prompt_version, occurred_at=request.occurred_at,
+                document,
+                version=self.version,
+                fallback_language=request.language,
+                source=request.text,
+                decoder_version=self.prompt_version,
+                occurred_at=request.occurred_at,
             )
         except ModelError as error:
             logger.warning("extraction_model_failed", model=self.client.model, code=error.code)
@@ -317,8 +321,13 @@ class OpenAiCompatibleExtractor:
 
 
 def parse_extraction(
-    document: Any, *, version: str, fallback_language: str | None, source: str | None = None,
-    decoder_version: str = "extract-v3", occurred_at: str | None = None,
+    document: Any,
+    *,
+    version: str,
+    fallback_language: str | None,
+    source: str | None = None,
+    decoder_version: str = "extract-v3",
+    occurred_at: str | None = None,
 ) -> ExtractionResult:
     """Turn a model's JSON into typed claims, dropping what cannot be grounded."""
     _extraction_system(decoder_version)  # Reject unknown decoder versions even for offline replay.
@@ -335,13 +344,32 @@ def parse_extraction(
         if isinstance(raw, Mapping) and (key := _preference_slot(raw)):
             by_slot.setdefault(key, []).append(raw)
     approved = {key for key, proposals in by_slot.items() if _unambiguous_default(proposals, source)}
-    anchored = {
-        key for key, proposals in by_slot.items()
-        if decoder_version == "extract-v4-anchored" and anchored_default(proposals, source, occurred_at)
-    }
-    approved.update(anchored)
+    anchored: set[str] = set()
+    if decoder_version == "extract-v4-anchored":
+        context_quotes = {
+            raw["quote"]
+            for raw in raw_claims
+            if isinstance(raw, Mapping)
+            and raw.get("kind") == "claim"
+            and raw.get("um_facet") == "context"
+            and raw.get("assertion_mode") == "asserted"
+            and raw.get("preference_scope") is None
+            and isinstance(raw.get("quote"), str)
+            and raw["quote"].strip()
+        }
+        anchored = {
+            key
+            for key, proposals in by_slot.items()
+            if anchored_default(proposals, source, occurred_at, context_quotes)
+        }
+        approved.update(anchored)
     for raw in raw_claims:
-        if anchored and isinstance(raw, Mapping) and raw.get("preference_scope") == "current_default" and _preference_slot(raw) in anchored:
+        if (
+            anchored
+            and isinstance(raw, Mapping)
+            and raw.get("preference_scope") == "current_default"
+            and _preference_slot(raw) in anchored
+        ):
             # The date corroborates the phrase. The governed write path uses the turn instant for absent bounds.
             raw = {**raw, "temporal": None}
         try:

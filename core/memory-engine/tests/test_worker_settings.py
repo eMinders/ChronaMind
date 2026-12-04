@@ -25,7 +25,7 @@ def test_each_capability_gets_the_model_selected_for_it() -> None:
     assert settings.embedder is None  # no asset named: lexical-only, said rather than guessed
 
 
-@pytest.mark.parametrize("version", [None, "extract-v4"])
+@pytest.mark.parametrize("version", [None, "extract-v4", "extract-v4-anchored"])
 def test_the_selected_extractor_prompt_is_part_of_its_version(version: str | None) -> None:
     environment = BASE if version is None else {**BASE, "CME_EXTRACTOR_PROMPT_VERSION": version}
     extractor = settings_from_environment(environment).extractor
