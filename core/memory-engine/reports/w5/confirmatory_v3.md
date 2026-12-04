@@ -152,13 +152,33 @@ between one credential's requests, and one retry rule. All three sit inside the 
 each change produced a new edition rather than an edited one, and each is recorded as a dated deviation
 in the preregistration instead of being folded into its body.
 
-Measured on the first minutes of `v5`: ~66 seconds per scenario against 153 s for a single key, which
-puts 384 scenarios at roughly seven hours inside a 14 h window.
+Measured on `v5`: ~60 seconds per scenario against 153 s for a single key, which puts 384 scenarios at
+roughly six hours inside a 14 h window.
 
-**At the time of writing the P suite has no verdict.** `v5` has published a handful of scenarios with
-no failure and no commitment, and no sealed byte has been read. When it completes it must still satisfy
-the same conjunction, including zero false admissions. A run that is still going is not a gate that
-passed, and neither is a run that has been stopped.
+### A third defect: an answer that settled and still could not be used
+
+`v5` then stopped itself after 2 of 18 published scenarios failed (`p0005`, `p0010`) with a bare
+`ValueError`. The ledgers localise it and, as with the 429, it is not a model failure: **every** posted
+request settled, no call was left unreconciled, and no ledger held more than two schema violations, so
+neither the transport nor the four-attempt schema budget had expired. The failure was raised *after*
+settlement, by the code that inspects an accepted answer — a response whose `finish_reason` was not
+`stop`, or that carried no single completion, killed the cell outright because those two checks sat
+outside the bounded schema retry. That is a classification defect rather than a protocol decision, since
+a truncated document is a structurally invalid document and the design already bounds those at four
+attempts. Both now cost a schema attempt, are recorded as `document_violation` with their code and
+never the document, and four in a row still fail the call.
+
+The two cells produced no decision, so the edition's own rule permits re-attempting them: their partial
+ledgers were moved aside with their digests and the publication resumed. **That means `v5`'s cells were
+published under two code revisions and one frozen plan.** The cohort, seeds, prompts, procedures, sample
+size and gate arithmetic are identical; what changed is how an unusable answer is classified. The
+prediction commitment records the revision at which publishing finished, and this paragraph is the
+record of the split rather than a claim that it did not happen.
+
+**At the time of writing the P suite has no verdict.** `v5` is publishing with no failed cell, no
+commitment, and no sealed byte read. When it completes it must still satisfy the same conjunction,
+including zero false admissions. A run that is still going is not a gate that passed, and neither is a
+run that has been stopped twice.
 
 ## Two engineering findings closed in this edition
 
@@ -260,3 +280,4 @@ re-run at that revision, not at a later one.
 | Retained evidence: U summary | `reports/w5/confirmatory_v3_u.json.gz` |
 | Retained evidence: P throughput arithmetic | `reports/w5/g5_throughput_blocker.json.gz` |
 | Retained evidence: the 429 ladder that stopped v4 | `reports/w5/g5_credential_refusal_ladder.json.gz` |
+| Retained evidence: the two re-attempted cells | `reports/w5/g5_abandoned_cell_ledgers.json.gz` |
