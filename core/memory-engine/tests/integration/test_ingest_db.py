@@ -210,7 +210,8 @@ async def test_named_scope_isolates_equal_slots_even_with_identical_content(data
             changed = candidate("updated", "A new work preference").model_copy(update={"scope_path": "/u/u1/p/work/"})
             await apply(conn, database, changed, replay_time=LATER)
         cursor = await conn.execute(
-            "SELECT id, scope_path, reinforcement_count FROM memory_version WHERE upper_inf(recorded_range) ORDER BY id"
+            "SELECT id, scope_path, reinforcement_count FROM memory_version "
+            "WHERE upper_inf(recorded_range) ORDER BY id"
         )
         assert await cursor.fetchall() == [("u", "/u/u1/", 0), ("updated", "/u/u1/p/work/", 0)]
 
