@@ -12,10 +12,10 @@ the two engineering findings it closed.
 
 | | Suite P (G5) | Suite U (G5b) |
 | --- | --- | --- |
-| Edition | `own_P_prospective_v4` (supersedes `v3`) | `own_U_prospective_v2` |
+| Edition | `own_P_prospective_v5` (supersedes `v3` and `v4`) | `own_U_prospective_v2` |
 | Provider traffic | CoArena `gpt-6-luna` + Gemini Embedding 2 | none (frozen local model) |
 | Sample | 384 scenarios × 2 arms | 24 users × 3 noise regimes × 7 arms = 504 cells |
-| Published | 7 of 384 when this record was written, 0 failed | 504 of 504, 0 failed |
+| Published | in flight when this record was written: `v4` stopped at 16 of 384 with 3 failed, `v5` publishing with 0 failed so far | 504 of 504, 0 failed |
 | Committed | not yet | `b92eeff19e49d26d782944209d64de763c75100081aa0aef890543889e08f91c`, 34,272 rows |
 | Scored | not yet | `status = "success"`, 11/11 conditions, `undefined = []`, `adverse = []` |
 
@@ -113,30 +113,52 @@ therefore had zero probability of closing for a reason that has nothing to do wi
 
 That is the whole blocker: the design needed one key to serve 7,296 requests at 10 per minute.
 
-### The superseding edition
+### Two superseding editions, and what the first one taught
 
 The Project Owner supplied four further credentials for the same provider and model. The transport
-rotates them round-robin per physical attempt and keeps **one spacing clock per credential**, so 6.2 s
-still applies to every key separately and no key is asked for more than its allowance. The per-key
-allowance was measured before use: eight consecutive posts on one key succeeded and the ninth returned
-HTTP 429; four keys interleaved returned HTTP 200 with distinct `x-request-id` receipts and the pinned
-model echoed on every response.
+rotates them round-robin per physical attempt and keeps **one spacing clock per credential**. The
+per-key allowance was measured before use: eight consecutive posts on one key succeeded and the ninth
+returned HTTP 429; four keys interleaved returned HTTP 200 with distinct `x-request-id` receipts and the
+pinned model echoed on every response; and four keys sustained **40 requests/minute for a full minute
+with zero refusals**, which is 10 per key and confirms the buckets are independent.
 
-What did not change: provider, model, sampling parameters, prompts, admission procedures, the 384
-scenarios, the fixture, the gate arithmetic and the decision rule. What changed: the number of paced
-credential calendars, now recorded in the plan as `chat_credential_count = 4`. The value is inside the
-provider-plan digest, so the P suite is regenerated as `own_P_prospective_v4` with fresh seeds —
-recorded as deviation 3 in the preregistration rather than edited into it.
+**`v4` was run at that ceiling and stopped.** It published 16 scenarios and recorded **3 failed**
+(`p0011`, `p0016`, `p0017`). The ledger of one shows the mechanism, and it is not a model failure: a
+`score` call received HTTP 429 on **four consecutive attempts, each on a different credential**, with
+`Retry-After` of 4, 3 and 2 seconds, and the fourth attempt raised `provider_http_error`. Two defects
+produced it.
 
-Measured on the first minutes of the v4 publication: 92 physical posts distributed **29 / 21 / 21 / 21**
-across the four credentials, aggregate median gap **2.11 s** (~28 requests/minute against the ~9.7/min
-a single key allowed), and **~1.1–1.3 minutes per scenario**, so the edition should finish in roughly
-six to eight hours against the same 10 h window. The credentials appear in the ledger only as an
-ordinal; no token is written anywhere.
+1. The envelope sat at ~97% of each key's allowance (6.2 s per key ≈ 9.7 requests/minute; four keys
+   ≈ 39/minute against a measured 40). At that utilisation the buckets are emptied by construction, so
+   every credential tips at the same moment — rotation buys nothing when all four are saturated.
+2. `Retry-After` **shortened** the transport's own exponential backoff instead of only bounding it
+   below. Honouring 4, then 3, then 2 seconds spent the whole four-attempt ladder in nine seconds
+   against a per-minute bucket, so the one thing that would have refilled it — waiting — never
+   happened.
 
-**At the time of writing the P suite has no verdict.** It has published 7 scenarios with 0 failures and
-no commitment, and no sealed byte has been read. When it completes it must still satisfy the same
-conjunction, including zero false admissions. A run that is still going is not a gate that passed.
+A failed cell is permanent, and three of nineteen is a rate at which no edition can commit. Both
+defects are fixed: `Retry-After` is now a **floor**, so the delay is the larger of the provider's
+advice and the backoff and the ladder spans 10 + 20 + 40 = 70 s, longer than the window it must
+outlast; and the per-credential spacing is 10 s, which is 6/minute per key and ~24/minute in aggregate
+— 60% of the measured ceiling rather than 97%. The transport refuses a repeated credential and one that
+also serves the embedding endpoint, and records only the credential ordinal: no token is written
+anywhere. The `v4` run directory is retained unmodified as an abandoned-attempt record, like the
+120-scenario draft before it.
+
+**`v5` is the edition that may be scored.** What did not change across either supersession: provider,
+model, sampling parameters, prompts, admission procedures, the 384 scenarios, the fixture, the gate
+arithmetic and the decision rule. What changed: the number of paced credential calendars, the interval
+between one credential's requests, and one retry rule. All three sit inside the frozen provider plan, so
+each change produced a new edition rather than an edited one, and each is recorded as a dated deviation
+in the preregistration instead of being folded into its body.
+
+Measured on the first minutes of `v5`: ~66 seconds per scenario against 153 s for a single key, which
+puts 384 scenarios at roughly seven hours inside a 14 h window.
+
+**At the time of writing the P suite has no verdict.** `v5` has published a handful of scenarios with
+no failure and no commitment, and no sealed byte has been read. When it completes it must still satisfy
+the same conjunction, including zero false admissions. A run that is still going is not a gate that
+passed, and neither is a run that has been stopped.
 
 ## Two engineering findings closed in this edition
 
@@ -203,7 +225,12 @@ This edition adds four:
    is zero, because that describes a cache hit rather than a billed request, and a physical attempt is
    charged before it is sent. A response that is refused this way costs a charged retry. No such refusal
    occurred in the 38 settled posts of the v3 measurement.
-10. **The P edition is unfinished.** No number in this record may be read as its result.
+10. **The P edition is unfinished.** No number in this record may be read as its result, and neither
+    of its two abandoned predecessors is a result either.
+11. **A shared refusal is not a per-key refusal.** Four credentials that are individually within their
+    allowance can still refuse together when the run is tuned to sit at the aggregate ceiling. The
+    lesson is recorded because the first replacement edition failed three of nineteen cells before the
+    ladder and the utilisation were fixed, and a reader should not have to rediscover it from a ledger.
 
 ## Reproduction
 
@@ -228,6 +255,6 @@ re-run at that revision, not at a later one.
 | U sealed partition | `f7a1605b721a3820679f47a479d5b7bb4ea0c7652d9dc3f7a1348a5dba7edf01` |
 | U package manifest | `06d555e60f4820e49cda35a30abd671a30c1d2e5f1a20c7d80d9553fa8e71eae` |
 | U prediction grid (committed) | `b92eeff19e49d26d782944209d64de763c75100081aa0aef890543889e08f91c` |
-| P v4 public partition | `e465e85dcc222c506b849fd8f7f0771b091e5f7630b00ab70d3224d24d8af9cc` |
-| P v4 sealed partition | `e10928f2aa7db568…` (full value in the run's `P.manifest.json`) |
+| P v5 public partition | `01a1e8de248f00ada165afe302b2081cc03057a3006a2c5732343873611cdcb4` |
+| P v5 provider plan | `d28e84cc40ed26bc…` (interval 10 s, four credentials, four attempts) |
 | Retained evidence archive | see `confirmatory_v3_u.json.gz` and `g5_throughput_blocker.json` |
