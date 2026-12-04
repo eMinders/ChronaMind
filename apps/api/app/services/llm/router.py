@@ -540,6 +540,8 @@ class DynamicLLMRouter:
     ) -> BaseChatModel:
         """Obtain a LangChain BaseChatModel from the requested or default provider."""
         adapter = self.get_adapter(provider)
+        if "timeout" not in kwargs and "request_timeout" not in kwargs:
+            kwargs["timeout"] = settings.LLM_REQUEST_TIMEOUT
         return adapter.get_chat_model(
             model=model,
             temperature=temperature,
