@@ -394,7 +394,10 @@ async def test_the_rollback_reproduces_version_33_and_an_upgrade_is_not_stamped(
         row = await cursor.fetchone()
         assert row is not None
         recorded = row[0]
-        await conn.execute(cast(LiteralString, rollback_sql(from_version=34, to_version=33)), prepare=False)
+        # The fixture has the latest schema, including migrations added after the restore identity guard.
+        await conn.execute(
+            cast(LiteralString, rollback_sql(from_version=migrate.VERSION, to_version=33)), prepare=False
+        )
         assert await runner._catalog(conn) == recorded, "version 33's catalog, exactly"
         counted = await (
             await conn.execute(cast(LiteralString, f"SELECT count(*) FROM {schema}.restore_reconciliation"))
