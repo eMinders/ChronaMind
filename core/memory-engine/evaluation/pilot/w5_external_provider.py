@@ -572,6 +572,19 @@ class ExternalMeteredModel:
         for _ in range(self.plan.max_attempts_per_call):
             try:
                 content = await self.ask(operation, instruction, payload)
+            except _InvalidDocument as error:
+                # No document to hash: the answer was empty, truncated or not a single completion.
+                self.record(
+                    dict(
+                        attempt=self.attempts,
+                        operation=operation,
+                        status="invalid_output",
+                        error="document_violation",
+                        code=str(error),
+                    )
+                )
+                continue
+            try:
                 return kind.model_validate_json(content)
             except ValidationError as error:
                 self.record(
@@ -582,17 +595,6 @@ class ExternalMeteredModel:
                         error="schema_violation",
                         content_sha256=sha256(content.encode("utf-8")).hexdigest(),
                         locations=[list(map(str, item["loc"])) for item in error.errors()],
-                    )
-                )
-            except _InvalidDocument as error:
-                # No document to hash: the answer was empty, truncated or not a single completion.
-                self.record(
-                    dict(
-                        attempt=self.attempts,
-                        operation=operation,
-                        status="invalid_output",
-                        error="document_violation",
-                        code=str(error),
                     )
                 )
         # The chained cause renders the rejected document, which the provider controls.
