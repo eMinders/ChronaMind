@@ -51,6 +51,7 @@ export function Composer({ value, onChange, onSend, disabled }: ComposerProps) {
           id="chat-message"
           dir="auto"
           rows={2}
+          disabled={disabled}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}
