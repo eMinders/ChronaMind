@@ -157,6 +157,8 @@ jobs:
           evaluation/pilot/tests/test_contextual_archive.py
           tests/test_contextual_preferences.py
           tests/test_preference_judgement_replay.py
+          tests/test_provider_backoff.py
+          tests/integration/test_provider_cooldown_db.py
           tests/integration/test_contextual_worker_db.py
           tests/integration/test_self_preference_recall_db.py
           tests/integration/test_semantic_ingestor_db.py
