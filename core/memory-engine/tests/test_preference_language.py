@@ -1,5 +1,6 @@
 """Synthetic feedback language v1. Authored wire responses are provider doubles, never model predictions."""
 
+import hashlib
 import json
 
 import httpx
@@ -33,9 +34,14 @@ def proposal(quote: str, scope: str, **overrides: object) -> dict[str, object]:
     }
 
 
-async def extract(turn: str, claims: list[dict[str, object]]):
+async def extract(turn: str, claims: list[dict[str, object]], *, prompt_version: str | None = None):
     def reply(request: httpx.Request) -> httpx.Response:
         prompt = json.loads(request.content)["messages"]
+        expected_digest = {
+            "extract-v3": "687e55606ec4b78a6828ede46c1941c8fbb640030875d03b7d2e9c2668f0f747",
+            "extract-v4": "43b6307de006be3ad80b8e7c75f7a77b89a09fcbdb7abc402c1c28e9a8637378",
+        }[prompt_version or "extract-v3"]
+        assert hashlib.sha256(prompt[0]["content"].encode()).hexdigest() == expected_digest
         assert turn in prompt[-1]["content"] and WHEN in prompt[-1]["content"]
         text = json.dumps({"claims": claims})
         return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
@@ -44,7 +50,12 @@ async def extract(turn: str, claims: list[dict[str, object]]):
         base_url="http://double", api_key="fixture", model="synthetic", transport=httpx.MockTransport(reply)
     )
     try:
-        return await OpenAiCompatibleExtractor(client).extract(ExtractionRequest(turn, WHEN))
+        extractor = (
+            OpenAiCompatibleExtractor(client, prompt_version=prompt_version)
+            if prompt_version is not None
+            else OpenAiCompatibleExtractor(client)
+        )
+        return await extractor.extract(ExtractionRequest(turn, WHEN))
     finally:
         await client.aclose()
 
@@ -69,6 +80,22 @@ async def test_wire_double_routes_grounded_defaults_only(turn, replies, expected
     result = await extract(turn, replies)
     assert [item.content for item in result.claims] == expected
     assert all(item.content == item.verbatim_quote for item in result.claims)
+
+
+@pytest.mark.parametrize(
+    ("history", "current", "scope", "promoted"),
+    [
+        ("I used to take the stairs.", "Use the lift for my regular route.", "current_default", True),
+        ("I used the lift twice.", "Take the lift just for this visit.", "exception", False),
+        ("I've tried the lift and the stairs.", "I'm still weighing both routes.", "unresolved", False),
+    ],
+)
+async def test_candidate_sends_frozen_prompt_and_parses_synthetic_scope_proposals(history, current, scope, promoted):
+    result = await extract(
+        f"{history} {current}", [proposal(current, scope, semantic_slot="travel_route")], prompt_version="extract-v4"
+    )
+    assert result.extractor_version == "synthetic/extract-v4"
+    assert [claim.content for claim in result.claims] == ([current] if promoted else [])
 
 
 async def test_mixed_fact_and_default_with_entity_survive_and_legacy_claims_still_parse() -> None:

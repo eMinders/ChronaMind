@@ -237,8 +237,28 @@ Other rules:
 """
 
 
-def extraction_messages(request: ExtractionRequest) -> list[dict[str, str]]:
+EXTRACTION_SYSTEM_V4 = (
+    EXTRACTION_SYSTEM
+    + """
+When interpreting a change of preference, decide what the speaker wants for the next ordinary instance of the same
+choice. Use only what this TURN establishes. Recency, frequency and a sequence of different actions cannot by
+themselves establish a default. Interpret the meaning in the speaker's language; no particular formula is required.
+- A present instruction for the recurring choice establishes a current_default, including a replacement described
+  without the words 'from now on'. An explicitly abandoned former value is history: omit that former value.
+  Example: 'I used to take receipts on paper. Email my receipts whenever I shop here.' Copy the second sentence
+  as the current_default for receipt_delivery, with temporal=null when no calendar bounds were given.
+- A selection tied to one occasion is an exception even when it comes last or is repeated. Preserve the limiting
+  words in the quote. When the turn separately states a continuing default, quote that clause independently.
+- Alternating choices, competing inclinations, and trials with no settled standing instruction leave the choice
+  unresolved. Never pick the most recent value to break a tie. 'I have tried both delivery methods and am still
+  deciding' supplies no current_default. A quote must retain any qualification that changes its meaning.
+"""
+)
+
+
+def extraction_messages(request: ExtractionRequest, *, prompt_version: str = "extract-v3") -> list[dict[str, str]]:
     """The turn, framed so the model cannot mistake which part is evidence."""
+    system = _extraction_system(prompt_version)
     context = "\n".join(f"- {item}" for item in request.context) or "(none)"
     user = (
         f"Turn timestamp: {request.occurred_at}\n"
@@ -246,7 +266,15 @@ def extraction_messages(request: ExtractionRequest) -> list[dict[str, str]]:
         f"Recent context (for pronoun resolution only, not evidence):\n{context}\n\n"
         f"TURN:\n{request.text}"
     )
-    return [{"role": "system", "content": EXTRACTION_SYSTEM}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _extraction_system(prompt_version: str) -> str:
+    if prompt_version == "extract-v3":
+        return EXTRACTION_SYSTEM
+    if prompt_version == "extract-v4":
+        return EXTRACTION_SYSTEM_V4
+    raise ValueError("unknown_extraction_prompt_version")
 
 
 class OpenAiCompatibleExtractor:
@@ -258,13 +286,16 @@ class OpenAiCompatibleExtractor:
     invisible in production.
     """
 
-    def __init__(self, client: ModelClient, *, version: str | None = None) -> None:
+    def __init__(self, client: ModelClient, *, version: str | None = None, prompt_version: str = "extract-v3") -> None:
+        _extraction_system(prompt_version)
         self.client = client
-        self.version = version or f"{client.model}/extract-v3"
+        self.prompt_version = prompt_version
+        self.version = version or f"{client.model}/{prompt_version}"
 
     async def extract(self, request: ExtractionRequest) -> ExtractionResult:
         try:
-            document = await self.client.complete_json(extraction_messages(request))
+            messages = extraction_messages(request, prompt_version=self.prompt_version)
+            document = await self.client.complete_json(messages)
             return parse_extraction(
                 document, version=self.version, fallback_language=request.language, source=request.text
             )
@@ -607,6 +638,7 @@ __all__ = [
     "ENTITY_SYSTEM",
     "OpenAiCompatibleEntityAdjudicator",
     "EXTRACTION_SYSTEM",
+    "EXTRACTION_SYSTEM_V4",
     "ChatClient",
     "Completion",
     "ModelError",
