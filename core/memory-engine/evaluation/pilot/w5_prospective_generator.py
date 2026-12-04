@@ -519,6 +519,7 @@ def generate_u_edition(
                 Gold(
                     user_id=user_id,
                     noise=noise_typed,
+                    interaction_clock="interaction_v2",
                     preferences=GroundTruth(
                         snapshots=tuple(truth_snaps),
                         change_points={k: tuple(v) for k, v in change_points.items()},

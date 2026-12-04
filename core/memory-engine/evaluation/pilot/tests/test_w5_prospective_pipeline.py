@@ -174,6 +174,7 @@ def test_prospective_u_generator_is_deterministic_and_complete() -> None:
     assert [(row["user_id"], row["noise"]) for row in sealed] == grid
     schedules = set()
     for case, gold in zip(public, sealed, strict=True):
+        assert gold["interaction_clock"] == "interaction_v2" and "interaction_clock" not in case
         truth = gold["preferences"]
         snapshots = truth["snapshots"]
         values = [s["preferences"]["pref_2"] for s in snapshots]
