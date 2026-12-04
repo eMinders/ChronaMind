@@ -174,6 +174,30 @@ async def test_the_classifier_asks_once_and_applies_the_checks_to_the_answer() -
     assert model.asked == ["انتقلت إلى باريس"]
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({}, SlotClassification("multi", None, assertion_mode="hypothetical")),
+        ({"value": "Lille"}, MULTI),
+        ({"confidence": 0.79}, MULTI),
+        ({"subject_is_speaker": False}, MULTI),
+        ({"slot": "none"}, MULTI),
+        ({"temporal_status": "other"}, MULTI),
+    ],
+)
+def test_opt_in_hypothetical_hold_requires_the_grounded_speakers_slot(
+    fields: dict[str, object], expected: SlotClassification
+) -> None:
+    answer = extraction(**({"temporal_status": "hypothetical"} | fields))
+    assert decide("Si j'habitais à Paris", answer, temporal_routing=True) == expected
+    assert decide("Si j'habitais à Paris", answer) == MULTI
+
+
+def test_temporary_scope_instructions_are_opt_in() -> None:
+    assert build_messages("Rome", [])[0].content == memory_slots.SYSTEM_PROMPT
+    assert "temporary arrangement" in str(build_messages("Rome", [], temporal_routing=True)[0].content)
+
+
 async def test_any_model_failure_is_multi_and_never_raises() -> None:
     async def failing(messages: list[BaseMessage], config: RunnableConfig) -> SlotExtraction:
         raise RuntimeError("provider down")

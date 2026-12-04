@@ -84,11 +84,14 @@ class SlotClassification(NamedTuple):
     """``("single", slot)`` for a clear single-valued state statement, otherwise ``("multi", None)``.
 
     ``claim`` is false only for :data:`QUESTION`: a message that states nothing, so nothing is asserted (#320).
+    ``assertion_mode`` is used only when temporal routing is explicitly enabled. Its default preserves the original
+    fast-lane behavior.
     """
 
     cardinality: Cardinality
     semantic_slot: str | None
     claim: bool = True
+    assertion_mode: Literal["hypothetical"] | None = None
 
 
 MULTI = SlotClassification("multi", None)
@@ -150,6 +153,11 @@ Rules:
 - value is copied exactly from the message, in its original language and script. Never translate it.
 Earlier messages are context only: the value must come from the message being labelled."""
 
+_TEMPORAL_INSTRUCTIONS = """
+A value that applies only to a particular occasion or temporary arrangement is 'other', even if true today. Preserve
+its qualification. Use 'current' for a stated change to the speaker's standing value. A wish or condition stays
+'hypothetical'. Judge the scope from the speaker's words in context, in the original language."""
+
 
 def _comparable(text: str) -> str:
     """NFKC, case-folded, combining marks removed and whitespace collapsed: one spelling per string, in any script."""
@@ -176,7 +184,7 @@ def is_grounded(value: str, message: str) -> bool:
     return needle in _comparable(message)
 
 
-def decide(message: str, extraction: SlotExtraction) -> SlotClassification:
+def decide(message: str, extraction: SlotExtraction, *, temporal_routing: bool = False) -> SlotClassification:
     """Accept the model's extraction as a single-valued slot update only when every language-independent check passes.
 
     A confident ``question`` answer is :data:`QUESTION` (not a claim). Below :data:`MIN_CONFIDENCE` it is ``multi``:
@@ -186,13 +194,15 @@ def decide(message: str, extraction: SlotExtraction) -> SlotClassification:
         return QUESTION if extraction.confidence >= MIN_CONFIDENCE else MULTI
     if extraction.slot not in SLOT_VOCABULARY:
         return MULTI
-    if extraction.temporal_status != "current" or not extraction.subject_is_speaker:
-        return MULTI
-    if extraction.confidence < MIN_CONFIDENCE:
+    if not extraction.subject_is_speaker or extraction.confidence < MIN_CONFIDENCE:
         return MULTI
     if not is_grounded(extraction.value, message):
         return MULTI
-    return SlotClassification("single", extraction.slot)
+    if extraction.temporal_status == "current":
+        return SlotClassification("single", extraction.slot)
+    if temporal_routing and extraction.temporal_status == "hypothetical":
+        return SlotClassification("multi", None, assertion_mode="hypothetical")
+    return MULTI
 
 
 class SlotClassifier(Protocol):
@@ -217,12 +227,12 @@ class NullSlotClassifier:
 type Extract = Callable[[list[BaseMessage], RunnableConfig], Awaitable[SlotExtraction]]
 
 
-def build_messages(message: str, context: Sequence[str]) -> list[BaseMessage]:
+def build_messages(message: str, context: Sequence[str], *, temporal_routing: bool = False) -> list[BaseMessage]:
     """The model input: the instructions, then the recent context, then the message being labelled."""
     recent = [line for line in context if line.strip()][-CONTEXT_MESSAGES:]
     context_block = "\n".join(f"- {line[:MAX_MESSAGE_CHARS]}" for line in recent) or "(none)"
     return [
-        SystemMessage(content=SYSTEM_PROMPT),
+        SystemMessage(content=SYSTEM_PROMPT + _TEMPORAL_INSTRUCTIONS if temporal_routing else SYSTEM_PROMPT),
         HumanMessage(content=f"Earlier messages (context only):\n{context_block}\n\nMessage to label:\n{message}"),
     ]
 
@@ -240,7 +250,8 @@ class LLMSlotClassifier:
             return MULTI
         callbacks: list[BaseCallbackHandler] = [langfuse_callback_handler] if settings.LANGFUSE_TRACING_ENABLED else []
         config: RunnableConfig = {"callbacks": callbacks, "run_name": "memory_slot_classification"}
-        messages = build_messages(message, context)
+        temporal_routing = settings.MEMORY_SLOT_TEMPORAL_ROUTING
+        messages = build_messages(message, context, temporal_routing=temporal_routing)
         extraction: SlotExtraction | None = None
         try:
             # a malformed structured answer (a ValueError, pydantic's ValidationError included) is asked once more;
@@ -260,7 +271,7 @@ class LLMSlotClassifier:
             return MULTI
         if extraction is None:  # unreachable: the retry either assigned it or re-raised
             return MULTI
-        classification = decide(message, extraction)
+        classification = decide(message, extraction, temporal_routing=temporal_routing)
         # content-free: the slot and the outcome, never the message or the value
         logger.info(
             "memory_slot_classified",

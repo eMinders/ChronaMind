@@ -35,9 +35,10 @@ import pytest
 from psycopg import sql
 
 from app.core.config import settings
+from app.services import memory_slots
 from app.services.memory_engine import MemoryEngineClient
 from app.services.memory_slots import NullSlotClassifier, SlotExtraction
-from tests.slot_fakes import current, recorded_classifier
+from tests.slot_fakes import RecordedModel, current, recorded_classifier
 
 ROOT = Path(__file__).resolve().parents[4]
 ENGINE_DIRECTORY = ROOT / "core" / "memory-engine"
@@ -210,12 +211,16 @@ class ObservedTransport(httpx.AsyncHTTPTransport):
         """A default real transport with an empty exchange log."""
         super().__init__()
         self.exchanges: list[tuple[str, int]] = []
+        self.assert_receipts: list[dict[str, str]] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         """Send ``request`` over the network and record its operation and status."""
         response = await super().handle_async_request(request)
         operation = json.loads(request.content).get("operation", "?") if request.content else request.url.path
         self.exchanges.append((str(operation), response.status_code))
+        if operation == "assert" and response.status_code == 200:
+            await response.aread()
+            self.assert_receipts.append(response.json()["result"])
         return response
 
 
@@ -410,6 +415,50 @@ async def test_without_a_slot_the_same_move_leaves_both_known_facts(configured: 
     assert_all_accepted(transport)
     assert section(berlin, KNOWN_FACTS) == ["I live in Berlin"]
     assert section(paris, KNOWN_FACTS) == ["I moved to Paris"]
+
+
+async def test_opt_in_temporary_and_hypothetical_values_preserve_the_standing_slot(
+    configured: EngineHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = "Vivo en Madrid."
+    visit = "Cette semaine seulement, je séjourne à Lille."
+    wish = "If I lived in Kyoto, I could walk to work."
+    assistant = "Oslo would suit you."
+    answers = {
+        home: current("residence", "Madrid"),
+        visit: current("residence", "Lille").model_copy(update={"temporal_status": "other"}),
+        wish: current("residence", "Kyoto").model_copy(update={"temporal_status": "hypothetical"}),
+    }
+    model = RecordedModel(answers)
+    monkeypatch.setattr(settings, "MEMORY_SLOT_CLASSIFIER", "llm")
+    monkeypatch.setattr(settings, "MEMORY_SLOT_TEMPORAL_ROUTING", True)
+    monkeypatch.setattr(memory_slots, "llm_service_extract", model)
+    user, other = end_user(), end_user()
+    history = [{"role": "user", "content": text} for text in (home, visit, wish)]
+    history.append({"role": "assistant", "content": assistant})
+    transport = ObservedTransport()
+    client = MemoryEngineClient(transport=transport)
+    try:
+        await client.add(user, history[:1], session_id="shared")
+        await client.add(user, history, session_id="shared")
+        await client.add(user, history, session_id="shared")
+        assert model.asked == [home, visit, wish]
+        assert section(await client.search(user, "Madrid"), KNOWN_FACTS) == [home]
+        assert section(await client.search(user, "Lille"), KNOWN_FACTS) == [visit]
+        rendered = await client.search(user, "Kyoto")
+        assert section(rendered, KNOWN_FACTS) == []
+        assert section(rendered, EARLIER_CONVERSATION) == [wish]
+        assert [receipt["effect"] for receipt in transport.assert_receipts[-3:]] == [
+            "asserted",
+            "asserted",
+            "contested",
+        ]
+        assert transport.assert_receipts[-3:] == transport.assert_receipts[-6:-3]
+        assert section(await client.search(user, "Oslo"), EARLIER_CONVERSATION) == [assistant]
+        assert await client.search(other, "Kyoto") == ""
+    finally:
+        await client.aclose()
+    assert_all_accepted(transport)
 
 
 # ------------------------------------------------------------------------------------------------------ isolation

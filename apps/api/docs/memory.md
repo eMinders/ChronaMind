@@ -74,6 +74,19 @@ when episode and claim writes are replayed.
 |---|---|---|
 | `MEMORY_SLOT_CLASSIFIER` | `llm` | `llm`: the semantic classifier; `off`: every claim is multi-valued |
 | `MEMORY_SLOT_CLASSIFIER_MODEL` | *(default model)* | the model the classifier asks; one the app's LLM registry does not serve turns the classifier off with a start-up warning |
+| `MEMORY_SLOT_TEMPORAL_ROUTING` | `off` | `on` asks the same classifier to distinguish temporary exceptions from standing changes and routes grounded hypothetical slot values to the engine for confirmation |
+
+With temporal routing enabled, the classifier sees recent user and assistant messages labelled by speaker. System and
+tool output stays outside its context. A stay or assignment classified as temporary is stored with its full wording as a
+multi-valued claim. A confident, grounded hypothetical value for one of the speaker's three slots is held by the
+engine via `assertion_mode="hypothetical"`. Its episode remains available in the conversation record. This uses the
+existing model call and Tier B token. Changing the setting affects new assertions. Replaying existing assertions
+returns their original receipts.
+
+The product writes `external` episodes with `app://session/` references. The engine worker consumes extraction jobs
+for rows in its own `turn` table. Neither `ingest_episode` nor `assert` creates those rows or queues extraction, so
+worker preference processing requires a different ingestion path. The app classifier covers residence, employer and
+name. Other preferences retain their multi-valued representation.
 
 ## No cache
 
