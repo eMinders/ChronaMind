@@ -92,7 +92,7 @@ def model(tmp_path: Path, recorder: Recorder, **overrides: object) -> ExternalMe
     )
     _OPEN.append(instance)
     instance.sleeper = sleeper
-    instance.sleeps = sleeps
+    setattr(instance, "sleeps", sleeps)
     return instance
 
 
