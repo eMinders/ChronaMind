@@ -52,8 +52,20 @@ def persist(path: Path, row: Any) -> None:
     tmp.replace(path)
 
 
-def run(key_file: Path, directory: Path) -> None:
-    streams = inputs()
+def paced_inputs() -> dict[str, list[tuple[int, str, str]]]:
+    plan = Path(__file__).with_name("ERGO_PACED_DEV.md").read_bytes()
+    if digest(plan) != "c3e062242b0eb9515fe97407e7d2609cad06af062d139121eb266d43e9214c7a":
+        raise ValueError("paced_plan_changed")
+    streams = {}
+    for line in plan.decode().splitlines():
+        if line.startswith("| ") and not line.startswith("| Case"):
+            name, language, text, _ = line.strip("| ").split(" | ")
+            streams[name] = [(1, language, text)]
+    return streams
+
+
+def run(key_file: Path, directory: Path, *, paced: bool = False) -> None:
+    streams = paced_inputs() if paced else inputs()
     root = Path(__file__).resolve().parents[4]
     subtree = "core/memory-engine/src"
     subprocess.run(["git", "diff", "--quiet", REV, "--", subtree], cwd=root, check=True)
@@ -62,15 +74,18 @@ def run(key_file: Path, directory: Path) -> None:
         raise ValueError("credential_missing")
     os.umask(0o077)
     directory.mkdir(mode=0o700, exist_ok=False)
-    asyncio.run(publish(key, directory, streams))
+    asyncio.run(publish(key, directory, streams, paced=paced))
 
 
-async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, str, str]]]) -> None:
-    limit = asyncio.Semaphore(2)
+async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, str, str]]], *, paced: bool) -> None:
+    limit = asyncio.Semaphore(1 if paced else 2)
+    next_dispatch = 0.0
+    stopped = False
     rows: list[dict[str, Any]] = []
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=60) as client:
 
         async def stream(index: int, name: str) -> None:
+            nonlocal next_dispatch, stopped
             async with limit:
                 context: list[str] = []
                 for turn, lang, text in streams[name]:
@@ -88,6 +103,13 @@ async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, 
                             stream=name, turn=turn, language=lang, text=text, arm=arm, model=MODEL, reason="reserved"
                         )
                         path = directory / f"{name}-{turn}-{arm}.json"
+                        if stopped:
+                            row["reason"] = "unattempted_retry_after"
+                            persist(path, row)
+                            rows.append(row)
+                            continue
+                        if paced:
+                            await asyncio.sleep(max(0, next_dispatch - time.monotonic()))
                         persist(path, row)
                         start = time.monotonic()
                         try:
@@ -98,6 +120,10 @@ async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, 
                                     json={"model": MODEL, "messages": messages, "max_tokens": 2048},
                                 )
                             row["http"] = response.status_code
+                            retry_after = response.headers.get("Retry-After", "")
+                            if paced and retry_after.isascii() and retry_after.isdecimal():
+                                row["retry_after_s"] = int(retry_after)
+                                stopped = row["retry_after_s"] > 300
                             if response.status_code != 200:
                                 raise ModelError(f"http_{response.status_code}")
                             if key.encode() in response.content or re.search(
@@ -129,6 +155,8 @@ async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, 
                             row["reason"] = exc.code
                         except Exception as exc:
                             row["reason"] = type(exc).__name__
+                        if paced:
+                            next_dispatch = time.monotonic() + max(31, row.get("retry_after_s", 0))
                         row["elapsed_seconds"] = round(time.monotonic() - start, 4)
                         persist(path, row)
                         rows.append(row)
@@ -142,5 +170,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--live-key-file", type=Path, required=True)
     cli.add_argument("directory", type=Path)
+    cli.add_argument("--paced", action="store_true")
     args = cli.parse_args()
-    run(args.live_key_file, args.directory)
+    run(args.live_key_file, args.directory, paced=args.paced)
