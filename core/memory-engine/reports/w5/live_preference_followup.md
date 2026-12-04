@@ -29,6 +29,21 @@ Each frozen replay committed an episode through the public engine before admitti
 
 All five changes in each frozen condition reached the next change or timeline end without a unique grounded revision, so their recognition latencies are censored. Original lexical adjudication received **zero questions** on all 32 Luna cells. Different slot names survived in parallel in Spanish and French, including `notification_channel` and `project_notice_channel`. On the original Ergo replay, the failed request carrying a true change left the old email preference active for two opportunities in both arms. The corpus always retained its dated episodes. This separated service failure, extraction error and persistence failure.
 
+## Replaying the persistence repair
+
+The original lexical run offered no neighbours. At engine revision `87573e5`, the opt-in recall path offered an eligible current speaker preference for the Spanish notification change and the French notes change. Direct Luna judged both relationships to be updates (two physical calls, two HTTP 200 responses, 603 reported input tokens and 191 output tokens). The worker called the judge outside the database transaction. The engine then locked and superseded the exact prior claim, retaining its historical evidence. All sixteen episodes were preserved. No new extraction requests were made.
+
+| Measure across the same 16 v4 turns | Original lexical path | Repaired path |
+|---|---:|---:|
+| Correct ordinary next-opportunity state | 9 | 13 |
+| Stale state | 3 | 3 |
+| Conflicting state | 4 | 0 |
+| Absent state | 0 | 0 |
+| Revision recorded from its own turn | 0/5 | 2/5 |
+| Median / p95 write-path wall time, including model time | 38 / 78 ms | 41 / 2,266 ms |
+
+Both recognized changes took zero additional interactions after the speaker stated them. Feedback and both caption changes remained unrecognized through their observation windows. The old Spanish caption still matched the final desired value by coincidence. The two model calls took 2.18 and 2.06 seconds; all other turns required zero calls. This is a post hoc mechanism comparison on exposed synthetic cases, with observed latency on a disposable database. It does not estimate the cost or error rate when a speaker has many eligible prior preferences. The setting is opt-in. [Frozen repair protocol](../../evaluation/pilot/LUNA_PREF_REPAIR.md) · [Original lexical snapshots](luna_lexical_snapshots.json.gz) · [Repaired snapshots and relation receipts](luna_repaired_snapshots.json.gz)
+
 ## New language instruction on fresh domains
 
 Direct Luna completed all 16 extraction calls. The masked reviewer scored v4 6/8 and v5 8/8: two gains, six ties, zero losses, and zero false promotions or unsupported claims in either arm. V5 recognized the changed shipping destination for books and paper format for train itineraries. Both prompts retained the work-only qualification on receipts and withheld a new standing preference on the four exception, hypothetical or future-choice turns. Median/p95 latency was 2.88/7.04 seconds for v4 and 3.70/6.63 seconds for v5. Tokens were 9,139 input and 3,809 output for v4 versus 10,555 and 3,684 for v5. One model answer per turn and arm does not estimate cross-day reliability. This evaluation ends at structured extraction. [Frozen transfer design](../../evaluation/pilot/LUNA_PROMPT_TRANSFER.md) · [All responses](luna_transfer_responses.json.gz) · [Masked ratings](luna_transfer_ratings.json)
