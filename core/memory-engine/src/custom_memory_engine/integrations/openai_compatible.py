@@ -314,7 +314,8 @@ recurs. Reuse the offered slot when the TURN changes that same recurring choice.
 from a speaker changing their own default. A turn can contain both a dated exception and an immediate switch back to
 a standing setting. Preserve the complete switch clause including its effective-now or recurring qualification.
 When the TURN updates the same preference as an offered option, reuse that option’s exact semantic_slot.
-For a different preference, choose a different slot and leave target null. For an exact match set `target` to {"handle":"<offered handle>",
+For a different preference, choose a different slot and leave target null. For an exact match set `target` to
+{"handle":"<offered handle>",
 "relation":"duplicate|update|correction|contradiction","claim_index":0} using the zero-based claim index. Use null
 when no offered option is the exact target. Preserve the user's role, subject and scope from the TURN. Every claim must
 include `target`.
