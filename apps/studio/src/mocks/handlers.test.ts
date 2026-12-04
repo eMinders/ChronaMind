@@ -120,6 +120,25 @@ describe("mock mode state machine", () => {
     ]);
   });
 
+  it("returns the whole mock session when streaming is disabled", async () => {
+    const { chat } = await signIn("demo@example.com");
+    await say(chat, "I live in Berlin");
+    const response = await call("/api/v1/chatbot/chat", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${chat}` },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Where do I live?" }],
+      }),
+    });
+    const history = await response.json();
+    expect(history).toEqual(await get(chat, "/api/v1/chatbot/messages"));
+    expect(history.messages).toHaveLength(4);
+    expect(history.messages.at(-1)).toEqual({
+      role: "assistant",
+      content: expect.stringContaining("Berlin"),
+    });
+  });
+
   it("forgets the present and the past", async () => {
     const { user, chat } = await signIn("demo@example.com");
     await say(chat, "I live in Berlin");

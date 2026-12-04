@@ -98,11 +98,13 @@ function chatApi(
 }
 
 beforeEach(() => {
+  vi.stubEnv("VITE_CHAT_STREAMING", undefined);
   sessionStorage.clear();
   sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(SESSION));
   sessionStore.reload();
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -227,6 +229,57 @@ describe("Chat", () => {
     expect(calls.find((c) => c.path.endsWith("/stream"))?.json).toEqual({
       messages: [{ role: "user", content: "I live in Berlin" }],
     });
+  });
+
+  it("uses full server history when streaming is disabled and retries only on request", async () => {
+    vi.stubEnv("VITE_CHAT_STREAMING", "false");
+    const question = "Where do I live?";
+    const { calls, fetchMock } = chatApi({
+      "POST /api/v1/chatbot/chat": json(500, { detail: "model failed" }),
+    });
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: question }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByLabelText("Message")).toHaveValue(question);
+    expect(calls.filter((call) => call.method === "POST")).toMatchObject([
+      {
+        path: "/api/v1/chatbot/chat",
+        headers: { Authorization: "Bearer session-tok" },
+        json: { messages: [{ role: "user", content: question }] },
+      },
+    ]);
+
+    let finishReply!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishReply = resolve;
+        }),
+    );
+    await user.click(retry);
+    expect(
+      screen.getByLabelText("The assistant is thinking"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toBeDisabled();
+    finishReply(
+      Response.json({
+        messages: [
+          ...HISTORY,
+          { role: "assistant", content: "Previously unseen turn" },
+          { role: "user", content: question },
+          { role: "assistant", content: "Berlin." },
+        ],
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message")).toHaveValue(""),
+    );
+    expect(screen.getByText("Previously unseen turn")).toBeInTheDocument();
+    expect(screen.getAllByText("Noted, Berlin.")).toHaveLength(1);
+    expect(screen.getAllByTestId("user-message")).toHaveLength(2);
+    expect(readMarkers(SESSION.email)).toHaveLength(1);
   });
 
   it("one click on a suggestion sends it, and the send time is kept for Time Travel", async () => {
@@ -459,7 +512,10 @@ describe("Retrying a failed message", () => {
       "POST /api/v1/chatbot/chat/stream": () => {
         attempts += 1;
         return attempts === 1
-          ? json(500, { detail: "llm call timed out" })
+          ? sse([
+              { content: "Partial reply", done: false },
+              { content: "synthetic model failure", done: true },
+            ])
           : sse([
               { content: "Recovered.", done: false },
               { content: "", done: true },
@@ -471,7 +527,13 @@ describe("Retrying a failed message", () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "Where do I live?" }));
-    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(attempts).toBe(1);
+    expect(screen.queryByText("Partial reply")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("synthetic model failure"),
+    ).not.toBeInTheDocument();
+    await user.click(retry);
 
     await waitFor(() =>
       expect(screen.getByLabelText("Message")).toHaveValue(""),

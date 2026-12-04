@@ -2,12 +2,12 @@
  * Chat routes. They take the **session** token. The server keeps the history
  * (LangGraph checkpointer), so a send carries only the new message.
  *
- * The Studio talks to `POST /chatbot/chat/stream`: server-sent events of the
+ * By default Studio talks to `POST /chatbot/chat/stream`: server-sent events of the
  * **new reply only** (the model's tokens), so the answer arrives as it is
  * generated (issue #379) instead of after up to a minute of silence, and the
  * caller appends the reply to the history itself. The non-streaming
  * `POST /chatbot/chat` (which answers with the session's whole message list)
- * is no longer called from here.
+ * is used when streaming is explicitly disabled.
  */
 import {
   ApiError,
@@ -29,6 +29,19 @@ export function getHistory(signal?: AbortSignal): Promise<ChatMessage[]> {
   return request<ChatResponse>("/api/v1/chatbot/messages", {
     auth: "session",
     signal,
+  }).then((response) => response.messages);
+}
+
+export function sendMessage(
+  content: string,
+  signal?: AbortSignal,
+): Promise<ChatMessage[]> {
+  return request<ChatResponse>("/api/v1/chatbot/chat", {
+    method: "POST",
+    signal,
+    auth: "session",
+    json: { messages: [{ role: "user", content }] },
+    timeoutMs: 90_000, // Allow for the app's 60 s LLM budget.
   }).then((response) => response.messages);
 }
 
