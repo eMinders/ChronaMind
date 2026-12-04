@@ -72,6 +72,13 @@ APP_OVERRIDE_KEYS: tuple[str, ...] = (
     "POSTGRES_PASSWORD",
     "LANGFUSE_TRACING_ENABLED",
     "DEBUG",
+    "DEFAULT_PROVIDER",
+    "DEFAULT_LLM_MODEL",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_BASE_URL",
+    "LLM_STREAMING",
 )
 
 #: Windows only: psycopg's async pool refuses uvicorn's default Proactor event loop.
@@ -249,8 +256,7 @@ def app_environment(
     """Build the FastAPI app environment with demo settings and state-scoped logs."""
     source = os.environ if base_env is None else base_env
     env = {k: v for k, v in source.items() if k != "SSLKEYLOGFILE"}
-    for key in APP_OVERRIDE_KEYS:
-        env[key] = values[key]
+    env.update({key: values[key] for key in APP_OVERRIDE_KEYS if key in values})
     env["LOG_DIR"] = str(state_dir / "logs")
     env["PROFILING_DIR"] = str(state_dir / "profiles")
     return env

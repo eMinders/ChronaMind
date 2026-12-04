@@ -152,6 +152,7 @@ class Settings:
         self.OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
         self.OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "")
         self.ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+        self.ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "")
         self.GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
         self.GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
         self.MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
@@ -166,6 +167,7 @@ class Settings:
         self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2000"))
         self.MAX_LLM_CALL_RETRIES = int(os.getenv("MAX_LLM_CALL_RETRIES", "3"))
         self.LLM_TOTAL_TIMEOUT = int(os.getenv("LLM_TOTAL_TIMEOUT", "60"))
+        self.LLM_STREAMING = os.getenv("LLM_STREAMING", "true").lower() in ("true", "1", "t", "yes")
 
         request_timeout = float(os.getenv("LLM_REQUEST_TIMEOUT", "20"))
         if not math.isfinite(request_timeout) or request_timeout <= 0:
