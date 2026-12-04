@@ -141,6 +141,11 @@ def model_plan() -> ExternalModelPlan:
     )
 
 
+def trace_root(root: Path) -> Path:
+    """One retained trace scope per launch, so a resumed run never collides with earlier bytes."""
+    return root / ("traces-" + os.environ.get("W5_TRACE_TAG", "1"))
+
+
 def generation(root: Path) -> dict[str, Any]:
     return read(root / "generation.json")
 
@@ -243,11 +248,11 @@ async def publish_p(root: Path) -> None:
     public = PublicPatterns.model_validate_json((root / "P.public.json").read_bytes())
     cells = root / "cells-p"
     cells.mkdir(mode=0o700, exist_ok=True)
-    ledgers = root / "ledgers"
+    ledgers = root / ("ledgers-" + os.environ.get("W5_TRACE_TAG", "1"))
     ledgers.mkdir(mode=0o700, exist_ok=True)
     token = Path(os.environ["W5_PROVIDER_TOKEN_FILE"]).read_text().strip()  # noqa: ASYNC240 - one local read
     deadline = datetime.now(UTC) + timedelta(hours=long_hours())
-    os.environ["W5_OBSERVER_TRACE_DIR"] = str(root / "traces")
+    os.environ["W5_OBSERVER_TRACE_DIR"] = str(trace_root(root))
     async with engine_world() as (conninfo, role, schema, _url, methods):
         config = pattern_config(root, role, schema, roster, methods["probe"])
         with _reserve_observer_trace_dir(package, "P") as trace:
@@ -291,7 +296,7 @@ async def publish_u(root: Path) -> None:
     cells = root / "cells-u"
     cells.mkdir(mode=0o700, exist_ok=True)
     deadline = datetime.now(UTC) + timedelta(hours=long_hours())
-    os.environ["W5_OBSERVER_TRACE_DIR"] = str(root / "traces")
+    os.environ["W5_OBSERVER_TRACE_DIR"] = str(trace_root(root))
     async with engine_world() as (conninfo, role, schema, _url, methods):
         config = PublisherConfig.model_validate(
             dict(
@@ -417,53 +422,104 @@ def suites() -> tuple[Literal["P", "U"], ...]:
     return tuple(selected)  # type: ignore[return-value]
 
 
+def _revision() -> str:
+    import subprocess
+
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):  # pragma: no cover - checkout-free runs
+        return "unknown"
+
+
+def _assert_signed_plan(root: Path) -> None:
+    """The provider envelope built at run time must be the one the generation record froze."""
+    recorded = generation(root)["provider_plan_sha256"]
+    current = digest(canonical_json(model_plan().model_dump(mode="json")))
+    if current != recorded:
+        raise ValueError("provider_plan_changed_since_generation")
+
+
 def commit(root: Path) -> None:
-    marker = root / "commitment.json"
-    if marker.exists():
-        raise SystemExit("predictions already committed")
+    """Commit one suite at a time, binding every input the verdict depends on."""
     wanted = suites()
-    grid = (p_grid(root) if "P" in wanted else []) + (u_grid(root) if "U" in wanted else [])
-    raw = canonical_json(grid)
-    payload = root / "predictions.json.gz"
-    temporary = payload.with_suffix(".tmp")
-    temporary.write_bytes(gzip.compress(raw, mtime=0))
-    temporary.replace(payload)
-    with marker.open("x") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        handle.write(canonical_json(dict(sha256=digest(raw), rows=len(grid), time=now())).decode())
-        handle.flush()
-        os.fsync(handle.fileno())
-    print(json.dumps({"committed": digest(raw), "rows": len(grid)}))
+    _assert_signed_plan(root)
+    for suite, builder in (("P", p_grid), ("U", u_grid)):
+        if suite not in wanted:
+            continue
+        marker = root / f"commitment-{suite}.json"
+        payload = root / f"predictions-{suite}.json.gz"
+        if marker.exists():
+            raise SystemExit(f"{suite} predictions already committed")
+        grid = builder(root)
+        raw = canonical_json(grid)
+        temporary = payload.with_suffix(".tmp")
+        temporary.write_bytes(gzip.compress(raw, mtime=0))
+        temporary.replace(payload)
+        manifest = read(root / f"{suite}.manifest.json")
+        record = dict(
+            suite=suite,
+            edition=EDITION_P if suite == "P" else EDITION_U,
+            package_sha256=package_of(root, suite),
+            public_sha256=manifest["public_sha256"],
+            sealed_sha256=manifest["sealed_sha256"],
+            generation_sha256=digest((root / "generation.json").read_bytes()),
+            provider_plan_sha256=generation(root)["provider_plan_sha256"],
+            revision=_revision(),
+            grid_sha256=digest(raw),
+            rows=len(grid),
+            time=now(),
+        )
+        with marker.open("x") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            handle.write(canonical_json(record).decode())
+            handle.flush()
+            os.fsync(handle.fileno())
+        print(json.dumps({"suite": suite, "committed": digest(raw), "rows": len(grid)}))
 
 
 # ---------------------------------------------------------------- scoring
 def score(root: Path) -> None:
-    commitment = read(root / "commitment.json")["sha256"]
-    raw = gzip.decompress((root / "predictions.json.gz").read_bytes())
-    if digest(raw) != commitment:
-        raise ValueError("prediction_digest_mismatch")
-    results = {}
     wanted = suites()
-    catalogue: list[tuple[str, str, Any]] = [
-        ("P", EDITION_P, _build_p_arm),
-        ("U", EDITION_U, _build_u_arm),
-    ]
-    SUITES = [row for row in catalogue if row[0] in wanted]
-    for suite_raw, edition, builder in SUITES:
-        suite: Literal["P", "U"] = "P" if suite_raw == "P" else "U"
+    _assert_signed_plan(root)
+    results = {}
+    for suite, builder in (("P", _build_p_arm), ("U", _build_u_arm)):
+        if suite not in wanted:
+            continue
+        record = read(root / f"commitment-{suite}.json")
+        raw = gzip.decompress((root / f"predictions-{suite}.json.gz").read_bytes())
+        if digest(raw) != record["grid_sha256"]:
+            raise ValueError("prediction_digest_mismatch")
+        edition = EDITION_P if suite == "P" else EDITION_U
         manifest = read(root / f"{suite}.manifest.json")
         package = package_of(root, suite)
+        if (record["package_sha256"], record["public_sha256"], record["sealed_sha256"]) != (
+            package,
+            manifest["public_sha256"],
+            manifest["sealed_sha256"],
+        ):
+            raise ValueError("commitment_partition_mismatch")
+        if record["generation_sha256"] != digest((root / "generation.json").read_bytes()):
+            raise ValueError("generation_changed_after_commitment")
         binding = PartitionBinding(suite, edition, package, manifest["public_sha256"], manifest["sealed_sha256"])
         sealed = (root / f"{suite}.sealed.json").read_bytes()
         if digest(sealed) != binding.sealed_sha256:
             raise ValueError("sealed_digest_mismatch")
         arms = []
-        for path in sorted((root / "traces" / f"{package}-{suite}").glob("*.json")):
+        traces = []
+        for pattern in sorted(root.glob(f"traces-*/{package}-{suite}/*.json")):
+            traces.append(pattern)
+        if not traces:
+            raise ValueError("no_observer_traces_for_suite")
+        for path in traces:
             trace = read(path)
-            retained = [canonical_json(event) for event in trace.get("events", [])]
             if suite == "P":
+                retained = [canonical_json(event) for event in trace.get("events", [])]
                 arm_audit, _v2 = builder(trace, retained)
             else:
+                # The dissent record is the evidence the builder scores, so it is bound by
+                # principal and passed explicitly instead of being reconstructed.
+                correction = root / f"{trace['principal']}.correction.json"
+                retained = [correction.read_bytes()] if correction.exists() else []
                 arm_audit = builder(trace, retained)
             arms.append(arm_audit)
         arms.sort(key=lambda arm: (arm.cluster, arm.noise, arm.arm))
@@ -474,26 +530,31 @@ def score(root: Path) -> None:
             package_sha256=package,
             public_sha256=binding.public_sha256,
             sealed_sha256=binding.sealed_sha256,
-            prediction_sha256=commitment,
+            prediction_sha256=record["grid_sha256"],
             observer_allowed_signers_sha256=ZERO,
             arms=tuple(arms),
         )
         audit_bytes = canonical_json(audit.model_dump(mode="json"))
         (root / f"{suite}.audit.json.gz").write_bytes(gzip.compress(audit_bytes, mtime=0))
-        report = _score(raw, sealed, binding, commitment, audit, digest(audit_bytes))
-        (root / f"{suite}.scores.json.gz").write_bytes(gzip.compress(canonical_json(report), mtime=0))
-        results[suite] = report["decision"]
-        print(suite, json.dumps(report["decision"]), flush=True)
-    write(root / "decisions.json", {"scored_utc": now(), "suites": results})
+        outcome = _score(raw, sealed, binding, record["grid_sha256"], audit, digest(audit_bytes))
+        (root / f"{suite}.scores.json.gz").write_bytes(gzip.compress(canonical_json(outcome), mtime=0))
+        results[suite] = outcome["decision"]
+        print(suite, json.dumps(outcome["decision"]), flush=True)
+    write(root / "decisions.json", {"scored_utc": now(), "revision": _revision(), "suites": results})
 
 
 # ---------------------------------------------------------------- report
 def report(root: Path) -> None:
-    ledgers = sorted((root / "ledgers").glob("*.jsonl"))
+    ledgers = sorted(root.glob("ledgers*/*.jsonl"))
     reconciled = reconcile_ledger(ledgers) if ledgers else {}
-    cells = list((root / "cells-p").glob("*.json")) if (root / "cells-p").is_dir() else []
+    gen = generation(root)
+    p_expected = gen["P"]["n_scenarios"]
+    u_expected = len(gen["U"]["roster"]) * len(NOISE) * len(ARMS)
+    p_cells = [read(path) for path in (root / "cells-p").glob("*.json")] if (root / "cells-p").is_dir() else []
+    u_cells = [read(path) for path in (root / "cells-u").glob("*.json")] if (root / "cells-u").is_dir() else []
     summary = {
-        "generated_utc": generation(root)["generated_utc"],
+        "generated_utc": gen["generated_utc"],
+        "revision": _revision(),
         "provider": {
             "completion_model": os.environ["W5_COMPLETION_MODEL"],
             "completion_url": os.environ["W5_COMPLETION_URL"],
@@ -502,14 +563,27 @@ def report(root: Path) -> None:
             "embedding_dimensions": 1024,
             "min_interval_seconds": str(model_plan().min_interval_seconds),
         },
-        "p_cells": {
-            "total": len(cells),
-            "predicted": sum(1 for path in cells if read(path)["status"] == "predicted"),
-            "failed": sum(1 for path in cells if read(path)["status"] == "failed"),
+        "cells": {
+            "P": {
+                "expected": p_expected,
+                "observed": len(p_cells),
+                "predicted": sum(1 for cell in p_cells if cell["status"] == "predicted"),
+                "failed": sum(1 for cell in p_cells if cell["status"] == "failed"),
+            },
+            "U": {
+                "expected": u_expected,
+                "observed": len(u_cells),
+                "predicted": sum(1 for cell in u_cells if cell["status"] == "predicted"),
+                "failed": sum(1 for cell in u_cells if cell["status"] == "failed"),
+            },
         },
         "ledger": reconciled,
         "decisions": read(root / "decisions.json") if (root / "decisions.json").exists() else None,
-        "commitment": read(root / "commitment.json") if (root / "commitment.json").exists() else None,
+        "commitments": {
+            suite: read(root / f"commitment-{suite}.json")
+            for suite in ("P", "U")
+            if (root / f"commitment-{suite}.json").exists()
+        },
     }
     write(root / "summary.json", summary)
     print(json.dumps(summary, indent=2))

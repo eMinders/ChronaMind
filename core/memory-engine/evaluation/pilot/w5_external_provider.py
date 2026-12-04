@@ -10,13 +10,16 @@ describes what left the process, not what the caller intended to send.
 from __future__ import annotations
 
 import asyncio
+import math
+import os
 import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 import httpx
 from pydantic import Field, model_validator
@@ -70,8 +73,21 @@ class ExternalModelPlan(Record):
             raise ValueError("distinct_operation_urls_required")
         if self.proposal_prompt == self.freeform_prompt:
             raise ValueError("distinct_arm_prompts_required")
-        if self.embedding_dimensions <= 0:
-            raise ValueError("embedding_dimensions_required")
+        for url in (self.completion_url, self.embedding_url):
+            # A credential must never travel over cleartext, and no endpoint may smuggle a
+            # secret in its userinfo, query or fragment.
+            if not url.startswith("https://") or "@" in url.split("//", 1)[1].split("/", 1)[0]:
+                raise ValueError("https_endpoint_required")
+            if "?" in url or "#" in url:
+                raise ValueError("canonical_endpoint_required")
+        marker = "/models/" + self.embedding_model
+        if marker not in self.embedding_url:
+            raise ValueError("embedding_url_model_mismatch")
+        tail = self.embedding_url.split(marker, 1)[1]
+        if tail and not tail.startswith(":"):
+            raise ValueError("embedding_url_model_mismatch")
+        if "/" in self.embedding_model or "/" in self.completion_model:
+            raise ValueError("bare_model_identifier_required")
         return self
 
     def worst_case_cost(self, completions: int, embeddings: int) -> Decimal:
@@ -154,9 +170,17 @@ def _retry_after(response: httpx.Response, body: bytes) -> float | None:
     raw = (response.headers.get("retry-after") or "").strip()
     if raw:
         try:
-            return max(0.0, min(float(raw), _MAX_RETRY_AFTER_SECONDS))
+            value = float(raw)
         except ValueError:
-            pass
+            value = None
+        if value is not None:
+            if not math.isfinite(value) or value < 0:
+                return _MAX_RETRY_AFTER_SECONDS
+            return min(value, _MAX_RETRY_AFTER_SECONDS)
+        parsed = parsedate_to_datetime(raw) if "," in raw else None
+        if parsed is not None:
+            delta = (parsed - datetime.now(UTC)).total_seconds()
+            return min(max(0.0, delta), _MAX_RETRY_AFTER_SECONDS)
     # Gemini reports a float delay in its error JSON rather than a header.
     try:
         import json
@@ -164,7 +188,9 @@ def _retry_after(response: httpx.Response, body: bytes) -> float | None:
         detail = json.loads(body)
     except ValueError:
         return None
-    for row in detail.get("error", {}).get("details", []) or []:
+    error = detail.get("error") if isinstance(detail, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    for row in details if isinstance(details, list) else []:
         if isinstance(row, dict) and isinstance(row.get("retryDelay"), str):
             text = row["retryDelay"].removesuffix("s")
             try:
@@ -187,12 +213,16 @@ class ExternalMeteredModel:
         embedding_credential: str | None = None,
         sleeper: object = asyncio.sleep,
     ) -> None:
-        if not credential:
+        if not credential or not embedding_credential:
+            # Two distinct secrets. A missing embedding credential must never fall back to the
+            # chat secret, which would send one provider's key to the other provider.
             raise ValueError("provider_credential_required")
+        if credential == embedding_credential:
+            raise ValueError("distinct_provider_credentials_required")
         self.plan = plan
         self.client = client
         self.credential = credential
-        self.embedding_credential = embedding_credential or credential
+        self.embedding_credential = embedding_credential
         self.log = log.open("xb")
         self.sleeper = sleeper
         self.calls = self.inputs = self.outputs = 0
@@ -208,6 +238,7 @@ class ExternalMeteredModel:
     def record(self, data: dict) -> None:
         self.log.write(canonical_json(data))
         self.log.flush()
+        os.fsync(self.log.fileno())
 
     def _price(self, operation: str, prompt_tokens: int, completion_tokens: int) -> Decimal:
         plan = self.plan
@@ -251,10 +282,16 @@ class ExternalMeteredModel:
         embedding = operation == "embed"
         url = plan.embedding_url if embedding else plan.completion_url
         pacer = self.embed_pacer if embedding else self.chat_pacer
-        reserved_in, reserved_out, reserved_cost = self._reserve(operation, data)
         delay = 0.0
         failure: str | None = None
         for attempt in range(1, plan.max_attempts_per_call + 1):
+            # Every physical attempt is charged before it leaves the process, so a retry
+            # cannot consume provider capacity that the signed budget never accounted for.
+            if len(canonical_json(data)) > plan.max_input_tokens_per_attempt:
+                # One byte cannot encode less than one token, so this is a sound upper bound
+                # on the prompt that is about to be billed.
+                raise ValueError("provider_request_exceeds_input_cap")
+            reserved_in, reserved_out, reserved_cost = self._reserve(operation, data)
             self.attempts += 1
             if attempt > 1:
                 self.retries += 1
@@ -285,19 +322,23 @@ class ExternalMeteredModel:
             elapsed = round(1000 * (time.monotonic() - started), 2)
             body = response.content
             request_id = (response.headers.get("x-request-id") or "").strip() or None
+            receipt_digest = sha256(request_id.encode("utf-8")).hexdigest()[:32] if request_id else None
             self.record(
                 dict(
                     attempt=self.attempts,
                     operation=operation,
                     status="response",
                     http_status=response.status_code,
-                    provider_request_id=request_id,
+                    provider_receipt_sha256=receipt_digest,
                     response_sha256=sha256(body).hexdigest(),
                     sent_utc=sent,
                     elapsed_ms=elapsed,
                     retry_index=attempt - 1,
                 )
             )
+            if response.headers.get("x-coarena-substituted-from") or response.headers.get("x-coarena-substituted-to"):
+                self.record(dict(attempt=self.attempts, operation=operation, status="model_substituted"))
+                raise ValueError("model_substituted_by_provider")
             if response.status_code != 200:
                 wait = _retry_after(response, body)
                 if response.status_code in RETRYABLE_STATUS and attempt < plan.max_attempts_per_call:
@@ -358,18 +399,22 @@ class ExternalMeteredModel:
         if not isinstance(reply, dict):
             return None
         if embedding:
-            usage = reply.get("usageMetadata") or {}
+            usage = reply.get("usageMetadata")
+            usage = usage if isinstance(usage, Mapping) else {}
             prompt_tokens = usage.get("promptTokenCount")
             completion_tokens = 0
             if reply.get("model") not in (None, plan.embedding_model):
                 return None
         else:
-            usage = reply.get("usage") or {}
+            usage = reply.get("usage")
+            if not isinstance(usage, Mapping):
+                return None
             prompt_tokens = usage.get("prompt_tokens")
             completion_tokens = usage.get("completion_tokens")
             if reply.get("model") != plan.completion_model:
                 return None
-            if usage.get("total_tokens") != (prompt_tokens or 0) + (completion_tokens or 0):
+            total = usage.get("total_tokens")
+            if type(total) is not int or total != (prompt_tokens or 0) + (completion_tokens or 0):
                 return None
         if (
             type(prompt_tokens) is not int
@@ -378,20 +423,25 @@ class ExternalMeteredModel:
             or not 0 <= completion_tokens <= reserved_out
         ):
             return None
+        # A duplicate receipt is refused before any counter moves, so a repeated response
+        # cannot settle twice or distort the arithmetic that the report reconciles.
+        if not embedding and request_id is None:
+            # The edition's acceptance rule: a chat answer must carry its provider receipt.
+            return None
+        if request_id is not None and request_id in self.receipt_ids:
+            return None
+        if request_id is not None:
+            self.receipt_ids.add(request_id)
         exact = self._price(operation, prompt_tokens, completion_tokens)
         self.inputs += prompt_tokens - reserved_in
         self.outputs += completion_tokens - reserved_out
         self.cost += exact - reserved_cost
-        if request_id is not None:
-            if request_id in self.receipt_ids:
-                return None
-            self.receipt_ids.add(request_id)
         self.record(
             dict(
                 attempt=self.attempts,
                 operation=operation,
                 status="settled",
-                provider_request_id=request_id,
+                provider_receipt_sha256=sha256(request_id.encode("utf-8")).hexdigest()[:32] if request_id else None,
                 input_tokens=prompt_tokens,
                 output_tokens=completion_tokens,
                 cost_usd=str(exact),
@@ -423,9 +473,11 @@ class ExternalMeteredModel:
             values = row.get("values") if isinstance(row, dict) else None
             if not isinstance(values, list) or len(values) != plan.embedding_dimensions:
                 raise ValueError("invalid_embedding_width")
+            if any(type(value) not in (int, float) or not math.isfinite(float(value)) for value in values):
+                raise ValueError("invalid_embedding_value")
             vector = [float(value) for value in values]
             norm = sum(value * value for value in vector) ** 0.5
-            if not 0.99 <= norm <= 1.01:
+            if not 1.0 - 1e-3 <= norm <= 1.0 + 1e-3:
                 raise ValueError("invalid_embedding_norm")
             vectors.append(vector)
         return vectors
@@ -458,27 +510,59 @@ class ExternalMeteredModel:
             raise ValueError("model_output_truncated")
         return content
 
+    async def _validated(self, operation: str, instruction: str, payload: Mapping, kind: type) -> Any:
+        """Parse the signed output contract, retrying a structurally invalid document as a bounded failure.
+
+        The prompt never changes between attempts, so a retry cannot make the task easier; it only
+        covers a model that returned a document outside the frozen schema. Every attempt is recorded
+        with the failing field path and never with the document itself.
+        """
+        from pydantic import ValidationError
+
+        for _ in range(self.plan.max_attempts_per_call):
+            content = await self.ask(operation, instruction, payload)
+            try:
+                return kind.model_validate_json(content)
+            except ValidationError as error:
+                self.record(
+                    dict(
+                        attempt=self.attempts,
+                        operation=operation,
+                        status="invalid_output",
+                        error="schema_violation",
+                        content_sha256=sha256(content.encode("utf-8")).hexdigest(),
+                        locations=[list(map(str, item["loc"])) for item in error.errors()],
+                    )
+                )
+        # The chained cause renders the rejected document, which the provider controls.
+        raise ValueError("model_output_invalid") from None
+
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
-        return Answer.model_validate_json(
-            await self.ask("propose", self.plan.proposal_prompt, proposal_payload(passages))
-        ).predicate
+        answer = await self._validated("propose", self.plan.proposal_prompt, proposal_payload(passages), Answer)
+        return answer.predicate
 
     async def predict(self, passages: tuple[str, ...]) -> Predicate | None:
-        return Answer.model_validate_json(
-            await self.ask("predict", self.plan.freeform_prompt, proposal_payload(passages))
-        ).predicate
+        answer = await self._validated("predict", self.plan.freeform_prompt, proposal_payload(passages), Answer)
+        return answer.predicate
 
     async def score(self, predicate: Predicate, passage: str) -> Score:
-        return Score.model_validate_json(
-            await self.ask("score", self.plan.score_prompt, score_payload(predicate.model_dump(), passage))
+        return await self._validated(
+            "score", self.plan.score_prompt, score_payload(predicate.model_dump(), passage), Score
         )
 
 
 def reconcile_ledger(paths: Sequence[Path]) -> dict[str, object]:
-    """Recompute the settled totals from the raw ledger rows and refuse an unbalanced journal."""
+    """Recompute settled totals from transport rows and refuse an unbalanced journal.
+
+    The publisher writes its engine events to the same file, so rows without an ``attempt``
+    key are engine evidence and are counted separately rather than parsed as transport. An
+    attempt is identified by its file and ordinal: a settlement without a reservation, or a
+    second settlement for one attempt, is a broken journal and raises instead of being summed.
+    """
     import json
 
     posts: dict[tuple[str, int], dict[str, object]] = {}
+    engine_rows = 0
     prompt = completion = 0
     cost = Decimal(0)
     ids: set[str] = set()
@@ -488,19 +572,32 @@ def reconcile_ledger(paths: Sequence[Path]) -> dict[str, object]:
             if not line.strip():
                 continue
             row = json.loads(line)
+            if "attempt" not in row or "operation" not in row:
+                engine_rows += 1
+                continue
             key = (str(path), int(row["attempt"]))
-            post = posts.setdefault(key, {"settled": False, "reserved_cost": Decimal(0), "retried": False})
-            if row.get("status") == "reserved":
+            post = posts.setdefault(
+                key, {"reserved": False, "settled": False, "reserved_cost": Decimal(0), "retried": False}
+            )
+            status = row.get("status")
+            if status == "reserved":
+                if post["reserved"]:
+                    raise ValueError("duplicate_reservation_in_ledger")
+                post["reserved"] = True
                 post["reserved_cost"] = Decimal(row["cost_usd"])
                 post["retried"] = bool(row.get("retry_index"))
-            elif row.get("status") == "settled":
+            elif status == "settled":
+                if not post["reserved"]:
+                    raise ValueError("settlement_without_reservation_in_ledger")
+                if post["settled"]:
+                    raise ValueError("duplicate_settlement_in_ledger")
                 post["settled"] = True
                 cost += Decimal(row["cost_usd"])
                 prompt += int(row["input_tokens"])
                 completion += int(row["output_tokens"])
                 name = str(row["operation"])
                 operations[name] = operations.get(name, 0) + 1
-                receipt = row.get("provider_request_id")
+                receipt = row.get("provider_receipt_sha256")
                 if receipt:
                     if receipt in ids:
                         raise ValueError("duplicate_provider_request_id_in_ledger")
@@ -512,6 +609,7 @@ def reconcile_ledger(paths: Sequence[Path]) -> dict[str, object]:
         settled_posts=len(posts) - len(unsettled),
         unsettled_posts=len(unsettled),
         retried_posts=sum(1 for post in posts.values() if post["retried"]),
+        engine_evidence_rows=engine_rows,
         input_tokens=prompt,
         output_tokens=completion,
         settled_cost_usd=str(cost),

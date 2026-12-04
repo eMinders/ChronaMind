@@ -148,9 +148,13 @@ class PatternConfig(CommonConfig):
     @model_validator(mode="after")
     def provider_matches_adapter(self) -> Self:
         # The external envelope names a real model; the local envelope names the pinned TLS server.
-        # Mixing them would silently attribute one arm's answers to the other provider.
+        # Mixing them in either direction would attribute one arm's answers to the wrong provider,
+        # and a local plan behind an external label would send the client-wide bearer header to both
+        # destinations.
         if isinstance(self.model, ExternalModelPlan) and self.provider == "cme-local-tls-v1":
             raise ValueError("external_model_requires_external_provider")
+        if isinstance(self.model, ModelPlan) and self.provider.startswith("external-"):
+            raise ValueError("local_model_requires_local_provider")
         return self
 
     @model_validator(mode="after")

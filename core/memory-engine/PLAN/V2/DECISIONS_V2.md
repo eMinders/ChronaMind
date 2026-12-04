@@ -3891,3 +3891,30 @@ Keep the behavioral publisher on `u-public-v3`. The preregistered replacement co
 For deployments that opt in to self-preference recall, a bounded shortlist can include eligible current preferences outside the similarity floor. Mutating a slot alias requires the relation judgement, a current exact target and the governed write. In the post hoc replay, two real Luna judgements eliminated four conflicting states across the same 16 opportunities. Three stale states remained. The rollout default stays off.
 
 A queue job receiving a durable model refusal records a failure. A valid extraction containing zero claims can still complete. Deployments that pin model identity may require the response to name the requested model; structured responses explicitly marked truncated are refused. Raw provider failures, undefined pairs, missing revision recognition and ambiguous current database states remain part of the evidence. The owner authorized development requests for named providers, separately from release-suite authorization, observation and custody. [Live outcomes and artifacts](../../reports/w5/live_preference_followup.md) · [Independent gate conditions](../../reports/closure/75-w5-gates.md#disposition)
+
+### V2-D134 — Execute the W5 confirmatory editions with real providers and named AI roles
+
+The two frozen G5/G5b editions measured `cme-local-tls-v1`, whose extraction, passage classification and
+embedding are deterministic rules. They therefore measured the engine's verification machinery rather
+than an external model. The Project Owner directed a fresh confirmatory edition using real providers, and
+directed that execution not be blocked on the unavailability of independent human participants.
+
+**Providers.** Chat, free-form comparison and passage scoring use `gpt-6-luna` at CoArena; discovery
+similarity uses `gemini-embedding-2` at the Google Generative Language API with `outputDimensionality`
+1024, the width of the engine's `halfvec(1024)` slot. The embedding provider is integrated into the
+engine host and worker behind `CME_EMBEDDING_PROVIDER=gemini`, with the ONNX path unchanged as the
+default. Paid rates are recorded as a declared reference tariff; the embedding tier is free, so the
+dollar figure is not an invoice.
+
+**Participant model.** Publisher, scorer and observer roles are named AI agent processes with separate
+databases and separate credentials, not independent human reviewers. The Project Owner accepts this
+provenance for W5 closure and records it as such. It is not evidence of independent multi-person
+custody, and no document may describe it as such. Append-only custody, a one-shot prediction
+commitment written before the sealed partition is read, and retained pre-commitment bytes remain
+required.
+
+**Design.** `N = 120` scenarios drawn IID from the four-register by two-noise grid, and 24 Suite U users
+across three noise regimes and seven arms on real PostgreSQL. The reduction from the proposed 1,024 is
+forced by the provider's 10 requests per minute, measured, with a limit increase pending review that may
+not be assumed; the report states the power actually obtained. No condition, threshold or denominator
+changes. [Preregistered design](../../evaluation/pilot/W5_CONFIRMATORY_V3.md)

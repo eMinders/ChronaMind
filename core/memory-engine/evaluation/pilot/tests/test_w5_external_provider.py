@@ -18,7 +18,7 @@ from evaluation.pilot.w5_external_provider import (
 )
 
 URL = "https://provider.invalid/v1/chat/completions"
-EMB = "https://provider.invalid/v1beta/models/embed:batchEmbedContents"
+EMB = "https://provider.invalid/v1beta/models/embedding-one:batchEmbedContents"
 
 
 def plan(**overrides: object) -> ExternalModelPlan:
@@ -87,10 +87,12 @@ def model(tmp_path: Path, recorder: Recorder, **overrides: object) -> ExternalMe
     async def sleeper(delay: float) -> None:
         sleeps.append(delay)
 
-    instance = ExternalMeteredModel(plan(**overrides), client, tmp_path / "ledger.jsonl", "secret-key")
+    instance = ExternalMeteredModel(
+        plan(**overrides), client, tmp_path / "ledger.jsonl", "chat-key", embedding_credential="embed-key"
+    )
     _OPEN.append(instance)
     instance.sleeper = sleeper
-    instance.sleeps = sleeps  # type: ignore[attr-defined]
+    instance.sleeps = sleeps
     return instance
 
 
@@ -108,7 +110,7 @@ def _isolated_pacers():
 
 def test_credential_is_required(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="provider_credential_required"):
-        ExternalMeteredModel(plan(), httpx.AsyncClient(), tmp_path / "x.jsonl", "")
+        ExternalMeteredModel(plan(), httpx.AsyncClient(), tmp_path / "x.jsonl", "", embedding_credential="e")
 
 
 def test_chat_settles_exact_reported_usage(tmp_path: Path) -> None:
@@ -122,8 +124,10 @@ def test_chat_settles_exact_reported_usage(tmp_path: Path) -> None:
     # 12 prompt at 0.10/M + 4 completion at 0.20/M
     assert instance.cost == (Decimal(12) * Decimal("0.10") + Decimal(4) * Decimal("0.20")) / 1_000_000
     assert instance.receipt_ids == {"req-1"}
+    settled = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()][-1]
+    assert settled["provider_receipt_sha256"] == external.sha256(b"req-1").hexdigest()[:32]
     headers = recorder.requests[0].headers
-    assert headers["authorization"] == "Bearer secret-key"
+    assert headers["authorization"] == "Bearer chat-key"
     assert "x-goog-api-key" not in headers
     rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
     assert [row["status"] for row in rows] == ["reserved", "response", "settled"]
@@ -145,7 +149,7 @@ def test_embedding_returns_unit_vectors_and_rejects_width(tmp_path: Path) -> Non
     assert body["requests"][0]["content"]["parts"][0]["text"] == "first"
     assert body["requests"][1]["content"]["parts"][0]["text"] == "second"
     assert instance.inputs == 9 and instance.outputs == 0
-    assert request.headers["x-goog-api-key"] == "secret-key"
+    assert request.headers["x-goog-api-key"] == "embed-key"
     assert "authorization" not in request.headers
 
     short = embed_body([0.6, 0.8], v64(1.0))
@@ -210,7 +214,7 @@ def test_truncated_output_is_not_accepted_as_an_answer(tmp_path: Path) -> None:
         "choices": [{"finish_reason": "length", "message": {"content": None}}],
         "usage": {"prompt_tokens": 12, "completion_tokens": 256, "total_tokens": 268},
     }
-    recorder = Recorder([httpx.Response(200, json=truncated)])
+    recorder = Recorder([httpx.Response(200, json=truncated, headers={"x-request-id": "r1"})])
     instance = model(tmp_path, recorder)
     with pytest.raises(ValueError, match="model_output_truncated"):
         asyncio.run(instance.ask("propose", "propose", {}))
@@ -219,7 +223,7 @@ def test_truncated_output_is_not_accepted_as_an_answer(tmp_path: Path) -> None:
 def test_budget_is_refused_before_transmission(tmp_path: Path) -> None:
     import asyncio
 
-    recorder = Recorder([httpx.Response(200, json=chat_body()) for _ in range(2)])
+    recorder = Recorder([httpx.Response(200, json=chat_body(), headers={"x-request-id": f"r{i}"}) for i in range(2)])
     instance = model(
         tmp_path,
         recorder,
@@ -285,7 +289,7 @@ def test_reconciliation_recomputes_from_settled_rows(tmp_path: Path) -> None:
 def test_pacer_enforces_the_signed_minimum_spacing(tmp_path: Path) -> None:
     import asyncio
 
-    recorder = Recorder([httpx.Response(200, json=chat_body()) for _ in range(3)])
+    recorder = Recorder([httpx.Response(200, json=chat_body(), headers={"x-request-id": f"s{i}"}) for i in range(3)])
     instance = model(tmp_path, recorder, min_interval_seconds=Decimal("0.2"))
     started = asyncio.run(_spaced(instance))
     assert started >= 0.35, "two additional posts must wait for the signed interval"
@@ -311,3 +315,116 @@ async def _spaced(instance: ExternalMeteredModel) -> float:
     for _ in range(3):
         await instance.ask("score", "score", {})
     return time.monotonic() - started
+
+
+def test_credentials_must_be_two_distinct_secrets(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="provider_credential_required"):
+        ExternalMeteredModel(plan(), httpx.AsyncClient(), tmp_path / "a.jsonl", "only-one")
+    with pytest.raises(ValueError, match="distinct_provider_credentials_required"):
+        ExternalMeteredModel(plan(), httpx.AsyncClient(), tmp_path / "b.jsonl", "same", embedding_credential="same")
+
+
+def test_endpoints_must_be_canonical_https_and_name_the_model() -> None:
+    with pytest.raises(ValueError, match="https_endpoint_required"):
+        plan(completion_url="http://provider.invalid/v1/chat/completions")
+    with pytest.raises(ValueError, match="canonical_endpoint_required"):
+        plan(completion_url="https://provider.invalid/v1/chat/completions?key=leak")
+    with pytest.raises(ValueError, match="embedding_url_model_mismatch"):
+        plan(embedding_url="https://provider.invalid/v1beta/models/other:batchEmbedContents")
+
+
+def test_provider_substitution_metadata_is_refused(tmp_path: Path) -> None:
+    import asyncio
+
+    recorder = Recorder(
+        [
+            httpx.Response(
+                200,
+                json=chat_body(),
+                headers={"x-request-id": "r1", "x-coarena-substituted-from": "other-model"},
+            )
+        ]
+    )
+    instance = model(tmp_path, recorder)
+    with pytest.raises(ValueError, match="model_substituted_by_provider"):
+        asyncio.run(instance.ask("score", "score", {}))
+
+
+def test_chat_answer_without_a_receipt_is_refused(tmp_path: Path) -> None:
+    import asyncio
+
+    recorder = Recorder([httpx.Response(200, json=chat_body()) for _ in range(3)])
+    instance = model(tmp_path, recorder)
+    with pytest.raises(ValueError, match="provider_receipt_mismatch"):
+        asyncio.run(instance.ask("score", "score", {}))
+
+
+def test_each_physical_attempt_is_charged_to_the_budget(tmp_path: Path) -> None:
+    import asyncio
+
+    recorder = Recorder(
+        [
+            httpx.Response(429, headers={"retry-after": "1"}, json={"error": "slow"}),
+            httpx.Response(200, json=chat_body(), headers={"x-request-id": "r1"}),
+        ]
+    )
+    instance = model(
+        tmp_path,
+        recorder,
+        budget=ExternalProviderBudget(calls=1, input_tokens=4096, output_tokens=512, cost_usd=Decimal("1")),
+    )
+    with pytest.raises(ValueError, match="external_provider_budget_exceeded"):
+        asyncio.run(instance.ask("score", "score", {}))
+    assert len(recorder.requests) == 1
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert sum(1 for row in rows if row["status"] == "reserved") == 1
+
+
+def test_retry_after_rejects_hostile_values() -> None:
+    request = httpx.Request("POST", URL)
+    nan = httpx.Response(429, headers={"retry-after": "nan"}, request=request)
+    assert external._retry_after(nan, b"{}") == external._MAX_RETRY_AFTER_SECONDS
+    negative = httpx.Response(429, headers={"retry-after": "-30"}, request=request)
+    assert external._retry_after(negative, b"{}") == external._MAX_RETRY_AFTER_SECONDS
+    future = httpx.Response(429, headers={"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, request=request)
+    assert external._retry_after(future, b"{}") == 0.0
+
+
+def test_reconciliation_separates_engine_evidence_and_refuses_broken_journals(tmp_path: Path) -> None:
+    import asyncio
+
+    recorder = Recorder([httpx.Response(200, json=chat_body(), headers={"x-request-id": "r1"})])
+    instance = model(tmp_path, recorder)
+    asyncio.run(instance.ask("score", "score", {}))
+    with (tmp_path / "ledger.jsonl").open("a") as handle:
+        handle.write(json.dumps({"operation": "freeform_admit", "slot": 1}) + "\n")
+    summary = reconcile_ledger([tmp_path / "ledger.jsonl"])
+    assert summary["engine_evidence_rows"] == 1 and summary["physical_posts"] == 1
+
+    orphan = tmp_path / "orphan.jsonl"
+    orphan.write_text(
+        json.dumps(
+            dict(
+                attempt=1,
+                operation="score",
+                status="settled",
+                input_tokens=1,
+                output_tokens=1,
+                cost_usd="0",
+                provider_receipt_sha256="x",
+            )
+        )
+        + "\n"
+    )
+    with pytest.raises(ValueError, match="settlement_without_reservation_in_ledger"):
+        reconcile_ledger([orphan])
+
+
+def test_oversized_prompt_is_refused_before_transmission(tmp_path: Path) -> None:
+    import asyncio
+
+    recorder = Recorder([])
+    instance = model(tmp_path, recorder, max_input_tokens_per_attempt=256)
+    with pytest.raises(ValueError, match="provider_request_exceeds_input_cap"):
+        asyncio.run(instance.ask("score", "score", {"passage": "x" * 400}))
+    assert not recorder.requests
