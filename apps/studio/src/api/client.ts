@@ -47,9 +47,29 @@ export function setTokenSource(source: TokenSource): void {
   tokenFor = source;
 }
 
+/**
+ * The current token for a kind, or null when signed out. Exposed (rather than
+ * reading the source elsewhere) so the streaming call, which reads a body
+ * `request` cannot, sends the same token `request` would.
+ */
+export function getToken(kind: Exclude<TokenKind, "none">): string | null {
+  return tokenFor(kind);
+}
+
 /** Called by the auth provider: what to do when a signed-in request answers 401. */
 export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
+}
+
+export function notifyIfUnauthorized(
+  response: Response,
+  auth: TokenKind,
+): void {
+  const invalidToken =
+    response.status === 422 &&
+    response.headers.get("WWW-Authenticate") === "Bearer";
+  if (auth !== "none" && (response.status === 401 || invalidToken))
+    onUnauthorized();
 }
 
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -73,7 +93,8 @@ function combinedSignal(timeoutMs: number, outer?: AbortSignal): AbortSignal {
   return outer ? AbortSignal.any([outer, timeout]) : timeout;
 }
 
-function errorFrom(status: number, payload: unknown): ApiError {
+/** Normalise the three error shapes (see the file header) into an `ApiError`. */
+export function errorFrom(status: number, payload: unknown): ApiError {
   const detail = (payload as { detail?: unknown } | null)?.detail;
   if (detail && typeof detail === "object" && "code" in detail) {
     const { code, detail: inner } = detail as {
@@ -134,14 +155,20 @@ export async function request<T>(
     body = new URLSearchParams(form);
   }
 
+  const requestSignal = combinedSignal(timeoutMs, signal);
   let response: Response;
+  let payload: unknown;
   try {
     response = await fetch(path, {
       method,
       headers,
       body,
-      signal: combinedSignal(timeoutMs, signal),
+      signal: requestSignal,
     });
+    if (!response.ok) notifyIfUnauthorized(response, auth);
+    payload =
+      response.status === 204 ? null : await response.json().catch(() => null);
+    requestSignal.throwIfAborted();
   } catch (error) {
     if (signal?.aborted) {
       throw error; // the caller cancelled (e.g. a query unmounted): not a failure to report
@@ -153,18 +180,8 @@ export async function request<T>(
     throw new ApiError(0, timedOut ? "timeout" : "network", null);
   }
 
-  const payload: unknown =
-    response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
-    const error = errorFrom(response.status, payload);
-    // The auth dependency also issues a Bearer challenge with 422 for a malformed token.
-    const invalidToken =
-      response.status === 422 &&
-      response.headers.get("WWW-Authenticate") === "Bearer";
-    if (auth !== "none" && (response.status === 401 || invalidToken)) {
-      onUnauthorized();
-    }
-    throw error;
+    throw errorFrom(response.status, payload);
   }
   return payload as T;
 }

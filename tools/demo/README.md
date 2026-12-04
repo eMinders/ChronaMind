@@ -13,7 +13,9 @@ One-command local stack for running the FastAPI + LangGraph app together with th
    cd core/memory-engine && uv sync --locked --extra host
    ```
 3. **Docker** (running daemon; starts the isolated `engine-db` and `app-db` `pgvector` containers).
-4. **LLM provider credentials** in `.env.development`, `.env`, or your shell environment (for example `OPENROUTER_API_KEY` + `DEFAULT_PROVIDER=openrouter`, or `OPENAI_API_KEY`) so chat turns and the semantic slot classifier can call a model.
+4. For a custom chat gateway, set `DEFAULT_PROVIDER` and `DEFAULT_LLM_MODEL` in `tools/demo/.env.demo`. Use `OPENAI_BASE_URL` (including `/v1`) with `OPENAI_API_KEY`, or `ANTHROPIC_BASE_URL` (the gateway root) with `ANTHROPIC_API_KEY`. Set `LLM_STREAMING=false` for a gateway that returns complete replies only. For Docker Compose, place the same settings in `.env.development` or the selected environment file.
+
+   **LLM provider credentials** in `.env.development`, `.env`, or your shell environment (for example `OPENROUTER_API_KEY` + `DEFAULT_PROVIDER=openrouter`, or `OPENAI_API_KEY`) so chat turns and the semantic slot classifier can call a model.
 
 ## Commands
 

@@ -16,6 +16,7 @@
  * **Chat.** The scripted demo messages get scripted replies ("Where do I live?" answers from the step in force after the
  * move, so it names Paris once the Paris message has landed; on Layla's account it answers from her seeded memory, and
  * a city message there does not acknowledge a move that did not happen); anything else gets the `MOCK_REPLY` fallback.
+ * `/chatbot/chat/stream` streams the new reply word by word. `/chatbot/chat` returns the session's complete history.
  * Every message is recorded as an episode with the instant it landed, like the engine's `ingest_episode`: an account's
  * conversation record is its actual turns (Layla's seeded record is extended, not replaced), and Time Travel filters it
  * by the asked instant.
@@ -242,6 +243,37 @@ function notFound() {
   return json({ detail: { code: "not_found" } }, 404);
 }
 
+/**
+ * The reply as server-sent events, the same frames the app's `streamChat`
+ * reads from the real route: word-sized `data:` chunks while the reply is
+ * "generated", then the empty done-chunk. The small gap between chunks is what
+ * makes the mock demo show the reply growing instead of appearing at once.
+ */
+function sseReply(text: string): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const chunk of text.match(/\S+\s*/g) ?? []) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ content: chunk, done: false })}\n\n`,
+          ),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      controller.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({ content: "", done: true })}\n\n`,
+        ),
+      );
+      controller.close();
+    },
+  });
+  return new HttpResponse(stream, {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
 /** The signed-in account (user token), or `null` for a missing or foreign token. */
 function signedIn(request: Request): { state: MockState; acc: Account } | null {
   const token = bearer(request, USER_TOKEN);
@@ -264,6 +296,40 @@ function changesBetween(acc: Account, start: number, end: number) {
     end: new Date(end).toISOString(),
     changes: moved ? fixtures.changesBerlinParis.changes : [],
   };
+}
+
+function chatHistory(turns: StoredTurn[]) {
+  return json({
+    messages: turns.map(({ role, content }) => ({ role, content })),
+  });
+}
+
+async function answerChat(request: Request, streaming: boolean) {
+  const session = bearer(request, SESSION_TOKEN);
+  if (!session) return unauthorized();
+  const { messages } = (await request.json()) as { messages: ChatMessage[] };
+  const text = messages.at(-1)?.content ?? "";
+  const state = load();
+  const acc = account(state, emailOf(session, SESSION_TOKEN));
+  const before = stepAt(acc, Date.now());
+  if (before === "empty" && /Berlin|برلين/i.test(text)) moveTo(acc, "berlin");
+  if (
+    (before === "empty" || before === "berlin") &&
+    /Paris|باريس/i.test(text)
+  ) {
+    moveTo(acc, "paris");
+  }
+  const now = Date.now();
+  // Both turns are recorded when the request lands, before the first token
+  // streams out, exactly like the engine's episode write after a reply.
+  const reply = replyFor(text, before, stepAt(acc, now));
+  acc.sessions[session] = [
+    ...(acc.sessions[session] ?? []),
+    { role: "user", content: text, at: now },
+    { role: "assistant", content: reply, at: now },
+  ] satisfies StoredTurn[];
+  save(state);
+  return streaming ? sseReply(reply) : chatHistory(acc.sessions[session]);
 }
 
 const MEMORY = "/api/v1/memory";
@@ -317,44 +383,15 @@ export const handlers = [
     if (!session) return unauthorized();
     const acc = account(load(), emailOf(session, SESSION_TOKEN));
     // the send time is mock-internal; the API message is role and content only
-    const history = acc.sessions[session] ?? [];
-    return json({
-      messages: history.map((turn) => ({
-        role: turn.role,
-        content: turn.content,
-      })),
-    });
+    return chatHistory(acc.sessions[session] ?? []);
   }),
 
-  http.post("/api/v1/chatbot/chat", async ({ request }) => {
-    const session = bearer(request, SESSION_TOKEN);
-    if (!session) return unauthorized();
-    const { messages } = (await request.json()) as { messages: ChatMessage[] };
-    const text = messages.at(-1)?.content ?? "";
-    const state = load();
-    const acc = account(state, emailOf(session, SESSION_TOKEN));
-    const before = stepAt(acc, Date.now());
-    if (before === "empty" && /Berlin|برلين/i.test(text)) moveTo(acc, "berlin");
-    if (
-      (before === "empty" || before === "berlin") &&
-      /Paris|باريس/i.test(text)
-    ) {
-      moveTo(acc, "paris");
-    }
-    const now = Date.now();
-    const history = [
-      ...(acc.sessions[session] ?? []),
-      { role: "user", content: text, at: now },
-      {
-        role: "assistant",
-        content: replyFor(text, before, stepAt(acc, now)),
-        at: now,
-      },
-    ] satisfies StoredTurn[];
-    acc.sessions[session] = history;
-    save(state);
-    return json({ messages: history });
-  }),
+  http.post("/api/v1/chatbot/chat", ({ request }) =>
+    answerChat(request, false),
+  ),
+  http.post("/api/v1/chatbot/chat/stream", ({ request }) =>
+    answerChat(request, true),
+  ),
 
   http.get(`${MEMORY}/`, ({ request }) => {
     const user = signedIn(request);
