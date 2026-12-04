@@ -14,8 +14,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
-#: Statuses worth retrying. A 4xx that is not here is a durable refusal: retrying it wastes budget and can double-bill.
-RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+from custom_memory_engine.semantic.contracts import RETRYABLE_STATUS
 
 
 class ModelError(RuntimeError):

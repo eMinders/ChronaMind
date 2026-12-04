@@ -29,6 +29,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
+RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+
 type AssertionMode = Literal["asserted", "hedged", "hypothetical", "planned", "quoted", "third_party", "joking"]
 type Cardinality = Literal["single", "multi", "event"]
 type UmFacet = Literal["preference", "goal", "constraint", "context", "decision_pattern", "meta_preference"]

@@ -16,11 +16,11 @@ from custom_memory_engine.deletion.closure import current_deletion_epoch, requir
 from custom_memory_engine.deletion.markers import RestoreNotReconciled, TurnErased, turn_is_erased
 from custom_memory_engine.engine.index_maintenance import JOB_KIND, logical_index, perform_inline, reindex_concurrently
 from custom_memory_engine.engine.ingest import TurnInput
-from custom_memory_engine.integrations.wire import RETRYABLE_STATUS
 from custom_memory_engine.queue.contracts import Job
 from custom_memory_engine.security.scoping import tenant_scope
 from custom_memory_engine.semantic import judgements
 from custom_memory_engine.semantic.contracts import (
+    RETRYABLE_STATUS,
     Embedder,
     ExtractionRequest,
     ExtractionResult,
