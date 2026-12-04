@@ -25,6 +25,18 @@ def test_each_capability_gets_the_model_selected_for_it() -> None:
     assert settings.embedder is None  # no asset named: lexical-only, said rather than guessed
 
 
+@pytest.mark.parametrize("version", [None, "extract-v4"])
+def test_the_selected_extractor_prompt_is_part_of_its_version(version: str | None) -> None:
+    environment = BASE if version is None else {**BASE, "CME_EXTRACTOR_PROMPT_VERSION": version}
+    extractor = settings_from_environment(environment).extractor
+    assert extractor.version == f"extract-model/{version or 'extract-v3'}"  # type: ignore[attr-defined]
+
+
+def test_an_unknown_extractor_prompt_refuses_to_start() -> None:
+    with pytest.raises(ValueError, match="^unknown_extraction_prompt_version$"):
+        settings_from_environment({**BASE, "CME_EXTRACTOR_PROMPT_VERSION": "unknown"})
+
+
 def test_unset_adjudicator_models_fall_back_in_order() -> None:
     settings = settings_from_environment(BASE)
     assert settings.adjudicator.client.model == "extract-model"  # type: ignore[union-attr]

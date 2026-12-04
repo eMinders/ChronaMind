@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -15,6 +16,7 @@ from custom_memory_engine.deletion.closure import current_deletion_epoch, requir
 from custom_memory_engine.deletion.markers import RestoreNotReconciled, TurnErased, turn_is_erased
 from custom_memory_engine.engine.index_maintenance import JOB_KIND, logical_index, perform_inline, reindex_concurrently
 from custom_memory_engine.engine.ingest import TurnInput
+from custom_memory_engine.integrations.wire import RETRYABLE_STATUS
 from custom_memory_engine.queue.contracts import Job
 from custom_memory_engine.security.scoping import tenant_scope
 from custom_memory_engine.semantic import judgements
@@ -27,7 +29,7 @@ from custom_memory_engine.semantic.contracts import (
 )
 from custom_memory_engine.semantic.entities import EntityAdjudicator
 from custom_memory_engine.semantic.ingestor import apply_extraction
-from custom_memory_engine.semantic.slow_lane import claim_one, complete_one, recover_stale
+from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, complete_one, recover_stale
 
 logger = structlog.get_logger(__name__)
 
@@ -139,6 +141,15 @@ async def _fail(
     return f"{result.status}:{job.id}"
 
 
+def _model_failure(code: int | str) -> JobFailure:
+    """Only known diagnostic codes can reach queue logs, even for an injected extractor."""
+    if isinstance(code, str) and (match := re.fullmatch(r"model_http_([45][0-9]{2})", code)):
+        return JobFailure(code, terminal=int(match[1]) not in RETRYABLE_STATUS)
+    if code in ("model_output_not_json", "model_output_not_an_object", "model_output_missing_claims"):
+        return JobFailure(str(code))
+    return JobFailure("extraction_model_error")
+
+
 async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings) -> str:
     """``semantic_extraction``: read the turn, call every model with no transaction open, then write."""
     if job.turn_id is None:
@@ -149,6 +160,9 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
         extraction: ExtractionResult = await settings.extractor.extract(
             ExtractionRequest(text=turn.content, occurred_at=turn.occurred_at.isoformat(), scope_path=scope)
         )
+
+        if "model_error" in extraction.diagnostics:
+            raise _model_failure(extraction.diagnostics["model_error"])
 
         async def dry_run(
             embedder: Embedder | None, relations: RelationAdjudicator | None, entities: EntityAdjudicator | None
@@ -320,7 +334,10 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
         role=required("CME_RUNTIME_ROLE"),
         users=users,
         schema=environment.get("CME_SCHEMA", "cme_engine"),
-        extractor=OpenAiCompatibleExtractor(client(extractor_model)),  # type: ignore[arg-type]
+        extractor=OpenAiCompatibleExtractor(
+            client(extractor_model),  # type: ignore[arg-type]
+            prompt_version=environment.get("CME_EXTRACTOR_PROMPT_VERSION", "extract-v3"),
+        ),
         embedder=OnnxEmbedder(assets) if assets is not None else None,
         adjudicator=OpenAiCompatibleAdjudicator(client(adjudicator_model)) if adjudicating else None,  # type: ignore[arg-type]
         entity_adjudicator=(

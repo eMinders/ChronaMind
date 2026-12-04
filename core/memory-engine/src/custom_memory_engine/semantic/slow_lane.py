@@ -54,6 +54,15 @@ RETRYABLE_PG_SQLSTATES = frozenset({"40001", "40P01"})
 type ResultWriter = Callable[[AsyncConnection, Job, ClockTick], Awaitable[None]]
 
 
+class JobFailure(Exception):
+    """A worker-classified failure with a content-free code and explicit retry disposition."""
+
+    def __init__(self, code: str, *, terminal: bool = False) -> None:
+        super().__init__(code)
+        self.code = code
+        self.terminal = terminal
+
+
 class _LeaseLost(Exception):
     """Control-flow signal raised inside Transaction B when the job's lease was already reclaimed or completed."""
 
@@ -234,7 +243,7 @@ async def _record_failure(
         return await _discard_stale(
             connection, user_id, table, job, role, schema_name, "job_discarded_erased_turn", {}
         )
-    terminal = job.attempts >= MAX_ATTEMPTS
+    terminal = job.attempts >= MAX_ATTEMPTS or (isinstance(error, JobFailure) and error.terminal)
     status = "dead_letter" if terminal else "queued"
     delay = timedelta(0) if terminal else timedelta(seconds=min(300, 2**job.attempts))
     try:
@@ -268,14 +277,13 @@ async def _record_failure(
         attempts=job.attempts,
         terminal=terminal,
         error_type=type(error).__name__,
-        # a static code (our own errors carry one); never a message or an argument
-        error_code=str(error)[:64] if type(error).__name__.endswith(("Error", "Violation")) else None,
+        error_code=error.code if isinstance(error, JobFailure) else None,
     )
     return WorkerResult(
         status="dead_letter" if terminal else "idle",
         job_id=job.id,
         attempts=job.attempts,
-        reason="job_failed" if not terminal else "attempts_exhausted",
+        reason=error.code if isinstance(error, JobFailure) else ("attempts_exhausted" if terminal else "job_failed"),
     )
 
 
@@ -447,6 +455,7 @@ def enqueue_slow_lane(
 
 
 __all__ = [
+    "JobFailure",
     "LEASE",
     "RETRYABLE_PG_SQLSTATES",
     "ResultWriter",
