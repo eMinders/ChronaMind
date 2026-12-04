@@ -39,6 +39,7 @@ class RetryableModelFailure(Exception):
     code: str
     retry_after_seconds: int
 
+
 type AssertionMode = Literal["asserted", "hedged", "hypothetical", "planned", "quoted", "third_party", "joking"]
 type Cardinality = Literal["single", "multi", "event"]
 type UmFacet = Literal["preference", "goal", "constraint", "context", "decision_pattern", "meta_preference"]
