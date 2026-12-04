@@ -103,7 +103,7 @@ gate prints a warning and a step-summary notice naming the workflow, and the rev
 pull request including the one that changes the workflow.
 
 **Cost.** Each run is billed to the subscription behind `CLAUDE_CODE_OAUTH_TOKEN` and consumes GitHub Actions
-minutes. Three things bound it, none of them a model downgrade:
+minutes. The workflow provides four cost controls:
 
 - **A push that changes no tree is not reviewed.** The gate step compares the pushed commit with the head the last review
   recorded in its summary, and skips before the action mints a token. It does not filter by path: a change to `PLAN/V2/`,
@@ -114,6 +114,11 @@ minutes. Three things bound it, none of them a model downgrade:
   comment used to re-enter the same concurrency group and cancel the run that had just posted it.
 - **The model is a repository variable**, `CLAUDE_REVIEW_MODEL` (default `claude-sonnet-5-5`; `claude-opus-5-5` buys
   depth at a materially higher cost per review).
+- **To pause automatic reviews until quota resets**, set the Actions repository variable `CLAUDE_REVIEW_PAUSED_UNTIL`
+  to the UTC reset time, for example `2026-12-05T17:00:00Z`. During the pause, an otherwise eligible run records the
+  reason and expiry in its job summary. The next eligible event at or after expiry runs normally. Clearing the variable
+  resumes reviews early. An invalid timestamp produces a warning and the review proceeds. Maintainers can still request
+  an on-demand review with `@claude review`.
 
 The run log's last line reports `num_turns` and `total_cost_usd` for every review, so the per-PR cost is measured rather
 than guessed — and those are API-equivalent figures for a subscription, not a quota or a bill.
