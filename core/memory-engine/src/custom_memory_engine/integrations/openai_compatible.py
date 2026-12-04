@@ -280,6 +280,17 @@ def _extraction_system(prompt_version: str) -> str:
         return EXTRACTION_SYSTEM
     if prompt_version in ("extract-v4", "extract-v4-anchored"):
         return EXTRACTION_SYSTEM_V4
+    if prompt_version == "extract-v5":
+        return EXTRACTION_SYSTEM_V4 + """
+Before serializing a personal preference, distinguish the evidence for its value from the time of the evidence.
+If this TURN sets an ongoing default effective now, the engine attaches the turn instant. Set temporal=null for this
+claim unless the quote itself contains a literal calendar timestamp. Keep words such as 'effective immediately' in
+its exact quote. Never compute a date for this current-default field from the header or infer a retroactive start.
+Do not apply that rule to a scheduled future change, an undecided choice or a one-off request. None establishes a
+new effective default now. When a qualification limits who or what the standing choice applies to, include it in
+the same exact quote, even if it follows the value. If the only supported claim would lose a material qualification,
+abstain. Check the subject, scope and time in the original language before emitting the JSON.
+"""
     raise ValueError("unknown_extraction_prompt_version")
 
 
