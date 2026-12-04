@@ -30,7 +30,9 @@ def report(paths: list[Path]) -> str:
     ]
     missing = sorted(expected - cells.keys())
     failures = [
-        (key, r.get("failure", "undefined UM4")) for key, r in cells.items() if "failure" in r or not r["um4"][1]
+        (key, r.get("failure", "undefined exposure"))
+        for key, r in cells.items()
+        if "failure" in r or not r["um4"][1] or not r["personalized"][0]
     ]
     if missing or failures:
         return "\n".join([*out, "Overall rule inconclusive.", f"Missing: {missing}. Failed or undefined: {failures}."])
@@ -54,11 +56,15 @@ def report(paths: list[Path]) -> str:
     exposure_patterns = set()
     for seed, user, noise in product(SEEDS, USERS, NOISE):
         triplet = [cells[seed, user, noise, policy] for policy in POLICIES]
-        assert len({r["condition_sha256"] for r in triplet}) == 1
-        assert len({tuple(r["observation_turns"]) for r in triplet}) == 1
+        if (
+            len({r["condition_sha256"] for r in triplet}) != 1
+            or len({tuple(r["observation_turns"]) for r in triplet}) != 1
+        ):
+            raise ValueError("unmatched_public_inputs")
         coverage &= len({r["personalized"][0] for r in triplet}) == 1
         for row in triplet:
-            assert row["scheduled"] == [20, 20, 20] and sum(row["personalized"]) == row["um4"][1]
+            if row["scheduled"] != [20, 20, 20] or sum(row["personalized"]) != row["um4"][1]:
+                raise ValueError("inconsistent_exposure_counts")
             exposure_patterns.add(tuple(row["personalized"]))
             if noise == "change":
                 for phase, pair in row["change_form_phase"].items():
@@ -194,4 +200,6 @@ def report(paths: list[Path]) -> str:
 
 
 if __name__ == "__main__":
-    print(report(list(map(Path, sys.argv[1:]))), end="")
+    rendered = report(list(map(Path, sys.argv[1:])))
+    print(rendered, end="")
+    sys.exit(1 if "Overall rule inconclusive." in rendered else 0)

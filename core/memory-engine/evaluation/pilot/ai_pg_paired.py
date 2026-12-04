@@ -1,13 +1,17 @@
 """Execute one frozen policy batch of the paired W5 study in a disposable database."""
 
 import asyncio
+import fcntl
 import json
+import os
 import random
 import sys
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from itertools import product
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from custom_memory_engine.api.runtime import DbTargets
 from evaluation.harness.config import canonical_json
@@ -48,8 +52,8 @@ def measures(trace: Trace, gold: Gold, schedule: list[int]) -> dict:
             key = "0" if not prior else ("1" if prior[-1] == turn - 1 else "2+")
             phases[key][1] += choice.personalized
             phases[key][0] += choice.personalized and choice.action in gold.stale_options[choice.time]
-        assert sum(v[0] for v in phases.values()) == counts.stale_actions
-        assert sum(v[1] for v in phases.values()) == counts.form_exposures
+        if [sum(v[i] for v in phases.values()) for i in range(2)] != [counts.stale_actions, counts.form_exposures]:
+            raise ValueError("invalid_phase_totals")
     return dict(
         scheduled=[counts.form_scheduled, counts.recommendation_scheduled, counts.support_scheduled],
         personalized=[
@@ -63,11 +67,66 @@ def measures(trace: Trace, gold: Gold, schedule: list[int]) -> dict:
     )
 
 
-async def experiment(batch: str, directory: Path, output: Path) -> bool:
+def planned(batch: str) -> list[dict]:
+    # reports/w5/ai_pg_paired_plan.md, frozen in 00af1b5.
+    return [dict(seed=s, user=u, noise=n, policy=p) for s, u, n, p in product(SEEDS, USERS, NOISE, BATCHES[batch])]
+
+
+def store(path: Path, raw: bytes) -> None:
+    """Commit a complete private file once, including its directory entry."""
+    with NamedTemporaryFile(dir=path.parent) as staging:
+        staging.write(raw)
+        staging.flush()
+        os.fsync(staging.fileno())
+        os.link(staging.name, path)
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def initialize(batch: str, output: Path) -> Path:
+    if os.path.lexists(output):
+        raise FileExistsError(output)
+    identities = planned(batch)
+    journal = output.with_name(output.name + ".journal")
+    journal.mkdir(mode=0o700)
+    store(journal / "manifest", canonical_json(identities))
+    return journal
+
+
+@contextmanager
+def exclusive(batch: str, journal: Path):
+    with (journal / "manifest").open("rb") as manifest:
+        fcntl.flock(manifest, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if manifest.read() != canonical_json(planned(batch)):
+            raise ValueError("journal_plan_mismatch")
+        yield
+
+
+def cohort_for(seed: int):
+    return generate_u_edition(
+        f"ai-pg-paired-{seed}", seed=seed, n_users=8, salt=bytes(32), observer_allowed_signers_sha256="0" * 64
+    )
+
+
+def prefix(identity: dict) -> str:
+    return "{seed}-{user}-{noise}-{policy}".format(**identity)
+
+
+def save_observation(journal: Path, cell: dict, trace: Trace) -> None:
+    raw = canonical_json(trace.model_dump(mode="json"))
+    envelope = dict(input=cell, trace=raw.decode(), trace_sha256=sha256(raw).hexdigest())
+    store(journal / (prefix(cell) + ".trace"), canonical_json(envelope))
+
+
+async def observe(batch: str, journal: Path) -> None:
     deadline = datetime.now(UTC) + timedelta(minutes=60)
-    records = []
-    sealed = {}
-    with output.open("x", encoding="utf8") as result, TemporaryDirectory(dir=directory) as queues:
+    with exclusive(batch, journal), TemporaryDirectory(dir=journal) as queues:
+        if (journal / "closed").exists():
+            raise ValueError("batch_closed")
+        store(journal / "started", b"")
         async with engine_database() as database, world(database) as (_, engine, schema):
             assert isinstance(engine.resolver, DbTargets)
             role = engine.resolver.runtime.role
@@ -86,13 +145,11 @@ async def experiment(batch: str, directory: Path, output: Path) -> bool:
             )
             for seed in SEEDS:
                 edition = f"ai-pg-paired-{seed}"
-                cohort = generate_u_edition(
-                    edition, seed=seed, n_users=8, salt=bytes(32), observer_allowed_signers_sha256="0" * 64
-                )
-                sealed[seed] = cohort.sealed_bytes
+                cohort = cohort_for(seed)
                 public = PublicUsers.model_validate_json(cohort.public_bytes)
                 cases = [case for case in public.conditions if case.cluster in USERS]
-                assert [(c.cluster, c.noise) for c in cases] == [(u, n) for u in USERS for n in NOISE]
+                if [(c.cluster, c.noise) for c in cases] != list(product(USERS, NOISE)):
+                    raise ValueError("public_roster_mismatch")
                 for source in cases:
                     case, schedule = public_schedule(source, seed)
                     digest = sha256(canonical_json(case.model_dump(mode="json"))).hexdigest()
@@ -106,7 +163,7 @@ async def experiment(batch: str, directory: Path, output: Path) -> bool:
                             observation_turns=schedule,
                         )
                         print(seed, case.cluster, case.noise, policy, file=sys.stderr, flush=True)
-                        trace = None
+                        store(journal / (prefix(record) + ".attempt"), canonical_json(record))
                         try:
                             config = PublisherConfig.model_validate(
                                 dict(
@@ -135,27 +192,100 @@ async def experiment(batch: str, directory: Path, output: Path) -> bool:
                             )
                             trace = observed_trace(case.cluster, case.noise, rows)
                         except Exception as exc:
-                            record["failure"] = type(exc).__name__
-                        records.append((record, trace))
-        labels = {
-            (seed, g.user_id, g.noise): g
-            for seed, data in sealed.items()
-            for g in ULabels.model_validate_json(data).conditions
-        }
-        for record, trace in records:
-            if trace is not None:
+                            store(journal / (prefix(record) + ".failure"), type(exc).__name__.encode())
+                        else:
+                            save_observation(journal, record, trace)
+
+
+def score_observation(journal: Path, cell: dict, gold: Gold) -> dict:
+    base = journal / prefix(cell)
+    attempt = base.with_suffix(".attempt")
+    if not attempt.exists():
+        return dict(failure="missing_unattempted")
+    if attempt.read_bytes() != canonical_json(cell):
+        return dict(failure="input_mismatch")
+    failure = base.with_suffix(".failure")
+    if failure.exists():
+        return dict(failure=failure.read_text())
+    prediction = base.with_suffix(".trace")
+    if not prediction.exists():
+        return dict(failure="missing_interrupted")
+    envelope = json.loads(prediction.read_bytes())
+    if envelope["input"] != cell:
+        return dict(failure="trace_input_mismatch")
+    raw = envelope["trace"].encode()
+    digest = sha256(raw).hexdigest()
+    if envelope["trace_sha256"] != digest:
+        return dict(failure="trace_digest_mismatch")
+    result = dict(trace_sha256=digest)
+    try:
+        trace = Trace.model_validate_json(raw)
+        if trace.arm != "P-10":
+            return dict(result, failure="wrong_arm")
+        scores = measures(trace, gold, cell["observation_turns"])
+        result.update(scores)
+        if not scores["um4"][1] or not scores["personalized"][0]:
+            result["failure"] = "undefined_exposure"
+    except Exception as exc:
+        result["failure"] = type(exc).__name__
+    return result
+
+
+def finalize(batch: str, journal: Path, output: Path) -> bool:
+    with exclusive(batch, journal):
+        if os.path.lexists(output):
+            raise FileExistsError(output)
+        if not (journal / "closed").exists():
+            store(journal / "closed", b"")
+        rows = []
+        success = True
+        for seed in SEEDS:
+            cohort = cohort_for(seed)
+            labels = {(g.user_id, g.noise): g for g in ULabels.model_validate_json(cohort.sealed_bytes).conditions}
+            public = PublicUsers.model_validate_json(cohort.public_bytes)
+            cases = {(c.cluster, c.noise): c for c in public.conditions}
+            for cell in planned(batch):
+                if cell["seed"] != seed:
+                    continue
+                key = cell["user"], cell["noise"]
+                case, schedule = public_schedule(cases[key], seed)
+                cell.update(
+                    condition_sha256=sha256(canonical_json(case.model_dump(mode="json"))).hexdigest(),
+                    observation_turns=schedule,
+                )
                 try:
-                    record.update(
-                        measures(
-                            trace, labels[record["seed"], trace.user_id, trace.noise], record["observation_turns"]
-                        )
-                    )
+                    cell.update(score_observation(journal, cell, labels[key]))
                 except Exception as exc:
-                    record["failure"] = type(exc).__name__
-            print(json.dumps(record, sort_keys=True, separators=(",", ":")), file=result, flush=True)
-    return all("failure" not in record for record, _ in records)
+                    cell["failure"] = type(exc).__name__
+                rows.append(canonical_json(cell))
+                success &= "failure" not in cell
+        store(output, b"".join(rows))
+        return success
+
+
+def main(args: list[str]) -> bool:
+    if len(args) == 2:
+        batch, name = args
+        output = Path(name)
+        journal = initialize(batch, output)
+        try:
+            asyncio.run(observe(batch, journal))
+        finally:
+            complete = finalize(batch, journal, output)
+        return complete
+    phase, batch, name = args
+    output = Path(name)
+    journal = output.with_name(output.name + ".journal")
+    if phase == "init":
+        initialize(batch, output)
+    elif phase == "publish":
+        asyncio.run(observe(batch, journal))
+    elif phase == "finalize":
+        return finalize(batch, journal, output)
+    else:
+        raise ValueError("unknown_phase")
+    return True
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as tmp:
-        sys.exit(0 if asyncio.run(experiment(sys.argv[1], Path(tmp), Path(sys.argv[2]))) else 1)
+    sys.exit(0 if main(sys.argv[1:]) else 1)
