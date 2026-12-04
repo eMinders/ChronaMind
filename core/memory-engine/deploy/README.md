@@ -76,6 +76,7 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_LLM_BASE_URL`, `CME_LLM_API_KEY`, `CME_LLM_PROTOCOL` | worker | the provider (credential from env file only) and wire protocol: Claude on `/v1/messages`, GPT on `/v1/chat/completions` |
 | `CME_EXTRACTOR_PROMPT_VERSION` | worker | defaults to `extract-v3`. Set `extract-v4` for the v4 prompt, `extract-v4-anchored` for that prompt with anchored date decoding, or `extract-v5` for the evaluated effective-now and qualification instructions. The worker records the model and selected version on extracted claims. |
 | `CME_EXTRACTOR_MODEL`, `CME_ADJUDICATOR_MODEL`, `CME_ENTITY_ADJUDICATOR_MODEL` | worker | measured selection per capability (`reports/model_selection/README.md`); entity adjudicator falls back to relation adjudicator when unset |
+| `CME_SELF_PREFERENCE_RECALL` | worker | Set `1` to include current in-scope speaker preferences in the bounded shortlist when relation adjudication is enabled. Default `0` uses the similarity-based shortlist. |
 | `CME_ADJUDICATE` | worker | `0` disables both adjudicators; default on |
 | `CME_WORKER_IDLE_POLL` | worker | seconds between polls when idle (default `5`); also the cadence at which expired leases are returned |
 | `CME_MAINTENANCE_INTERVAL_SECONDS` | maintenance | loop interval in seconds when `run_maintenance.py` runs without `--once` (default `86400`) |

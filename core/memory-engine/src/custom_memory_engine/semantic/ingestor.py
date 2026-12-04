@@ -139,6 +139,7 @@ async def ingest_turn(
     context: Sequence[str] = (),
     language: str | None = None,
     similarity_floor: float | None = None,
+    include_current_self_preferences: bool = False,
 ) -> IngestionReport:
     """Persist ``turn`` immediately, then understand it. The caller owns the transaction and ``app.user_id``.
 
@@ -181,6 +182,7 @@ async def ingest_turn(
         schema_name=schema_name,
         language=language,
         similarity_floor=similarity_floor,
+        include_current_self_preferences=include_current_self_preferences,
     )
 
 
@@ -199,6 +201,7 @@ async def apply_extraction(
     language: str | None = None,
     similarity_floor: float | None = None,
     clock_tick: ClockTick | None = None,
+    include_current_self_preferences: bool = False,
 ) -> IngestionReport:
     """Write one already-computed extraction.
 
@@ -236,6 +239,7 @@ async def apply_extraction(
             schema_name=schema_name,
             language=result.language or language,
             similarity_floor=similarity_floor,
+            include_current_self_preferences=include_current_self_preferences,
         )
         outcomes.append(outcome)
         for stage, count in claim_entities.items():
@@ -273,6 +277,7 @@ async def _ingest_claim(
     schema_name: str,
     language: str | None,
     similarity_floor: float | None,
+    include_current_self_preferences: bool,
 ) -> tuple[ClaimOutcome, dict[str, int]]:
     """One claim, end to end. Every refusal returns a typed outcome, never an exception to interpret.
 
@@ -334,6 +339,19 @@ async def _ingest_claim(
 
     # 5. Embedding, when the deployment has one. Computed before the conflict recall so the recall can use it.
     # 6. Three-stage conflict resolution: recall, adjudicate, decide.
+    preference_recall = (
+        include_current_self_preferences
+        and adjudicator is not None
+        and turn.role == "user"
+        and claim.kind == "claim"
+        and claim.um_facet == "preference"
+        and claim.assertion_mode == "asserted"
+        and claim.single_valued
+        and semantic_slot is not None
+        and claim.subject_mention is None
+        and subject_key == "self"
+        and bounds.end is None
+    )
     neighbours = await conflict.recall_neighbours(
         connection,
         user_id=user_id,
@@ -344,6 +362,7 @@ async def _ingest_claim(
         content=claim.content,
         similarity_floor=similarity_floor,
         schema_name=schema_name,
+        preference_at=(turn.occurred_at, clock_tick.instant) if preference_recall else None,
     )
     proposals = await conflict.adjudicate(claim, neighbours, adjudicator, language=language)
     resolution = conflict.commit_strategy(claim, candidate_authority, proposals, neighbours)
@@ -428,6 +447,16 @@ async def _ingest_claim(
             entity_outcomes,
         )
 
+    # A model-confirmed alias must close exactly the belief it saw. The legacy same-slot lookup cannot find it.
+    alias_target = None
+    if resolution.relation in ("correction", "update", "duplicate"):
+        for neighbour in neighbours:
+            if neighbour.version_id == resolution.existing_id and neighbour.preference_slot not in (
+                None,
+                semantic_slot,
+            ):
+                alias_target = (resolution.relation, neighbour.version_id, turn.occurred_at)
+                break
     applied = await apply_candidate(
         connection,
         candidate,
@@ -437,6 +466,7 @@ async def _ingest_claim(
         embedding=embedding,
         embedding_model=embedder.model if embedder is not None else DEFAULT_EMBEDDING_MODEL,
         decided_by="semantic-ingestor",
+        adjudicated_alias=alias_target,
     )
     if applied.decision.decision != "accept":
         await _persist_claim_provenance_and_mentions(
@@ -446,7 +476,10 @@ async def _ingest_claim(
             version_id=candidate.version_id,
             batch=batch,
         )
-        return ClaimOutcome("rejected", applied.decision.reason_code, version_id=candidate.version_id), entity_outcomes
+        refused: Outcome = (
+            "conflict" if alias_target is not None and applied.decision.decision == "hold" else "rejected"
+        )
+        return ClaimOutcome(refused, applied.decision.reason_code, version_id=candidate.version_id), entity_outcomes
     persisted_version_id = (
         applied.committed.version_id
         if applied.committed is not None
@@ -472,7 +505,9 @@ async def _ingest_claim(
         ClaimOutcome(
             outcome,
             resolution.reason_code,
-            version_id=(applied.committed.version_id if applied.committed is not None else None),
+            version_id=persisted_version_id
+            if alias_target is not None
+            else (applied.committed.version_id if applied.committed is not None else None),
             existing_version_id=applied.existing_version_id,
         ),
         entity_outcomes,

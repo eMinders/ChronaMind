@@ -878,6 +878,7 @@ async def supersede_single(
     schema_name: str = "cme_engine",
     reissued_version_id: str | None = None,
     conflict_id: str | None = None,
+    alias_version_id: str | None = None,
     decided_by: str = "governance-r2",
     clock_tick: ClockTick | None = None,
     replay_time: datetime | None = None,
@@ -934,6 +935,11 @@ async def supersede_single(
 
     ident_mv = sql.Identifier(schema_name, "memory_version")
     ident_mc = sql.Identifier(schema_name, "memory_conflict")
+    target_filter = sql.SQL("COALESCE(semantic_slot, predicate_key) = COALESCE(%s, predicate_key)")
+    target_params = (candidate.semantic_slot,)
+    if alias_version_id is not None:
+        target_filter = sql.SQL("id = %s AND scope_path = %s AND lifecycle = 'asserted' AND um_facet = 'preference'")
+        target_params = (alias_version_id, candidate.scope_path)
     v_new_range = _tstzrange(candidate.valid_from, candidate.valid_until)
     r_open_range = _tstzrange(tick.instant, None)
 
@@ -948,22 +954,24 @@ async def supersede_single(
                     "WHERE user_id = %s AND subject_key = %s AND predicate_key = %s "
                     # the exclusion key's own grouping (`COALESCE(semantic_slot, predicate_key)`, migration 24):
                     # supersession must find exactly the belief the constraint would refuse to overlap
-                    "AND COALESCE(semantic_slot, predicate_key) = COALESCE(%s, predicate_key) "
+                    "AND {target_filter} "
                     "AND single_valued = true AND status = 'active' "
                     "AND recorded_range IS NOT NULL AND upper_inf(recorded_range) "
                     "AND event_range && %s "
                     "ORDER BY lower(event_range) ASC, id ASC "
                     "FOR UPDATE"
-                ).format(mv=ident_mv),
+                ).format(mv=ident_mv, target_filter=target_filter),
                 (
                     candidate.user_id,
                     candidate.subject_key,
                     candidate.predicate_key,
-                    candidate.semantic_slot,
+                    *target_params,
                     v_new_range,
                 ),
             )
             existing_rows = await cursor.fetchall()
+            if not existing_rows and alias_version_id is not None:
+                raise TransactionError("alias_target_unavailable")
 
             if not existing_rows:
                 await _insert_version(

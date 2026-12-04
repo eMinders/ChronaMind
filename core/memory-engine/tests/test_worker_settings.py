@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_memory_engine.worker import settings_from_environment
+from custom_memory_engine.worker import WorkerSettings, settings_from_environment
 
 BASE = {
     "CME_RUNTIME_ROLE": "cme_rt",
@@ -25,7 +25,14 @@ def test_each_capability_gets_the_model_selected_for_it() -> None:
     assert settings.embedder is None  # no asset named: lexical-only, said rather than guessed
 
 
-@pytest.mark.parametrize("version", [None, "extract-v4", "extract-v4-anchored"])
+def test_an_existing_positional_poll_interval_keeps_its_meaning() -> None:
+    extractor = settings_from_environment(BASE).extractor
+    settings = WorkerSettings("role", ("user",), extractor, "schema", None, None, None, 3.0)
+    assert settings.idle_poll == 3.0
+    assert not settings.include_current_self_preferences
+
+
+@pytest.mark.parametrize("version", [None, "extract-v4", "extract-v4-anchored", "extract-v5"])
 def test_the_selected_extractor_prompt_is_part_of_its_version(version: str | None) -> None:
     environment = BASE if version is None else {**BASE, "CME_EXTRACTOR_PROMPT_VERSION": version}
     extractor = settings_from_environment(environment).extractor

@@ -51,6 +51,7 @@ class WorkerSettings:
     entity_adjudicator: EntityAdjudicator | None = None
     #: Seconds between polls when nothing is due. Also the recovery cadence: an idle cycle returns expired leases.
     idle_poll: float = 5.0
+    include_current_self_preferences: bool = False
 
 
 class _Rollback(Exception):  # noqa: N818 - a control-flow signal, not an error
@@ -187,6 +188,7 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
                         adjudicator=relations,
                         entity_adjudicator=entities,
                         schema_name=settings.schema,
+                        include_current_self_preferences=settings.include_current_self_preferences,
                     )
                     raise _Rollback
             except _Rollback:
@@ -220,6 +222,7 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             entity_adjudicator=sheet.replay_entities() if settings.entity_adjudicator is not None else None,
             schema_name=settings.schema,
             clock_tick=tick,
+            include_current_self_preferences=settings.include_current_self_preferences,
         )
 
     result = await complete_one(connection, user_id, job, write, schema_name=settings.schema, role=settings.role)
@@ -343,6 +346,7 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
 
     assets = embedding_assets(dict(environment))
     adjudicating = environment.get("CME_ADJUDICATE", "1").strip() not in {"0", "false", "no"}
+    preference_recall = environment.get("CME_SELF_PREFERENCE_RECALL", "0").strip().lower() in {"1", "true", "yes"}
     return WorkerSettings(
         role=required("CME_RUNTIME_ROLE"),
         users=users,
@@ -356,5 +360,6 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
         entity_adjudicator=(
             OpenAiCompatibleEntityAdjudicator(client(entity_model)) if adjudicating else None  # type: ignore[arg-type]
         ),
+        include_current_self_preferences=preference_recall and adjudicating,
         idle_poll=float(environment.get("CME_WORKER_IDLE_POLL", "5")),
     )
