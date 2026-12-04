@@ -126,3 +126,27 @@ condition. No condition, threshold or denominator is redefined, and the scorer i
    editions in this document are freshly generated with new seeds.
 2. **2026-12-04 — provider rate limit.** The key is limited to 10 requests per minute. A self-service
    request for 300 per minute is `pending` review and is not assumed anywhere in this design.
+3. **2026-12-04 — the P publication is superseded by a multi-credential transport.** The first P
+   launch of this edition published **one** scenario of 384 (`p0000`) before it was stopped; it reached
+   no commitment, and its sealed partition was never read. At the key's 10 requests per minute one
+   scenario costs 19 physical requests (16 chat for the `P` arm, 3 for `X-freeform`, 1 embedding) and
+   the observed wall time was 153 s, so the edition needed 16.3 h against the runner's own 10 h window
+   and could not have closed even with perfect data. The results report carries the measured arithmetic.
+   The Project Owner then supplied four additional credentials for the same provider and model.
+
+   The transport now rotates a fixed, signalled set of chat credentials round-robin **per physical
+   attempt**, keeps one spacing clock per credential (so the 6.2 s minimum applies to each key
+   separately and no key is ever asked for more than its allowance), records only the credential
+   ordinal in the ledger, and refuses a repeated credential or one that also serves the embedding
+   endpoint. The per-key allowance was measured before use: eight consecutive posts on one key
+   succeeded and the ninth returned HTTP 429, while four keys interleaved returned HTTP 200 with
+   distinct `x-request-id` receipts and the pinned model echoed.
+
+   What did **not** change: provider, model, sampling parameters, prompts, the admission procedures,
+   the sample size of 384, the fixture and schedule, the gate arithmetic, and the decision rule.
+   What changed: the number of paced credential calendars, which the frozen provider plan now records
+   as `chat_credential_count = 4`. Because that value is inside the plan digest, the P suite is
+   regenerated as **`own_P_prospective_v4`** in a fresh directory with fresh seeds and a new
+   generation record. Suite U is unaffected: it makes zero provider calls, keeps edition
+   `own_U_prospective_v2` generated under the v3 plan, and was committed and scored under that plan
+   before this change.

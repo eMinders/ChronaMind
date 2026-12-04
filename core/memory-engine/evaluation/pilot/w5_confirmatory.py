@@ -53,7 +53,7 @@ from evaluation.pilot.w5_user_publisher import PublicUsers
 from tests.integration.schema import engine_database
 from tests.integration.test_api_wiring_lifecycle_db import caller, world
 
-EDITION_P = "own_P_prospective_v3"
+EDITION_P = "own_P_prospective_v4"
 EDITION_U = "own_U_prospective_v2"
 P_SCENARIOS = int(os.environ.get("W5_P_SCENARIOS", "120"))
 U_USERS = int(os.environ.get("W5_U_USERS", "24"))
@@ -134,6 +134,23 @@ def root_of(location: str) -> Path:
     return root
 
 
+def chat_credentials() -> tuple[str, ...]:
+    """The signed chat credentials, in a fixed order, read from files by path.
+
+    ``W5_PROVIDER_TOKEN_FILES`` names one file per credential and the plan binds their count, so a
+    launch cannot quietly run with fewer keys (and less throughput) than the edition assumed.
+    ``W5_PROVIDER_TOKEN_FILE`` stays the single-key form every earlier edition used.
+    """
+    listed = [part for part in os.environ.get("W5_PROVIDER_TOKEN_FILES", "").split(os.pathsep) if part]
+    paths = listed or [part for part in [os.environ.get("W5_PROVIDER_TOKEN_FILE", "")] if part]
+    tokens = tuple(Path(path).read_text().strip() for path in paths)
+    if not tokens or not all(tokens):
+        raise ValueError("provider_credential_required")
+    if len(set(tokens)) != len(tokens):
+        raise ValueError("distinct_provider_credentials_required")
+    return tokens
+
+
 def model_plan() -> ExternalModelPlan:
     return ExternalModelPlan(
         completion_url=os.environ["W5_COMPLETION_URL"],
@@ -149,6 +166,7 @@ def model_plan() -> ExternalModelPlan:
         max_input_tokens_per_attempt=2048,
         max_attempts_per_call=4,
         min_interval_seconds=Decimal(os.environ.get("W5_MIN_INTERVAL_SECONDS", "6.2")),
+        chat_credential_count=int(os.environ.get("W5_CHAT_CREDENTIAL_COUNT", "1")),
         proposal_prompt=PROPOSAL_PROMPT,
         freeform_prompt=FREEFORM_PROMPT,
         score_prompt=SCORE_PROMPT,
@@ -268,7 +286,7 @@ async def publish_p(root: Path) -> None:
     cells.mkdir(mode=0o700, exist_ok=True)
     ledgers = root / ("ledgers-" + os.environ.get("W5_TRACE_TAG", "1"))
     ledgers.mkdir(mode=0o700, exist_ok=True)
-    token = Path(os.environ["W5_PROVIDER_TOKEN_FILE"]).read_text().strip()  # noqa: ASYNC240 - one local read
+    tokens = chat_credentials()
     deadline = datetime.now(UTC) + timedelta(hours=long_hours())
     os.environ["W5_OBSERVER_TRACE_DIR"] = str(trace_root(root))
     async with engine_world() as (conninfo, role, schema, _url, methods):
@@ -286,7 +304,7 @@ async def publish_p(root: Path) -> None:
                 write(path, dict(cluster=case.cluster, status="started", started=now()))
                 try:
                     rows = await execute_pattern(
-                        config, conninfo, package, case, ledgers, deadline, None, token, True, trace
+                        config, conninfo, package, case, ledgers, deadline, None, tokens, True, trace
                     )
                     journal(root, "p", dict(cluster=case.cluster, status="predicted", rows=len(rows)))
                     write(

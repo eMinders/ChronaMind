@@ -10,10 +10,11 @@ describes what left the process, not what the caller intended to send.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import math
 import os
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
@@ -58,7 +59,12 @@ class ExternalModelPlan(Record):
     # larger than this means the signed envelope no longer describes the traffic and aborts.
     max_input_tokens_per_attempt: int = Field(ge=256, le=16384)
     max_attempts_per_call: int = Field(ge=1, le=6)
+    # Spacing is enforced per credential, so this is the minimum gap between two request starts
+    # that carry the *same* chat key. ``chat_credential_count`` independent keys therefore bound
+    # this run's aggregate chat rate at ``count`` times the provider's per-key allowance, and
+    # never above it. One key is the default and describes every earlier edition.
     min_interval_seconds: Decimal = Field(gt=0, le=120)
+    chat_credential_count: int = Field(default=1, ge=1, le=8)
     proposal_prompt: str = Field(min_length=1)
     freeform_prompt: str = Field(min_length=1)
     score_prompt: str = Field(min_length=1)
@@ -136,15 +142,28 @@ class _Pacer:
     interval = 0.0
 
 
-_PACERS: dict[str, _Pacer] = {}
+_PACERS: dict[tuple[str, int], _Pacer] = {}
 
 
-def pacer_for(url: str, interval: float) -> _Pacer:
-    pacer = _PACERS.get(url)
+def pacer_for(url: str, interval: float, credential_index: int = 0) -> _Pacer:
+    """One clock per endpoint *and* credential, so rotating keys cannot escape the spacing."""
+    key = (url, credential_index)
+    pacer = _PACERS.get(key)
     if pacer is None:
-        pacer = _PACERS[url] = _Pacer()
+        pacer = _PACERS[key] = _Pacer()
     pacer.interval = max(pacer.interval, interval)
     return pacer
+
+
+_CURSORS: dict[str, Iterator[int]] = {}
+
+
+def _next_credential(url: str, count: int) -> int:
+    """Round-robin across the signed credentials, shared by every client of this endpoint."""
+    cursor = _CURSORS.get(url)
+    if cursor is None:
+        cursor = _CURSORS[url] = itertools.count()
+    return next(cursor) % count
 
 
 def _now() -> str:
@@ -208,20 +227,25 @@ class ExternalMeteredModel:
         plan: ExternalModelPlan,
         client: httpx.AsyncClient,
         log: Path,
-        credential: str,
+        credential: str | Sequence[str],
         *,
         embedding_credential: str | None = None,
         sleeper: object = asyncio.sleep,
     ) -> None:
-        if not credential or not embedding_credential:
+        credentials = (credential,) if isinstance(credential, str) else tuple(credential)
+        if not credentials or not all(credentials) or not embedding_credential:
             # Two distinct secrets. A missing embedding credential must never fall back to the
             # chat secret, which would send one provider's key to the other provider.
             raise ValueError("provider_credential_required")
-        if credential == embedding_credential:
+        if len(set(credentials)) != len(credentials) or embedding_credential in credentials:
+            # Rotation is only meaningful across distinct keys, and one key must never serve both
+            # operations. A repeat would silently move this run's rate onto one provider bucket.
             raise ValueError("distinct_provider_credentials_required")
+        if len(credentials) != plan.chat_credential_count:
+            raise ValueError("chat_credential_count_mismatch")
         self.plan = plan
         self.client = client
-        self.credential = credential
+        self.credentials = credentials
         self.embedding_credential = embedding_credential
         self.log = log.open("xb")
         self.sleeper = sleeper
@@ -231,7 +255,11 @@ class ExternalMeteredModel:
         self.attempts = 0
         self.retries = 0
         self.receipt_ids: set[str] = set()
-        self.chat_pacer = pacer_for(plan.completion_url, float(plan.min_interval_seconds))
+        self.chat_pacers = tuple(
+            pacer_for(plan.completion_url, float(plan.min_interval_seconds), index)
+            for index in range(len(credentials))
+        )
+        self.chat_pacer = self.chat_pacers[0]
         self.embed_pacer = pacer_for(plan.embedding_url, float(plan.min_interval_seconds))
 
     # ---- ledger -------------------------------------------------------------------------
@@ -266,12 +294,12 @@ class ExternalMeteredModel:
         return reserve_in, reserve_out, reserved
 
     # ---- transport ----------------------------------------------------------------------
-    def _request_headers(self, embedding: bool) -> dict[str, str]:
+    def _request_headers(self, embedding: bool, credential_index: int = 0) -> dict[str, str]:
         headers = {"content-type": "application/json", "accept": "application/json"}
         if embedding:
             headers["x-goog-api-key"] = self.embedding_credential
         else:
-            headers["authorization"] = "Bearer " + self.credential
+            headers["authorization"] = "Bearer " + self.credentials[credential_index]
         return headers
 
     async def request(self, operation: str, data: dict) -> dict:
@@ -281,7 +309,6 @@ class ExternalMeteredModel:
         plan = self.plan
         embedding = operation == "embed"
         url = plan.embedding_url if embedding else plan.completion_url
-        pacer = self.embed_pacer if embedding else self.chat_pacer
         delay = 0.0
         failure: str | None = None
         for attempt in range(1, plan.max_attempts_per_call + 1):
@@ -291,6 +318,14 @@ class ExternalMeteredModel:
                 # One byte cannot encode less than one token, so this is a sound upper bound
                 # on the prompt that is about to be billed.
                 raise ValueError("provider_request_exceeds_input_cap")
+            # The credential is chosen per physical attempt, so a rate-limited key is skipped by
+            # the retry instead of being retried into the same wall.
+            if embedding:
+                credential_index = 0
+                pacer = self.embed_pacer
+            else:
+                credential_index = _next_credential(plan.completion_url, len(self.credentials))
+                pacer = self.chat_pacers[credential_index]
             reserved_in, reserved_out, reserved_cost = self._reserve(operation, data)
             self.attempts += 1
             if attempt > 1:
@@ -301,6 +336,7 @@ class ExternalMeteredModel:
                     operation=operation,
                     status="reserved",
                     retry_index=attempt - 1,
+                    credential_index=credential_index,
                     input_tokens=reserved_in,
                     output_tokens=reserved_out,
                     cost_usd=str(self._price(operation, reserved_in, reserved_out)),
@@ -313,7 +349,9 @@ class ExternalMeteredModel:
             sent = _now()
             started = time.monotonic()
             try:
-                response = await self.client.post(url, json=data, headers=self._request_headers(embedding))
+                response = await self.client.post(
+                    url, json=data, headers=self._request_headers(embedding, credential_index)
+                )
             except httpx.HTTPError as error:
                 failure = "provider_transport_error:" + type(error).__name__
                 self.record(dict(attempt=self.attempts, operation=operation, status="transport_error", error=failure))
@@ -328,6 +366,7 @@ class ExternalMeteredModel:
                     attempt=self.attempts,
                     operation=operation,
                     status="response",
+                    credential_index=credential_index,
                     http_status=response.status_code,
                     provider_receipt_sha256=receipt_digest,
                     response_sha256=sha256(body).hexdigest(),
@@ -567,6 +606,7 @@ def reconcile_ledger(paths: Sequence[Path]) -> dict[str, object]:
     cost = Decimal(0)
     ids: set[str] = set()
     operations: dict[str, int] = {}
+    seen: list[dict] = []
     for path in paths:
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
@@ -575,6 +615,7 @@ def reconcile_ledger(paths: Sequence[Path]) -> dict[str, object]:
             if "attempt" not in row or "operation" not in row:
                 engine_rows += 1
                 continue
+            seen.append(row)
             key = (str(path), int(row["attempt"]))
             post = posts.setdefault(
                 key, {"reserved": False, "settled": False, "reserved_cost": Decimal(0), "retried": False}
@@ -609,6 +650,7 @@ def reconcile_ledger(paths: Sequence[Path]) -> dict[str, object]:
         settled_posts=len(posts) - len(unsettled),
         unsettled_posts=len(unsettled),
         retried_posts=sum(1 for post in posts.values() if post["retried"]),
+        credentials_used=len({int(row["credential_index"]) for row in seen if "credential_index" in row}),
         engine_evidence_rows=engine_rows,
         input_tokens=prompt,
         output_tokens=completion,

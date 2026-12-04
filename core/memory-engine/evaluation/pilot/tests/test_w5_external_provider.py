@@ -79,8 +79,17 @@ class Recorder:
         return self.responses.pop(0)
 
 
-def model(tmp_path: Path, recorder: Recorder, **overrides: object) -> ExternalMeteredModel:
-    external._PACERS.clear()
+def model(
+    tmp_path: Path,
+    recorder: Recorder,
+    *,
+    credentials: tuple[str, ...] | None = None,
+    reset_clocks: bool = True,
+    **overrides: object,
+) -> ExternalMeteredModel:
+    if reset_clocks:
+        external._PACERS.clear()
+        external._CURSORS.clear()
     client = httpx.AsyncClient(transport=httpx.MockTransport(recorder), trust_env=False)
     sleeps: list[float] = []
 
@@ -88,7 +97,11 @@ def model(tmp_path: Path, recorder: Recorder, **overrides: object) -> ExternalMe
         sleeps.append(delay)
 
     instance = ExternalMeteredModel(
-        plan(**overrides), client, tmp_path / "ledger.jsonl", "chat-key", embedding_credential="embed-key"
+        plan(**overrides),
+        client,
+        tmp_path / "ledger.jsonl",
+        credentials if credentials is not None else "chat-key",
+        embedding_credential="embed-key",
     )
     _OPEN.append(instance)
     instance.sleeper = sleeper
@@ -108,8 +121,10 @@ def sleeps_for(instance: ExternalMeteredModel) -> list[float]:
 @pytest.fixture(autouse=True)
 def _isolated_pacers():
     external._PACERS.clear()
+    external._CURSORS.clear()
     yield
     external._PACERS.clear()
+    external._CURSORS.clear()
     while _OPEN:
         _OPEN.pop().log.close()
 
@@ -434,3 +449,113 @@ def test_oversized_prompt_is_refused_before_transmission(tmp_path: Path) -> None
     with pytest.raises(ValueError, match="provider_request_exceeds_input_cap"):
         asyncio.run(instance.ask("score", "score", {"passage": "x" * 400}))
     assert not recorder.requests
+
+
+# ---------------------------------------------------------------- credential rotation
+def _answers(count: int) -> Recorder:
+    return Recorder([httpx.Response(200, json=chat_body(), headers={"x-request-id": f"k{i}"}) for i in range(count)])
+
+
+def _bearers(recorder: Recorder) -> list[str]:
+    return [request.headers["authorization"] for request in recorder.requests]
+
+
+def test_chat_credentials_rotate_one_for_one(tmp_path: Path) -> None:
+    import asyncio
+
+    keys = ("key-a", "key-b", "key-c")
+    recorder = _answers(6)
+    instance = model(tmp_path, recorder, credentials=keys, chat_credential_count=3)
+    for _ in range(6):
+        asyncio.run(instance.ask("score", "score", {}))
+    assert _bearers(recorder) == ["Bearer " + key for key in keys * 2]
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert [row["credential_index"] for row in rows if row["status"] == "reserved"] == [0, 1, 2, 0, 1, 2]
+    assert reconcile_ledger([tmp_path / "ledger.jsonl"])["credentials_used"] == 3
+
+
+def test_rotation_is_shared_across_clients_of_one_endpoint(tmp_path: Path) -> None:
+    import asyncio
+
+    # The two arms of one scenario open separate clients. A per-client cursor would start both at
+    # key zero and halve the throughput the plan was sized for, so the cursor is per endpoint.
+    first_recorder = _answers(1)
+    first = model(tmp_path, first_recorder, credentials=("key-a", "key-b"), chat_credential_count=2)
+    asyncio.run(first.ask("score", "score", {}))
+    (tmp_path / "second").mkdir()
+    second_recorder = _answers(1)
+    second = model(
+        tmp_path / "second",
+        second_recorder,
+        credentials=("key-a", "key-b"),
+        chat_credential_count=2,
+        reset_clocks=False,
+    )
+    asyncio.run(second.ask("score", "score", {}))
+    assert _bearers(first_recorder) == ["Bearer key-a"]
+    assert _bearers(second_recorder) == ["Bearer key-b"]
+
+
+def test_repeated_chat_credential_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="distinct_provider_credentials_required"):
+        model(tmp_path, _answers(1), credentials=("same", "same"), chat_credential_count=2)
+
+
+def test_embedding_credential_cannot_also_be_a_chat_credential(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="distinct_provider_credentials_required"):
+        ExternalMeteredModel(
+            plan(chat_credential_count=2),
+            httpx.AsyncClient(),
+            tmp_path / "ledger.jsonl",
+            ("key-a", "embed-key"),
+            embedding_credential="embed-key",
+        )
+
+
+def test_credential_count_must_match_the_signed_plan(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="chat_credential_count_mismatch"):
+        model(tmp_path, _answers(1), credentials=("key-a", "key-b"), chat_credential_count=1)
+    with pytest.raises(ValueError, match="chat_credential_count_mismatch"):
+        model(tmp_path, _answers(1), credentials=("key-a",), chat_credential_count=3)
+
+
+def test_a_rate_limited_key_hands_the_retry_to_another_key(tmp_path: Path) -> None:
+    import asyncio
+
+    recorder = Recorder(
+        [
+            httpx.Response(429, headers={"retry-after": "0"}, json={"error": "slow down"}),
+            httpx.Response(200, json=chat_body(), headers={"x-request-id": "after-rotation"}),
+        ]
+    )
+    instance = model(tmp_path, recorder, credentials=("key-a", "key-b"), chat_credential_count=2)
+    asyncio.run(instance.ask("score", "score", {}))
+    assert _bearers(recorder) == ["Bearer key-a", "Bearer key-b"]
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert [row["credential_index"] for row in rows if row["status"] == "response"] == [0, 1]
+
+
+def test_each_credential_keeps_its_own_spacing_clock(tmp_path: Path) -> None:
+    import asyncio
+    import time
+
+    recorder = _answers(6)
+    instance = model(
+        tmp_path,
+        recorder,
+        credentials=("key-a", "key-b", "key-c"),
+        chat_credential_count=3,
+        min_interval_seconds=Decimal("0.2"),
+    )
+
+    async def burst() -> float:
+        started = time.monotonic()
+        for _ in range(6):
+            await instance.ask("score", "score", {})
+        return time.monotonic() - started
+
+    elapsed = asyncio.run(burst())
+    # Six posts over three clocks of 0.2 s: the second post of each key waits, so the run must cost
+    # about one interval, not five. A single shared clock would take at least 1.0 s here.
+    assert elapsed < 1.0, "rotation did not open independent spacing clocks"
+    assert elapsed >= 0.18, "each credential must still wait for its own signed interval"

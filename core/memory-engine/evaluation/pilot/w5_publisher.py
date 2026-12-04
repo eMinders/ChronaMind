@@ -7,7 +7,7 @@ import asyncio
 import json
 import os
 import ssl
-from collections.abc import Callable, Coroutine, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import (
     AbstractContextManager,
     AsyncExitStack,
@@ -449,6 +449,15 @@ async def execute(
         return rows
 
 
+def _single_token(token: str | Sequence[str]) -> str:
+    """A frozen local model takes exactly one bearer token; rotation is external-provider only."""
+    if isinstance(token, str):
+        return token
+    if len(token) != 1:
+        raise ValueError("single_provider_token_required")
+    return token[0]
+
+
 async def execute_pattern(
     config: PatternConfig,
     database: dict,
@@ -457,7 +466,7 @@ async def execute_pattern(
     directory: Path,
     closes_at: datetime,
     tokenizer: Tokenizer | None,
-    token: str,
+    token: str | Sequence[str],
     tls: ssl.SSLContext | bool,
     trace: _TraceDirectory | None = None,
 ) -> list[list[object]]:
@@ -470,7 +479,7 @@ async def execute_pattern(
         for arm in P_ARMS:
             client = await stack.enter_async_context(
                 httpx.AsyncClient(
-                    headers={} if external else {"Authorization": "Bearer " + token},
+                    headers={} if external else {"Authorization": "Bearer " + _single_token(token)},
                     verify=tls,
                     follow_redirects=False,
                     trust_env=False,
@@ -562,7 +571,7 @@ def pattern_predictions(
     package: str,
     closes_at: datetime,
     tokenizer: Tokenizer | None,
-    token: str,
+    token: str | Sequence[str],
     tls: ssl.SSLContext | bool = True,
     *,
     directory: Path,
