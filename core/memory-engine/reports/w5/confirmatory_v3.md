@@ -257,4 +257,6 @@ re-run at that revision, not at a later one.
 | U prediction grid (committed) | `b92eeff19e49d26d782944209d64de763c75100081aa0aef890543889e08f91c` |
 | P v5 public partition | `01a1e8de248f00ada165afe302b2081cc03057a3006a2c5732343873611cdcb4` |
 | P v5 provider plan | `d28e84cc40ed26bc…` (interval 10 s, four credentials, four attempts) |
-| Retained evidence archive | see `confirmatory_v3_u.json.gz` and `g5_throughput_blocker.json` |
+| Retained evidence: U summary | `reports/w5/confirmatory_v3_u.json.gz` |
+| Retained evidence: P throughput arithmetic | `reports/w5/g5_throughput_blocker.json.gz` |
+| Retained evidence: the 429 ladder that stopped v4 | `reports/w5/g5_credential_refusal_ladder.json.gz` |
