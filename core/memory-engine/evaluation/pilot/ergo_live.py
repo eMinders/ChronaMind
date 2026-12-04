@@ -4,11 +4,13 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import time
 from dataclasses import asdict
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +79,63 @@ def run(key_file: Path, directory: Path, *, paced: bool = False) -> None:
     asyncio.run(publish(key, directory, streams, paced=paced))
 
 
+async def measure_attempt(
+    client: httpx.AsyncClient,
+    key: str,
+    messages: list[dict[str, str]],
+    row: dict[str, Any],
+    *,
+    model: str,
+    max_tokens: int,
+    deadline_seconds: int,
+) -> None:
+    arm, lang, text = row["arm"], row["language"], row["text"]
+    start = time.monotonic()
+    try:
+        async with asyncio.timeout(deadline_seconds):
+            response = await client.post(
+                URL,
+                headers={"Authorization": f"Bearer {key}"},
+                json={"model": model, "messages": messages, "max_tokens": max_tokens},
+            )
+        row["http"] = response.status_code
+        retry_after = response.headers.get("Retry-After", "")
+        if retry_after.isascii() and retry_after.isdecimal():
+            row["retry_after_s"] = int(retry_after)
+        elif retry_after:
+            try:
+                deadline = parsedate_to_datetime(retry_after).timestamp()
+                row["retry_after_s"] = max(0, math.ceil(deadline - time.time()))
+            except (ValueError, OverflowError, TypeError):
+                pass
+        if response.status_code != 200:
+            raise ModelError(f"http_{response.status_code}")
+        if key.encode() in response.content or re.search(rb"coa_[a-zA-Z0-9]{16,}", response.content):
+            raise ModelError("unsafe_response")
+        body = response.json()
+        identity = body.get("model")
+        row["returned_model"] = (
+            identity if isinstance(identity, str) and re.fullmatch(r"[\w./:-]{1,100}", identity) else None
+        )
+        if identity != model:
+            raise ModelError("model_unverified")
+        choice = body["choices"][0]
+        row["finish"] = "stop" if choice.get("finish_reason") == "stop" else "incomplete"
+        usage = body.get("usage") or {}
+        for field in ("prompt_tokens", "completion_tokens"):
+            row[field] = usage.get(field) if type(usage.get(field)) is int else None
+        if row["finish"] != "stop":
+            raise ModelError("incomplete")
+        document = parse_json_text(choice["message"]["content"])
+        parsed = parse_extraction(document, version=f"{model}/{arm}", fallback_language=lang, source=text)
+        row.update(reason="ok", document=document, accepted=[asdict(c) for c in parsed.claims])
+    except ModelError as exc:
+        row["reason"] = exc.code
+    except Exception as exc:
+        row["reason"] = type(exc).__name__
+    row["elapsed_seconds"] = round(time.monotonic() - start, 4)
+
+
 async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, str, str]]], *, paced: bool) -> None:
     limit = asyncio.Semaphore(1 if paced else 2)
     next_dispatch = 0.0
@@ -111,53 +170,12 @@ async def publish(key: str, directory: Path, streams: dict[str, list[tuple[int, 
                         if paced:
                             await asyncio.sleep(max(0, next_dispatch - time.monotonic()))
                         persist(path, row)
-                        start = time.monotonic()
-                        try:
-                            async with asyncio.timeout(60):
-                                response = await client.post(
-                                    URL,
-                                    headers={"Authorization": f"Bearer {key}"},
-                                    json={"model": MODEL, "messages": messages, "max_tokens": 2048},
-                                )
-                            row["http"] = response.status_code
-                            retry_after = response.headers.get("Retry-After", "")
-                            if paced and retry_after.isascii() and retry_after.isdecimal():
-                                row["retry_after_s"] = int(retry_after)
-                                stopped = row["retry_after_s"] > 300
-                            if response.status_code != 200:
-                                raise ModelError(f"http_{response.status_code}")
-                            if key.encode() in response.content or re.search(
-                                rb"coa_[a-zA-Z0-9]{16,}", response.content
-                            ):
-                                raise ModelError("unsafe_response")
-                            body = response.json()
-                            identity = body.get("model")
-                            row["returned_model"] = (
-                                identity
-                                if isinstance(identity, str) and re.fullmatch(r"[\w./:-]{1,100}", identity)
-                                else None
-                            )
-                            if identity != MODEL:
-                                raise ModelError("model_unverified")
-                            choice = body["choices"][0]
-                            row["finish"] = "stop" if choice.get("finish_reason") == "stop" else "incomplete"
-                            usage = body.get("usage") or {}
-                            for field in ("prompt_tokens", "completion_tokens"):
-                                row[field] = usage.get(field) if type(usage.get(field)) is int else None
-                            if row["finish"] != "stop":
-                                raise ModelError("incomplete")
-                            document = parse_json_text(choice["message"]["content"])
-                            parsed = parse_extraction(
-                                document, version=f"{MODEL}/{arm}", fallback_language=lang, source=text
-                            )
-                            row.update(reason="ok", document=document, accepted=[asdict(c) for c in parsed.claims])
-                        except ModelError as exc:
-                            row["reason"] = exc.code
-                        except Exception as exc:
-                            row["reason"] = type(exc).__name__
+                        await measure_attempt(
+                            client, key, messages, row, model=MODEL, max_tokens=2048, deadline_seconds=60
+                        )
                         if paced:
+                            stopped = row.get("retry_after_s", 0) > 300
                             next_dispatch = time.monotonic() + max(31, row.get("retry_after_s", 0))
-                        row["elapsed_seconds"] = round(time.monotonic() - start, 4)
                         persist(path, row)
                         rows.append(row)
                     context.append(text)
