@@ -53,6 +53,8 @@ def target_offer(
         raise ContextualTargetError("contextual_target_slot_invalid") from None
     if slot is None or not offer.slot.strip():
         raise ContextualTargetError("contextual_target_slot_invalid")
+    if slot != offer.slot:
+        raise ContextualTargetError("contextual_target_slot_mismatch")
     if target.relation not in {"duplicate", "update", "correction", "contradiction"}:
         raise ContextualTargetError("contextual_target_relation_invalid")
     return offer

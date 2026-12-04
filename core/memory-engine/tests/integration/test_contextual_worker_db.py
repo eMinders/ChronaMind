@@ -96,5 +96,5 @@ async def test_contextual_worker_mutates_only_the_exact_current_user_preference(
             "JOIN memory_evidence e ON e.version_id=v.id WHERE upper_inf(v.recorded_range) "
             "AND upper_inf(v.event_range) AND v.status='active' AND v.um_facet='preference'"
         )
-        expected = NEW if scenario in ("update", "alias") else RIVAL if scenario in ("stale", "occupied") else OLD
+        expected = NEW if scenario == "update" else RIVAL if scenario in ("stale", "occupied") else OLD
         assert current == [(expected, expected, int(scenario == "duplicate"))]

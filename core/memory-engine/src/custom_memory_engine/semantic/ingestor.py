@@ -545,6 +545,7 @@ async def _ingest_claim(
         decided_by="semantic-ingestor",
         adjudicated_alias=alias_target or contextual_alias,
         contextual_initial=contextual_preference and exact_target is None,
+        contextual_target=contextual_alias is not None,
     )
     if applied.decision.decision != "accept":
         await _persist_claim_provenance_and_mentions(

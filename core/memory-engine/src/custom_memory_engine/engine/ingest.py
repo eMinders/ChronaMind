@@ -101,6 +101,7 @@ async def _alias_target_available(
     event_time: datetime,
     belief_time: datetime,
     schema_name: str,
+    required_slot: str | None,
 ) -> bool:
     """Recheck and lock the judged belief while the writer owns the tenant clock."""
     async with connection.cursor(row_factory=tuple_row) as cursor:
@@ -109,7 +110,7 @@ async def _alias_target_available(
                 "SELECT old.id FROM {mv} old WHERE old.id = %s AND old.user_id = %s AND old.scope_path = %s "
                 "AND old.subject_key = 'self' AND old.kind = 'claim' AND old.predicate_key = 'statement' "
                 "AND old.single_valued AND old.cardinality_hint = 'single' "
-                "AND old.semantic_slot IS NOT NULL "
+                "AND old.semantic_slot = COALESCE(%s::text, old.semantic_slot) "
                 "AND old.um_facet = 'preference' AND old.assertion_mode = 'asserted' AND old.lifecycle = 'asserted' "
                 "AND old.status = 'active' AND upper_inf(old.recorded_range) AND old.recorded_range @> %s "
                 "AND old.event_range @> %s AND lower(old.event_range) <= %s "
@@ -128,6 +129,7 @@ async def _alias_target_available(
                 version_id,
                 candidate.user_id,
                 candidate.scope_path,
+                required_slot,
                 belief_time,
                 event_time,
                 candidate.valid_from,
@@ -231,6 +233,7 @@ async def apply_candidate(
     embedding_model: str | None = None,
     adjudicated_alias: tuple[Literal["update", "correction", "duplicate"], str, datetime] | None = None,
     contextual_initial: bool = False,
+    contextual_target: bool = False,
 ) -> AppliedCandidate:
     """Gate one extracted candidate and apply the verdict transactionally.
 
@@ -268,6 +271,7 @@ async def apply_candidate(
             uttered_at,
             tick.instant,
             schema_name,
+            candidate.semantic_slot if contextual_target else None,
         ):
             relation, existing_version_id = "uncertain", None
     elif contextual_initial:
