@@ -102,6 +102,19 @@ async def test_scoped_preferences_are_adjudicated_independently_by_normalized_sl
     assert not (await extract(exception, [missing])).claims
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_named_subject_claim_does_not_compete_with_speakers_default(reverse: bool) -> None:
+    other = "Jo prefers feedback in prose."
+    turn = f"{USUAL}. {other}"
+    person = proposal(other, "current_default", entities=[{"mention": "Jo"}], subject_mention="Jo")
+    person.update(preference_scope=None, content=other)
+    claims = [person, proposal(USUAL, "current_default")]
+    result = await extract(turn, claims[::-1] if reverse else claims)
+    assert {(c.subject_mention, c.content) for c in result.claims} == {("Jo", other), (None, USUAL)}
+    invalid = {**person, "subject_mention": 41}
+    assert not (await extract(other, [invalid])).claims
+
+
 def test_identical_choices_alone_cannot_identify_exception_or_default_change() -> None:
     observations = []
     for i, choice in enumerate(("bullets", "bullets", "bullets", "bullets", "prose")):

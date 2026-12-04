@@ -327,6 +327,9 @@ def _self_preference(raw: Mapping) -> bool:
 
 
 def _preference_slot(raw: Mapping) -> str | None:
+    # Only speaker defaults compete here. Entity-attributed claims have their own subject key.
+    if raw.get("subject_mention") is not None:
+        return None
     try:
         slot = normalize_slot(_parsed_slot(raw))
     except SlotError:
@@ -360,6 +363,12 @@ def _claim(raw: Any, *, source: str | None, approved: set[str]) -> ExtractedClai
         return None
     content, quote = raw.get("content"), raw.get("quote")
     if not isinstance(content, str) or not content.strip() or not isinstance(quote, str) or not quote.strip():
+        return None
+    if (
+        raw.get("um_facet") == "preference"
+        and raw.get("subject_mention") is not None
+        and _subject(raw["subject_mention"]) is None
+    ):
         return None
     mode = raw.get("assertion_mode", "asserted")
     if not isinstance(mode, str) or mode not in ASSERTION_MODES:

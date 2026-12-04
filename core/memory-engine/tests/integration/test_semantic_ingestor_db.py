@@ -170,6 +170,7 @@ async def test_a_grounded_claim_is_written_with_every_governed_field(database) -
         ) == ("residence", "single", "context", "asserted", True)
         # the evidence is the quote, so provenance still reaches the turn
         assert await scalar(conn, "SELECT evidence_span FROM memory_evidence") == "moved to Berlin"
+        assert await scalar(conn, "SELECT extractor_version FROM memory_version") == "fake-extractor@1"
         # the embedding landed in the 1024 slot, which is the one the dense arm searches
         assert await scalar(conn, "SELECT vector_dims(embedding_1024) FROM memory_embedding") == 1024
 

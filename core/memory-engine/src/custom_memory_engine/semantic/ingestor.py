@@ -228,6 +228,7 @@ async def apply_extraction(
             scope_path=scope_path,
             turn=turn,
             claim=claim,
+            extractor_version=result.extractor_version,
             embedder=embedder,
             adjudicator=adjudicator,
             entity_adjudicator=entity_adjudicator,
@@ -264,6 +265,7 @@ async def _ingest_claim(
     scope_path: str,
     turn: TurnInput,
     claim: ExtractedClaim,
+    extractor_version: str,
     embedder: Embedder | None,
     adjudicator: RelationAdjudicator | None,
     entity_adjudicator: entities.EntityAdjudicator | None,
@@ -383,7 +385,7 @@ async def _ingest_claim(
         valid_from_basis=bounds.basis,
         assertion_mode=claim.assertion_mode,
         confidence=claim.confidence,
-        extractor_version="semantic-ingestor",
+        extractor_version=extractor_version,
         evidence=(EvidenceInput(turn_id=turn.turn_id, evidence_span=claim.verbatim_quote),),
     )
     if resolution.strategy == "open_conflict" and resolution.existing_id is not None:
