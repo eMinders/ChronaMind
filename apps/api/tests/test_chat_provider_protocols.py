@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
+from anthropic import APIConnectionError
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.core.config import settings
@@ -95,6 +97,7 @@ def test_graph_answer_matches_upstream_protocol(monkeypatch, provider, stream):
             assert request.headers["authorization"] == "Bearer test-key"
             assert body["messages"][0]["role"] == "system"
         else:
+            assert request.headers["x-api-key"] == "test-key"
             assert request.headers["anthropic-version"]
             assert body["system"]
         response = _response(provider, stream)
@@ -114,3 +117,23 @@ def test_graph_answer_matches_upstream_protocol(monkeypatch, provider, stream):
     asyncio.run(chat())
     assert len(requests) == 1
     assert str(requests[0].url) == root + ("/v1/chat/completions" if is_openai else "/v1/messages")
+
+
+def test_anthropic_connection_error_retries_then_falls_back(monkeypatch):
+    first, second = AsyncMock(), AsyncMock()
+    first.ainvoke.side_effect = APIConnectionError(
+        request=httpx2.Request("POST", "https://gateway.invalid/v1/messages")
+    )
+    second.ainvoke.return_value = AIMessage(content="recovered")
+    monkeypatch.setattr(
+        registry.LLMRegistry,
+        "LLMS",
+        [
+            {"name": "first", "llm": first},
+            {"name": "second", "llm": second},
+        ],
+    )
+    monkeypatch.setattr(settings, "DEFAULT_LLM_MODEL", "first")
+    assert asyncio.run(LLMService().call("hello")).content == "recovered"
+    assert first.ainvoke.await_count == settings.MAX_LLM_CALL_RETRIES
+    second.ainvoke.assert_awaited_once()

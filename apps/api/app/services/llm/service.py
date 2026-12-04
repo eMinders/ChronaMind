@@ -13,14 +13,13 @@ from typing import (
     overload,
 )
 
+from anthropic import APIError as AnthropicAPIError
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from openai import (
     APIError,
-    APITimeoutError,
     OpenAIError,
-    RateLimitError,
 )
 from pydantic import BaseModel
 from tenacity import (
@@ -182,7 +181,7 @@ class LLMService:
     @retry(
         stop=stop_after_attempt(settings.MAX_LLM_CALL_RETRIES),
         wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type((RateLimitError, APITimeoutError, APIError)),
+        retry=retry_if_exception_type((APIError, AnthropicAPIError)),
         before_sleep=before_sleep_log(logger, logging.WARNING),
         reraise=True,
     )
@@ -209,7 +208,7 @@ class LLMService:
             response = await llm.ainvoke(messages, config=config)
             logger.debug("llm_call_successful")
             return response
-        except (RateLimitError, APITimeoutError, APIError) as e:
+        except (APIError, AnthropicAPIError) as e:
             logger.warning(
                 "llm_call_failed_retrying",
                 error_type=type(e).__name__,
@@ -341,7 +340,7 @@ class LLMService:
             current_name = LLMRegistry.LLMS[current]["name"]
             try:
                 return await self._invoke_with_retry(get_target(current), messages, config=config)
-            except OpenAIError as e:
+            except (OpenAIError, AnthropicAPIError) as e:
                 last_error = e
                 logger.error(
                     "llm_call_failed_after_retries",
