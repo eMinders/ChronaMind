@@ -6,6 +6,8 @@ The [research specialist](../../../../.claude/agents/chronamind-research.md) mai
 
 The [paired PostgreSQL experiment](ai_pg_paired.md) compares three policy versions under fixed schedules. The [behavioral stress study](preference_conflict_stress.md) isolates conflicts, missing observations, and identical actions with two possible intentions. The [language study](feedback_language_v1.md) tests grounded defaults and dated exceptions, including PostgreSQL persistence. The [live comparison](preference_live_dev.md) records the provider refusals separately. The [seven-arm assessment](internal_g5b_v1.md) links its frozen protocol, prediction commitment, scores and development observer limitations.
 
+The [real-provider follow-up](live_preference_followup.md) reports exact model identities, paired language judgements, source-grounded changes, stale and conflicting PostgreSQL states, latency and preserved provider failures. It includes both the new direct Luna studies and the adverse behavioral-only comparison.
+
 ## Development metering provenance
 
 `dev_feasibility_live_llm.json` summarizes the historical development run. The `.example` endpoint and the provider and tariff labels in the three `dev_*.json` files are publication aliases. The export records token usage and the numeric reference rates used to price it. The statement reconciles 102 unique request receipts with the export for a total of $1.4469400 at those rates. An externally issued invoice would be needed to verify an actual charge.

@@ -51,11 +51,11 @@ LUNA_MODEL = LunaRelationClient.model
 ENGINE_DIR = Path(__file__).resolve().parents[2]
 
 
-def verify_source() -> None:
+def verify_source(revision: str = ENGINE_REV) -> None:
     """Verify the package actually imported, including migration and rollback SQL."""
     package = Path(custom_memory_engine.__file__).resolve().parent
     prefix = "src/custom_memory_engine/"
-    tree = subprocess.check_output(["git", "ls-tree", "-r", ENGINE_REV, "--", prefix], cwd=ENGINE_DIR).decode()
+    tree = subprocess.check_output(["git", "ls-tree", "-r", revision, "--", prefix], cwd=ENGINE_DIR).decode()
     expected = {}
     for line in tree.splitlines():
         metadata, path = line.split("\t")
@@ -106,13 +106,20 @@ def paired_rows(source: Any, model: str = MODEL) -> dict[tuple[str, str, int], d
 
 
 async def replay_turn(
-    runtime: Runtime, engine: Engine, row: dict, user: str, client: LunaRelationClient | None = None
+    runtime: Runtime,
+    engine: Engine,
+    row: dict,
+    user: str,
+    client: LunaRelationClient | None = None,
+    *,
+    repair: bool = False,
 ) -> dict:
     number, text, language = row["turn"], row["text"], row["language"]
     when = datetime(2026, 3, 10 + number, 12, tzinfo=UTC)
     turn = TurnInput(f"t{number}", user, "s1", number, "user", text, when)
     scope = f"/u/{user}/"
-    version = f"{row['model']}/{row['arm']}"
+    decoder = "extract-v4-anchored" if repair else row["arm"]
+    version = f"{row['model']}/{decoder}"
     started = perf_counter()
     async with runtime.session(user) as conn:
         await persist_turn(conn, turn, schema_name=runtime.schema_name)
@@ -134,7 +141,13 @@ async def replay_turn(
     offset = len(client.events) if client else 0
     asked = 0
     if row["reason"] == "ok":
-        extraction = parse_extraction(row["document"], version=version, fallback_language=language, source=text)
+        decoder_options: dict[str, Any] = (
+            {"decoder_version": decoder, "occurred_at": when.isoformat()} if repair else {}
+        )
+        extraction = parse_extraction(
+            row["document"], version=version, fallback_language=language, source=text, **decoder_options
+        )
+        recall_options: dict[str, Any] = {"include_current_self_preferences": True} if repair else {}
         started = perf_counter()
 
         async def apply(relations: RelationAdjudicator | None, *, rollback: bool = False) -> IngestionReport:
@@ -149,6 +162,7 @@ async def replay_turn(
                     schema_name=runtime.schema_name,
                     language=language,
                     adjudicator=relations,
+                    **recall_options,
                 )
 
         replay_relations = None
@@ -223,23 +237,40 @@ def checkpoint(output: Path, result: dict) -> None:
     Path(temporary.name).replace(output)
 
 
-def initialize(source: Path, output: Path, model: str = MODEL) -> tuple[dict, dict]:
-    verify_source()
+def initialize(source: Path, output: Path, model: str = MODEL, revision: str = ENGINE_REV) -> tuple[dict, dict]:
+    verify_source(revision)
     raw = source.read_bytes()
     rows = paired_rows(json.loads(raw), model)
     TestDatabaseConfig.from_environment()
-    result = dict(engine_revision=ENGINE_REV, source_sha256=sha256(raw).hexdigest(), complete=False, snapshots=[])
+    result = dict(engine_revision=revision, source_sha256=sha256(raw).hexdigest(), complete=False, snapshots=[])
+    if (
+        revision != ENGINE_REV
+        and result["source_sha256"] != "e4f88989d4d2f8d745bb8033885037163fcad7ec74565c1b506d1b2b21be0eec"
+    ):
+        raise ValueError("repair_requires_committed_luna_documents")
     output.touch(exist_ok=False)
     checkpoint(output, result)
     return rows, result
 
 
-async def replay(source: Path, output: Path, *, model: str = MODEL, client: LunaRelationClient | None = None) -> None:
+async def replay(
+    source: Path,
+    output: Path,
+    *,
+    model: str = MODEL,
+    client: LunaRelationClient | None = None,
+    revision: str = ENGINE_REV,
+) -> None:
+    repair = revision != ENGINE_REV
+    if repair and (client is None or model != LUNA_MODEL):
+        raise ValueError("repair_requires_luna_relation")
     if client and model != LUNA_MODEL:
         raise ValueError("relation_profile_requires_luna")
-    rows, result = initialize(source, output, model)
-    result.update(model=model, mode="lexical_relation" if client else "unassisted")
-    for stream, arm in product(STREAMS, ARMS):
+    rows, result = initialize(source, output, model, revision)
+    result.update(
+        model=model, mode="anchored_preference_relation" if repair else "lexical_relation" if client else "unassisted"
+    )
+    for stream, arm in product(STREAMS, ("extract-v4",) if repair else ARMS):
         user = f"{stream}_{arm[-2:]}"
         async with engine_database() as database, connect(database, user=user) as conn:
             await conn.execute(
@@ -250,7 +281,9 @@ async def replay(source: Path, output: Path, *, model: str = MODEL, client: Luna
             runtime = Runtime(conn, role, database[1])
             engine = wire_engine(runtime)
             for turn in TURNS:
-                result["snapshots"].append(await replay_turn(runtime, engine, rows[stream, arm, turn], user, client))
+                result["snapshots"].append(
+                    await replay_turn(runtime, engine, rows[stream, arm, turn], user, client, repair=repair)
+                )
                 events = client.events if client else []
                 result["relation_meter"] = dict(
                     attempted=client.attempted if client else 0,
@@ -264,15 +297,17 @@ async def replay(source: Path, output: Path, *, model: str = MODEL, client: Luna
     checkpoint(output, result)
 
 
-def pinned_python(*args: str) -> subprocess.CompletedProcess:
+def pinned_python(*args: str, revision: str = ENGINE_REV) -> subprocess.CompletedProcess:
     """Execute a pilot or control with the archived package first on the import path."""
+    if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+        raise ValueError("full_source_commit_required")
     with TemporaryDirectory() as archive:
-        data = subprocess.check_output(["git", "archive", ENGINE_REV, "src"], cwd=ENGINE_DIR)
+        data = subprocess.check_output(["git", "archive", revision, "src"], cwd=ENGINE_DIR)
         with tarfile.open(fileobj=BytesIO(data)) as files:
             files.extractall(archive, filter="data")
         env = dict(
             os.environ,
-            ERGO_PG_PINNED=ENGINE_REV,
+            ERGO_PG_PINNED=revision,
             PYTHONPATH=os.pathsep.join((str(Path(archive) / "src"), str(ENGINE_DIR))),
         )
         return subprocess.run([sys.executable, *args], env=env, check=True)
@@ -284,19 +319,25 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path, help="new JSON checkpoint file")
     parser.add_argument("--model", choices=(MODEL, BAZAAR, LUNA_MODEL), default=MODEL)
     parser.add_argument("--relation-key-file", type=Path, help="opt in to direct Luna relation adjudication")
+    parser.add_argument(
+        "--repair-revision", help="opt in to reviewed anchored-decoder and preference-recall source commit"
+    )
     args = parser.parse_args()
+    revision = args.repair_revision or ENGINE_REV
+    if args.repair_revision and not args.relation_key_file:
+        parser.error("--repair-revision requires --relation-key-file")
     if args.relation_key_file and args.model != LUNA_MODEL:
         parser.error("--relation-key-file requires --model gpt-6-luna")
-    if os.environ.get("ERGO_PG_PINNED") == ENGINE_REV:
+    if os.environ.get("ERGO_PG_PINNED") == revision:
 
         async def run() -> None:
             client = LunaRelationClient(args.relation_key_file.read_text().strip()) if args.relation_key_file else None
             try:
-                await replay(args.source, args.output, model=args.model, client=client)
+                await replay(args.source, args.output, model=args.model, client=client, revision=revision)
             finally:
                 if client:
                     await client.aclose()
 
         asyncio.run(run())
     else:
-        pinned_python("-m", "evaluation.pilot.ergo_pg", *sys.argv[1:])
+        pinned_python("-m", "evaluation.pilot.ergo_pg", *sys.argv[1:], revision=revision)
