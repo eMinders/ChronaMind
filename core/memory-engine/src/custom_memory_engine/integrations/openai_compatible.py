@@ -31,17 +31,14 @@ from typing import Any, cast
 
 import httpx
 import structlog
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_random_exponential
 
 from custom_memory_engine.integrations.anchored_preferences import anchored_default
-from custom_memory_engine.integrations.attempts import post
 from custom_memory_engine.integrations.wire import (
-    RETRYABLE_STATUS,
     Completion,
     ModelClient,
     ModelError,
     parse_json_text,
-    retryable,
+    post_with_backoff,
 )
 from custom_memory_engine.semantic.contracts import (
     ASSERTION_MODES,
@@ -120,32 +117,16 @@ class ChatClient:
         if self.json_mode and "response_format" in self.capabilities:
             payload["response_format"] = {"type": "json_object"}
         started = time.perf_counter()
-        body: dict[str, Any] = {}
         adaptations = 0
         while True:
-            async for attempt in AsyncRetrying(
-                stop=stop_after_attempt(self.max_attempts),
-                wait=wait_random_exponential(multiplier=0.5, max=8),
-                retry=retry_if_exception(retryable),
-                reraise=True,
-            ):
-                with attempt:
-                    response = await post(self.client(), "/chat/completions", payload)
-                    if response.status_code in RETRYABLE_STATUS:
-                        response.raise_for_status()
-                    if response.status_code == 400 and adaptations < 2:
-                        dropped = self._adapt(payload, response)
-                        if dropped is not None:
-                            adaptations += 1
-                            break  # retry the loop with the smaller payload
-                    if response.status_code >= 400:
-                        # a durable refusal: surfaced with its status, never with the body (which can echo the prompt)
-                        raise ModelError(f"model_http_{response.status_code}")
-                    body = response.json()
-            else:
-                break
-            if "choices" in body or not payload:
-                break
+            response = await post_with_backoff(self.client(), "/chat/completions", payload, self.max_attempts)
+            if response.status_code == 400 and adaptations < 2 and self._adapt(payload, response) is not None:
+                adaptations += 1
+                continue
+            if response.status_code >= 400:
+                raise ModelError(f"model_http_{response.status_code}")
+            body = response.json()
+            break
         if self.require_exact_model and body.get("model") != self.model:
             raise ModelError("model_identity_unverified")
         completion = _completion(body, self.model, (time.perf_counter() - started) * 1000)

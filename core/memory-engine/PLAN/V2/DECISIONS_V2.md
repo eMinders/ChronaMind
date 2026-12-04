@@ -3052,6 +3052,11 @@ guard withdraws the whole lift, so the dissent is active again and `infer` refus
 * The turn and the deletion epoch are read in one snapshot; the write requires the epoch unchanged, and a stale one
   dead-letters the job with the same content-free audit event `process_one` writes.
 * Expired leases are returned on every idle cycle; a pre-write failure is recorded through `complete_one`'s backoff.
+* The structured clients honor a provider's `Retry-After` within the existing attempt budget. Inline waits are at most eight
+  seconds. A longer wait returns control to the worker, which records the HTTP status code and schedules the same job
+  for the later of its queue backoff and the provider deadline. Delays beyond one year dead-letter the job. Each
+  physical POST consumes one reservation. `test_provider_cooldown_db.py` covers recall and provenance before and
+  after a real queue deadline.
 * The probe reads each tenant inside its own scope, under the runtime role.
 
 **Tests.** `test_worker_loop_db.py` (every model call asserted to see an idle connection — fails with

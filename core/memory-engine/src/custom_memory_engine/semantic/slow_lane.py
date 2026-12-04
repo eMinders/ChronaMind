@@ -57,10 +57,11 @@ type ResultWriter = Callable[[AsyncConnection, Job, ClockTick], Awaitable[None]]
 class JobFailure(Exception):
     """A worker-classified failure with a content-free code and explicit retry disposition."""
 
-    def __init__(self, code: str, *, terminal: bool = False) -> None:
+    def __init__(self, code: str, *, terminal: bool = False, retry_after_seconds: int = 0) -> None:
         super().__init__(code)
         self.code = code
         self.terminal = terminal
+        self.retry_after_seconds = retry_after_seconds
 
 
 class _LeaseLost(Exception):
@@ -245,7 +246,8 @@ async def _record_failure(
         )
     terminal = job.attempts >= MAX_ATTEMPTS or (isinstance(error, JobFailure) and error.terminal)
     status = "dead_letter" if terminal else "queued"
-    delay = timedelta(0) if terminal else timedelta(seconds=min(300, 2**job.attempts))
+    retry_after = error.retry_after_seconds if isinstance(error, JobFailure) else 0
+    delay = timedelta(seconds=0 if terminal else max(retry_after, min(300, 2**job.attempts)))
     try:
         async for attempt in _contention_retry():
             with attempt:
@@ -276,6 +278,8 @@ async def _record_failure(
         kind=job.kind,
         attempts=job.attempts,
         terminal=terminal,
+        delay_seconds=delay.total_seconds(),
+        retry_after_seconds=retry_after,
         error_type=type(error).__name__,
         error_code=error.code if isinstance(error, JobFailure) else None,
     )

@@ -313,7 +313,8 @@ async def test_an_extraction_failure_backs_off_instead_of_holding_the_lease(data
     [
         (402, "private refusal", "dead_letter", "model_http_402"),
         (200, "private malformed answer", "queued", "model_output_not_json"),
-        (503, "private outage", "queued", None),
+        (503, "private outage", "queued", "model_http_503"),
+        (429, "private throttling", "queued", "model_http_429"),
         (200, '{"claims": []}', "done", None),
     ],
 )

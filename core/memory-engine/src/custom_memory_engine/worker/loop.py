@@ -16,6 +16,7 @@ from custom_memory_engine.deletion.closure import current_deletion_epoch, requir
 from custom_memory_engine.deletion.markers import RestoreNotReconciled, TurnErased, turn_is_erased
 from custom_memory_engine.engine.index_maintenance import JOB_KIND, logical_index, perform_inline, reindex_concurrently
 from custom_memory_engine.engine.ingest import TurnInput
+from custom_memory_engine.integrations.wire import MAX_COOLDOWN_SECONDS, ProviderStatusError
 from custom_memory_engine.queue.contracts import Job
 from custom_memory_engine.security.scoping import tenant_scope
 from custom_memory_engine.semantic import judgements
@@ -239,6 +240,13 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             adjudicator=settings.adjudicator,
             entity_adjudicator=settings.entity_adjudicator,
         )
+    except ProviderStatusError as error:
+        failure = JobFailure(
+            error.code,
+            retry_after_seconds=error.retry_after_seconds,
+            terminal=error.retry_after_seconds > MAX_COOLDOWN_SECONDS,
+        )
+        return await _fail(connection, user_id, job, settings, failure)
     except Exception as error:  # noqa: BLE001 - a failed job is data, recorded with backoff
         return await _fail(connection, user_id, job, settings, error)
 
