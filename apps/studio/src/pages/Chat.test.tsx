@@ -257,6 +257,34 @@ describe("Chat", () => {
     expect(send?.headers.Authorization).toBe("Bearer session-tok");
   });
 
+  it("keeps the draft and retries the original prompt when Ask again fails", async () => {
+    const { calls, fetchMock } = chatApi();
+    renderChat();
+    await screen.findByText("Noted, Berlin.");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Message"), "A different question");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ detail: "unavailable" }, { status: 500 }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Ask again as a new turn" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("assistant-message")).toHaveLength(2),
+    );
+    await screen.findByText("Got it, Paris.");
+    expect(screen.getByText("Noted, Berlin.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("user-message")).toHaveLength(2);
+    expect(screen.getByLabelText("Message")).toHaveValue(
+      "A different question",
+    );
+    expect(readMarkers(SESSION.email)).toHaveLength(1);
+    expect(calls.find((c) => c.path.endsWith("/stream"))?.json).toEqual({
+      messages: [{ role: "user", content: "I live in Berlin" }],
+    });
+  });
+
   it("uses full server history when streaming is disabled and retries only on request", async () => {
     vi.stubEnv("VITE_CHAT_STREAMING", "false");
     const question = "Where do I live?";
