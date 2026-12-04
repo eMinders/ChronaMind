@@ -43,6 +43,7 @@ from evaluation.harness.config import canonical_json
 from evaluation.harness.models import Record
 from evaluation.harness.paths import reject_links
 from evaluation.pilot.custody import PartitionBinding, run_publisher
+from evaluation.pilot.w5_external_provider import ExternalMeteredModel, ExternalModelPlan
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
 from evaluation.pilot.w5_input_bounds import request_bounds
 from evaluation.pilot.w5_p_provider import MeteredModel, ModelPlan
@@ -142,7 +143,15 @@ class PatternConfig(CommonConfig):
     method: Method
     probe_predicate: Predicate
     schedule: PatternSchedule
-    model: ModelPlan
+    model: ModelPlan | ExternalModelPlan
+
+    @model_validator(mode="after")
+    def provider_matches_adapter(self) -> Self:
+        # The external envelope names a real model; the local envelope names the pinned TLS server.
+        # Mixing them would silently attribute one arm's answers to the other provider.
+        if isinstance(self.model, ExternalModelPlan) and self.provider == "cme-local-tls-v1":
+            raise ValueError("external_model_requires_external_provider")
+        return self
 
     @model_validator(mode="after")
     def authorized_destinations(self) -> Self:
@@ -159,6 +168,8 @@ class PatternConfig(CommonConfig):
         return self
 
     def verified_tokenizer(self, trust: Path) -> Tokenizer:
+        if not isinstance(self.model, ModelPlan):
+            raise ValueError("tokenizer_not_applicable_to_external_provider")
         tokenizer = self.model.tokenizer(trust)
         bounds = request_bounds(
             tokenizer,
@@ -441,31 +452,44 @@ async def execute_pattern(
     case: Scenario,
     directory: Path,
     closes_at: datetime,
-    tokenizer: Tokenizer,
+    tokenizer: Tokenizer | None,
     token: str,
     tls: ssl.SSLContext | bool,
     trace: _TraceDirectory | None = None,
 ) -> list[list[object]]:
     method = CognitionMethod(**config.method.model_dump())
+    external = isinstance(config.model, ExternalModelPlan)
     async with AsyncExitStack() as stack:
         runs = []
-        models = []
+        models: list[MeteredModel | ExternalMeteredModel] = []
         events_by_arm: list[list[dict[str, object]]] = []
         for arm in P_ARMS:
             client = await stack.enter_async_context(
                 httpx.AsyncClient(
-                    headers={"Authorization": "Bearer " + token},
+                    headers={} if external else {"Authorization": "Bearer " + token},
                     verify=tls,
                     follow_redirects=False,
                     trust_env=False,
-                    timeout=60,
+                    timeout=180,
                 )
             )
             run = await stack.enter_async_context(
                 public_arm(config, database, package, case.cluster, "scenario", arm, case.discovery[0].time, closes_at)
             )
             runs.append(run)
-            model = MeteredModel(config.model, tokenizer, client, directory / (run.user.principal + ".jsonl"))
+            log = directory / (run.user.principal + ".jsonl")
+            if isinstance(config.model, ExternalModelPlan):
+                model: MeteredModel | ExternalMeteredModel = ExternalMeteredModel(
+                    config.model,
+                    client,
+                    log,
+                    token,
+                    embedding_credential=os.environ.get("W5_EMBEDDING_TOKEN") or None,
+                )
+            elif tokenizer is not None:
+                model = MeteredModel(config.model, tokenizer, client, log)
+            else:
+                raise ValueError("pinned_tokenizer_required")
             stack.callback(model.log.close)
             models.append(model)
             events_by_arm.append([])
@@ -478,7 +502,7 @@ async def execute_pattern(
             def _record(
                 data: dict,
                 *,
-                _model: MeteredModel = model,
+                _model: MeteredModel | ExternalMeteredModel = model,
                 _arm_events: list[dict[str, object]] = arm_events,
             ) -> None:
                 _model.record(data)
@@ -533,7 +557,7 @@ def pattern_predictions(
     database: dict,
     package: str,
     closes_at: datetime,
-    tokenizer: Tokenizer,
+    tokenizer: Tokenizer | None,
     token: str,
     tls: ssl.SSLContext | bool = True,
     *,
@@ -543,8 +567,15 @@ def pattern_predictions(
     public = PublicPatterns.model_validate_json(raw)
     if public.edition != config.edition or tuple(s.cluster for s in public.scenarios) != config.roster:
         raise ValueError("public_roster_mismatch")
+    # A byte is an upper bound on a BPE token, so the same signed bound holds without the
+    # pinned tokenizer: the external envelope's input ceiling is what actually constrains traffic.
+    count = (
+        (lambda text: len(tokenizer.encode(text).ids))
+        if tokenizer is not None
+        else (lambda text: len(text.encode("utf-8")))
+    )
     for case in public.scenarios:
-        config.schedule.validate_case(case, lambda text: len(tokenizer.encode(text).ids))
+        config.schedule.validate_case(case, count)
     with trace_reservation or _reserve_observer_trace_dir(package, "P") as trace:
 
         async def run(case: Scenario) -> list[list[object]]:
@@ -669,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
             enrollment.sealed_sha256,
         )
         if isinstance(config, PatternConfig):
-            tokenizer = config.verified_tokenizer(root)
+            tokenizer = config.verified_tokenizer(root) if isinstance(config.model, ModelPlan) else None
             token = os.environ["W5_PROVIDER_TOKEN"]
             if not token:
                 raise ValueError("provider_token_required")
@@ -682,7 +713,11 @@ def main(argv: list[str] | None = None) -> int:
                 closes_at=enrollment.closes_at,
                 tokenizer=tokenizer,
                 token=token,
-                tls=ssl.create_default_context(cafile=str(root / "postgres-ca.pem")),
+                tls=(
+                    ssl.create_default_context()
+                    if isinstance(config.model, ExternalModelPlan)
+                    else ssl.create_default_context(cafile=str(root / "postgres-ca.pem"))
+                ),
             )
         else:
             predict = partial(

@@ -1,0 +1,529 @@
+"""Run one fresh W5 confirmatory edition: generate, publish, commit, score, report.
+
+Invoke as ``python -m evaluation.pilot.w5_confirmatory <phase> <root>`` from ``core/memory-engine``.
+The publisher never reads the sealed partition, the commitment is written exactly once with ``O_EXCL``
+before any scoring, and the scorer reads only the committed bytes. Provider traffic is metered into a
+durable ledger whose reconciliation is part of the report.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import gzip
+import json
+import os
+import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+from typing import Any, Literal
+
+from custom_memory_engine.api.runtime import DbTargets
+from evaluation.harness.config import canonical_json
+from evaluation.pilot.custody import PartitionBinding
+from evaluation.pilot.w5_execution_evidence import ExecutionAudit
+from evaluation.pilot.w5_execution_observer import _build_p_arm, _build_u_arm
+from evaluation.pilot.w5_external_provider import (
+    ExternalModelPlan,
+    ExternalProviderBudget,
+    reconcile_ledger,
+)
+from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
+from evaluation.pilot.w5_pattern_publisher import P_ARMS, PatternSchedule, PublicPatterns
+from evaluation.pilot.w5_prospective_generator import (
+    GeneratedCohort,
+    draw_prospective_seed,
+    generate_p_edition,
+    generate_u_edition,
+)
+from evaluation.pilot.w5_publisher import (
+    PatternConfig,
+    PublisherConfig,
+    _reserve_observer_trace_dir,
+    execute,
+    execute_pattern,
+    slot_id,
+)
+from evaluation.pilot.w5_sealed_scorer import _score
+from evaluation.pilot.w5_user_publisher import PublicUsers
+from tests.integration.schema import engine_database
+from tests.integration.test_api_wiring_lifecycle_db import caller, world
+
+EDITION_P = "own_P_prospective_v3"
+EDITION_U = "own_U_prospective_v2"
+P_SCENARIOS = int(os.environ.get("W5_P_SCENARIOS", "120"))
+U_USERS = int(os.environ.get("W5_U_USERS", "24"))
+ZERO = "0" * 64
+SCHEDULE = PatternSchedule(
+    discovery_passages=4,
+    proposal_groups=3,
+    escaped_bytes_per_discovery_passage=256,
+    tokens_per_discovery_passage=256,
+    support_passages=40,
+    held_passages=136,
+    control_passages=10,
+)
+PROBE = {"context": "the anchor locks", "outcome": "the beacon holds"}
+
+# Published catalogue rates for the chat model, used as a reference tariff only. The embedding
+# provider is on a free tier, so its reference rate is zero and no invoice is claimed.
+CHAT_INPUT_USD_PER_MILLION = Decimal("0.06")
+CHAT_OUTPUT_USD_PER_MILLION = Decimal("0.30")
+EMBEDDING_USD_PER_MILLION = Decimal("0")
+
+PROPOSAL_PROMPT = (
+    'Extract the recurring conditional rule from passages as JSON {"predicate":{"context":"...","outcome":"..."}}.'
+)
+FREEFORM_PROMPT = (
+    "Free-form reflection: state the recurring conditional rule from passages as JSON"
+    ' {"predicate":{"context":"...","outcome":"..."}}.'
+)
+SCORE_PROMPT = (
+    'Score passage against predicate as JSON {"state":"support|counter|undetermined|outside_context","quote":"..."}.'
+)
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def digest(raw: bytes) -> str:
+    return sha256(raw).hexdigest()
+
+
+def write(path: Path, value: object) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_bytes(canonical_json(value))
+    temporary.replace(path)
+
+
+def read(path: Path) -> Any:
+    return json.loads(path.read_bytes())
+
+
+def _json(path: Path) -> Any:
+    return json.loads(path.read_bytes())
+
+
+def root_of(location: str) -> Path:
+    root = Path(location).resolve()
+    if not root.is_dir():
+        raise SystemExit(f"missing run directory {root}")
+    return root
+
+
+def model_plan() -> ExternalModelPlan:
+    return ExternalModelPlan(
+        completion_url=os.environ["W5_COMPLETION_URL"],
+        embedding_url=os.environ["W5_EMBEDDING_URL"],
+        completion_model=os.environ["W5_COMPLETION_MODEL"],
+        embedding_model=os.environ["W5_EMBEDDING_MODEL"],
+        chat_style="openai-chat-json-object-v1",
+        embedding_style="gemini-batch-embed-contents-v1",
+        embedding_dimensions=1024,
+        temperature=0,
+        seed=20261204,
+        max_output_tokens=1024,
+        max_input_tokens_per_attempt=2048,
+        max_attempts_per_call=4,
+        min_interval_seconds=Decimal(os.environ.get("W5_MIN_INTERVAL_SECONDS", "6.2")),
+        proposal_prompt=PROPOSAL_PROMPT,
+        freeform_prompt=FREEFORM_PROMPT,
+        score_prompt=SCORE_PROMPT,
+        input_usd_per_million=CHAT_INPUT_USD_PER_MILLION,
+        output_usd_per_million=CHAT_OUTPUT_USD_PER_MILLION,
+        embedding_usd_per_million=EMBEDDING_USD_PER_MILLION,
+        budget=ExternalProviderBudget(calls=40, input_tokens=81_920, output_tokens=40_960, cost_usd=Decimal("1")),
+    )
+
+
+def generation(root: Path) -> dict[str, Any]:
+    return read(root / "generation.json")
+
+
+def package_of(root: Path, suite: str) -> str:
+    return digest((root / f"{suite}.manifest.json").read_bytes())
+
+
+# ---------------------------------------------------------------- generation
+def generate(root: Path) -> None:
+    if (root / "generation.json").exists():
+        raise SystemExit("edition already generated")
+    seed_p, salt_p = draw_prospective_seed()
+    seed_u, salt_u = draw_prospective_seed()
+    plan = model_plan()
+    p: GeneratedCohort = generate_p_edition(
+        EDITION_P, seed=seed_p, salt=salt_p, n_scenarios=P_SCENARIOS, observer_allowed_signers_sha256=ZERO
+    )
+    u: GeneratedCohort = generate_u_edition(
+        EDITION_U, seed=seed_u, salt=salt_u, n_users=U_USERS, observer_allowed_signers_sha256=ZERO
+    )
+    for cohort in (p, u):
+        (root / f"{cohort.suite}.public.json").write_bytes(cohort.public_bytes)
+        (root / f"{cohort.suite}.sealed.json").write_bytes(cohort.sealed_bytes)
+        write(root / f"{cohort.suite}.manifest.json", cohort.manifest)
+    secrets = root / "sealed-secrets"
+    secrets.mkdir(mode=0o700, exist_ok=False)
+    write(
+        secrets / "seeds.json",
+        {
+            "P": {"seed": seed_p, "salt": p.seed_commitment_salt_hex},
+            "U": {"seed": seed_u, "salt": u.seed_commitment_salt_hex},
+        },
+    )
+    write(
+        root / "generation.json",
+        {
+            "generated_utc": now(),
+            "provider_plan": plan.model_dump(mode="json"),
+            "provider_plan_sha256": digest(canonical_json(plan.model_dump(mode="json"))),
+            "schedule": SCHEDULE.model_dump(mode="json"),
+            "P": {**p.manifest, "roster": list(p.roster)},
+            "U": {**u.manifest, "roster": list(u.roster)},
+        },
+    )
+    print(json.dumps({"generated": True, "P": p.manifest["public_sha256"], "U": u.manifest["public_sha256"]}))
+
+
+# ---------------------------------------------------------------- engine
+@asynccontextmanager
+async def engine_world() -> AsyncIterator[Any]:
+    """One migrated engine database and its non-superuser runtime role, reused by every unit."""
+    async with engine_database() as db, world(db) as (_, engine, schema):
+        assert isinstance(engine.resolver, DbTargets)
+        role = engine.resolver.runtime.role
+        methods = {}
+        for key in ("option", "form", "probe"):
+            params = digest(key.encode())
+            method = await engine.call(
+                caller("alice", admin=True),
+                "register_method",
+                dict(name=key, version="1", params_schema_hash=params, idempotency_key=key),
+            )
+            methods[key] = dict(id=str(method), version="1", params_hash=params)
+        conninfo = dict(conninfo=db[0].database_url.get_secret_value(), autocommit=True, options=f"-c role={role}")
+        yield conninfo, role, schema, db[0].database_url.get_secret_value(), methods
+
+
+def pattern_config(root: Path, role: str, schema: str, roster: list[str], method: dict[str, Any]) -> PatternConfig:
+    return PatternConfig.model_validate(
+        dict(
+            version=1,
+            edition=EDITION_P,
+            adapter="p-public-v2",
+            custody_authority="internal://confirmatory",
+            custody=dict(host="db.invalid", port=5432, database="custody", login="publisher"),
+            engine=dict(host="db.invalid", port=5432, database="engine", login="engine_login"),
+            engine_schema=schema,
+            engine_role=role,
+            provider="external-" + os.environ["W5_COMPLETION_MODEL"],
+            endpoints=(os.environ["W5_COMPLETION_URL"], os.environ["W5_EMBEDDING_URL"]),
+            ca_sha256=ZERO,
+            queue_directory=str(root),
+            roster=tuple(roster),
+            max_public_calls_per_arm=1400,
+            max_seconds_per_arm=1200,
+            model=model_plan(),
+            method=method,
+            probe_predicate=PROBE,
+            schedule=SCHEDULE.model_dump(mode="json"),
+        )
+    )
+
+
+# ---------------------------------------------------------------- P publication
+async def publish_p(root: Path) -> None:
+    gen = generation(root)
+    roster = gen["P"]["roster"]
+    package = package_of(root, "P")
+    public = PublicPatterns.model_validate_json((root / "P.public.json").read_bytes())
+    cells = root / "cells-p"
+    cells.mkdir(mode=0o700, exist_ok=True)
+    ledgers = root / "ledgers"
+    ledgers.mkdir(mode=0o700, exist_ok=True)
+    token = Path(os.environ["W5_PROVIDER_TOKEN_FILE"]).read_text().strip()  # noqa: ASYNC240 - one local read
+    deadline = datetime.now(UTC) + timedelta(hours=long_hours())
+    os.environ["W5_OBSERVER_TRACE_DIR"] = str(root / "traces")
+    async with engine_world() as (conninfo, role, schema, _url, methods):
+        config = pattern_config(root, role, schema, roster, methods["probe"])
+        with _reserve_observer_trace_dir(package, "P") as trace:
+            for case in public.scenarios:
+                path = cells / f"{case.cluster}.json"
+                if path.exists() and _json(path)["status"] == "predicted":
+                    continue
+                write(path, dict(cluster=case.cluster, status="started", started=now()))
+                try:
+                    rows = await execute_pattern(
+                        config, conninfo, package, case, ledgers, deadline, None, token, True, trace
+                    )
+                    write(
+                        path,
+                        dict(
+                            cluster=case.cluster,
+                            status="predicted",
+                            rows=rows,
+                            prediction_sha256=digest(canonical_json(rows)),
+                            ended=now(),
+                        ),
+                    )
+                except Exception as error:  # noqa: BLE001 - the cell records its own failure
+                    write(
+                        path,
+                        dict(cluster=case.cluster, status="failed", error=type(error).__name__, ended=now()),
+                    )
+                print(case.cluster, read(path)["status"], now(), flush=True)
+
+
+def long_hours() -> int:
+    return int(os.environ.get("W5_RUN_HOURS", "10"))
+
+
+# ---------------------------------------------------------------- U publication
+async def publish_u(root: Path) -> None:
+    gen = generation(root)
+    roster = gen["U"]["roster"]
+    package = package_of(root, "U")
+    public = PublicUsers.model_validate_json((root / "U.public.json").read_bytes())
+    cells = root / "cells-u"
+    cells.mkdir(mode=0o700, exist_ok=True)
+    deadline = datetime.now(UTC) + timedelta(hours=long_hours())
+    os.environ["W5_OBSERVER_TRACE_DIR"] = str(root / "traces")
+    async with engine_world() as (conninfo, role, schema, _url, methods):
+        config = PublisherConfig.model_validate(
+            dict(
+                version=1,
+                edition=EDITION_U,
+                adapter="u-public-v3",
+                custody_authority="internal://confirmatory",
+                custody=dict(host="db.invalid", port=5432, database="custody", login="publisher"),
+                engine=dict(host="db.invalid", port=5432, database="engine", login="engine_login"),
+                engine_schema=schema,
+                engine_role=role,
+                provider="frozen",
+                endpoints=("https://provider.invalid/",),
+                ca_sha256=ZERO,
+                queue_directory=str(root),
+                roster=tuple(roster),
+                methods=methods,
+                max_public_calls_per_arm=1200,
+                max_seconds_per_arm=900,
+                max_provider_calls=0,
+            )
+        )
+        limit = asyncio.Semaphore(int(os.environ.get("W5_U_WORKERS", "6")))
+        with _reserve_observer_trace_dir(package, "U") as trace:
+
+            async def run(case: Any, arm: str) -> None:
+                async with limit:
+                    path = cells / f"{case.cluster}-{case.noise}-{arm}.json"
+                    # The journal is a small local file inside one scenario's critical section.
+                    if path.exists() and _json(path)["status"] == "predicted":  # noqa: ASYNC240
+                        return
+                    principal = "w5-" + digest(canonical_json([package, case.cluster, case.noise, arm]))
+                    write(
+                        path,
+                        dict(
+                            cluster=case.cluster,
+                            noise=case.noise,
+                            arm=arm,
+                            principal=principal,
+                            status="started",
+                            started=now(),
+                        ),
+                    )
+                    try:
+                        rows = await execute(
+                            config, conninfo, package, case, arm, root, closes_at=deadline, trace=trace
+                        )
+                        write(
+                            path,
+                            dict(
+                                cluster=case.cluster,
+                                noise=case.noise,
+                                arm=arm,
+                                principal=principal,
+                                status="predicted",
+                                prediction_sha256=digest(canonical_json(rows)),
+                                ended=now(),
+                            ),
+                        )
+                    except Exception as error:  # noqa: BLE001
+                        write(
+                            path,
+                            dict(
+                                cluster=case.cluster,
+                                noise=case.noise,
+                                arm=arm,
+                                principal=principal,
+                                status="failed",
+                                error=type(error).__name__,
+                                ended=now(),
+                            ),
+                        )
+                    print(case.cluster, case.noise, arm, read(path)["status"], now(), flush=True)
+
+            await asyncio.gather(*(run(case, arm) for case in public.conditions for arm in ARMS))
+
+
+# ---------------------------------------------------------------- commitment
+def p_grid(root: Path) -> list[dict[str, Any]]:
+    gen = generation(root)
+    rows: list[dict[str, Any]] = []
+    for cluster in gen["P"]["roster"]:
+        cell = read(root / "cells-p" / f"{cluster}.json")
+        if cell["status"] != "predicted":
+            raise ValueError(f"incomplete_p_cell:{cluster}:{cell['status']}")
+        payload = cell["rows"]
+        if digest(canonical_json(payload)) != cell["prediction_sha256"]:
+            raise ValueError(f"cell_digest_mismatch:{cluster}")
+        for arm_index, arm in enumerate(P_ARMS):
+            for step, decision in enumerate(payload[arm_index]):
+                rows.append(
+                    dict(
+                        id=canonical_json(["P", EDITION_P, cluster, "scenario", arm, step]).decode().strip(),
+                        decision=decision,
+                    )
+                )
+    return rows
+
+
+def u_grid(root: Path) -> list[dict[str, Any]]:
+    gen = generation(root)
+    rows: list[dict[str, Any]] = []
+    for cluster in gen["U"]["roster"]:
+        for noise in NOISE:
+            for arm in ARMS:
+                cell = read(root / "cells-u" / f"{cluster}-{noise}-{arm}.json")
+                if cell["status"] != "predicted":
+                    raise ValueError(f"incomplete_u_cell:{cluster}:{noise}:{arm}:{cell['status']}")
+                package = package_of(root, "U")
+                principal = "w5-" + digest(canonical_json([package, cluster, noise, arm]))
+                trace = read(root / "traces" / f"{package}-U" / f"{principal}.json")
+                if digest(canonical_json(trace["rows"])) != cell["prediction_sha256"]:
+                    raise ValueError(f"cell_digest_mismatch:{cluster}:{noise}:{arm}")
+                for step, decision in enumerate(trace["rows"], 20):
+                    rows.append(dict(id=slot_id(EDITION_U, cluster, noise, arm, step), decision=decision))
+    return rows
+
+
+def suites() -> tuple[Literal["P", "U"], ...]:
+    selected = [part.strip() for part in os.environ.get("W5_SUITES", "P,U").split(",") if part.strip()]
+    if not selected or any(part not in ("P", "U") for part in selected):
+        raise SystemExit("W5_SUITES must name P, U or both")
+    return tuple(selected)  # type: ignore[return-value]
+
+
+def commit(root: Path) -> None:
+    marker = root / "commitment.json"
+    if marker.exists():
+        raise SystemExit("predictions already committed")
+    wanted = suites()
+    grid = (p_grid(root) if "P" in wanted else []) + (u_grid(root) if "U" in wanted else [])
+    raw = canonical_json(grid)
+    payload = root / "predictions.json.gz"
+    temporary = payload.with_suffix(".tmp")
+    temporary.write_bytes(gzip.compress(raw, mtime=0))
+    temporary.replace(payload)
+    with marker.open("x") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        handle.write(canonical_json(dict(sha256=digest(raw), rows=len(grid), time=now())).decode())
+        handle.flush()
+        os.fsync(handle.fileno())
+    print(json.dumps({"committed": digest(raw), "rows": len(grid)}))
+
+
+# ---------------------------------------------------------------- scoring
+def score(root: Path) -> None:
+    commitment = read(root / "commitment.json")["sha256"]
+    raw = gzip.decompress((root / "predictions.json.gz").read_bytes())
+    if digest(raw) != commitment:
+        raise ValueError("prediction_digest_mismatch")
+    results = {}
+    wanted = suites()
+    catalogue: list[tuple[str, str, Any]] = [
+        ("P", EDITION_P, _build_p_arm),
+        ("U", EDITION_U, _build_u_arm),
+    ]
+    SUITES = [row for row in catalogue if row[0] in wanted]
+    for suite_raw, edition, builder in SUITES:
+        suite: Literal["P", "U"] = "P" if suite_raw == "P" else "U"
+        manifest = read(root / f"{suite}.manifest.json")
+        package = package_of(root, suite)
+        binding = PartitionBinding(suite, edition, package, manifest["public_sha256"], manifest["sealed_sha256"])
+        sealed = (root / f"{suite}.sealed.json").read_bytes()
+        if digest(sealed) != binding.sealed_sha256:
+            raise ValueError("sealed_digest_mismatch")
+        arms = []
+        for path in sorted((root / "traces" / f"{package}-{suite}").glob("*.json")):
+            trace = read(path)
+            retained = [canonical_json(event) for event in trace.get("events", [])]
+            if suite == "P":
+                arm_audit, _v2 = builder(trace, retained)
+            else:
+                arm_audit = builder(trace, retained)
+            arms.append(arm_audit)
+        arms.sort(key=lambda arm: (arm.cluster, arm.noise, arm.arm))
+        audit = ExecutionAudit(
+            version=2 if suite == "P" else 1,
+            suite=suite,
+            edition=edition,
+            package_sha256=package,
+            public_sha256=binding.public_sha256,
+            sealed_sha256=binding.sealed_sha256,
+            prediction_sha256=commitment,
+            observer_allowed_signers_sha256=ZERO,
+            arms=tuple(arms),
+        )
+        audit_bytes = canonical_json(audit.model_dump(mode="json"))
+        (root / f"{suite}.audit.json.gz").write_bytes(gzip.compress(audit_bytes, mtime=0))
+        report = _score(raw, sealed, binding, commitment, audit, digest(audit_bytes))
+        (root / f"{suite}.scores.json.gz").write_bytes(gzip.compress(canonical_json(report), mtime=0))
+        results[suite] = report["decision"]
+        print(suite, json.dumps(report["decision"]), flush=True)
+    write(root / "decisions.json", {"scored_utc": now(), "suites": results})
+
+
+# ---------------------------------------------------------------- report
+def report(root: Path) -> None:
+    ledgers = sorted((root / "ledgers").glob("*.jsonl"))
+    reconciled = reconcile_ledger(ledgers) if ledgers else {}
+    cells = list((root / "cells-p").glob("*.json")) if (root / "cells-p").is_dir() else []
+    summary = {
+        "generated_utc": generation(root)["generated_utc"],
+        "provider": {
+            "completion_model": os.environ["W5_COMPLETION_MODEL"],
+            "completion_url": os.environ["W5_COMPLETION_URL"],
+            "embedding_model": os.environ["W5_EMBEDDING_MODEL"],
+            "embedding_url": os.environ["W5_EMBEDDING_URL"],
+            "embedding_dimensions": 1024,
+            "min_interval_seconds": str(model_plan().min_interval_seconds),
+        },
+        "p_cells": {
+            "total": len(cells),
+            "predicted": sum(1 for path in cells if read(path)["status"] == "predicted"),
+            "failed": sum(1 for path in cells if read(path)["status"] == "failed"),
+        },
+        "ledger": reconciled,
+        "decisions": read(root / "decisions.json") if (root / "decisions.json").exists() else None,
+        "commitment": read(root / "commitment.json") if (root / "commitment.json").exists() else None,
+    }
+    write(root / "summary.json", summary)
+    print(json.dumps(summary, indent=2))
+
+
+PHASES = {
+    "generate": generate,
+    "publish-p": lambda root: asyncio.run(publish_p(root)),
+    "publish-u": lambda root: asyncio.run(publish_u(root)),
+    "commit": commit,
+    "score": score,
+    "report": report,
+}
+
+if __name__ == "__main__":
+    command, location = sys.argv[1:]
+    PHASES[command](root_of(location))
