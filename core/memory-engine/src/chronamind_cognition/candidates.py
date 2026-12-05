@@ -104,6 +104,9 @@ class Generation:
     candidates: tuple[Candidate, ...]
     recall: tuple[RecallGroup, ...]
     abstained: bool = False
+    # Which check discarded the attempt, never any source content. An abstention that cannot name
+    # its cause cannot be classified, and a confirmatory record has to classify every lost scenario.
+    reason: str | None = None
 
 
 class _Reference(Protocol):
@@ -270,6 +273,7 @@ async def generate_candidates[C: Context](
             if candidate.counts[0]:
                 candidates.append(candidate)
         return Generation(tuple(candidates), groups)
-    except Exception:
-        # Provider failures can carry source content. Discard the entire attempt, without logging or saving a prefix.
-        return Generation((), groups, abstained=True)
+    except Exception as error:
+        # Provider failures can carry source content. Discard the entire attempt, without logging or saving
+        # a prefix, and keep only the error type and message so the caller can classify the loss.
+        return Generation((), groups, abstained=True, reason=f"{type(error).__name__}:{error}"[:120])

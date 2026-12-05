@@ -170,6 +170,12 @@ def test_each_blind_call_contains_only_the_proposed_relation_and_one_readable_pa
 def test_a_provider_failure_discards_the_entire_attempt(failure: str) -> None:
     result = _generate(_Wire(failure))
     assert result.abstained and not result.candidates
+    # An abstention that cannot name its cause cannot be classified when a study loses a scenario.
+    assert result.reason and ":" in result.reason
+
+
+def test_an_ungrounded_quote_names_itself() -> None:
+    assert _generate(_Wire("ungrounded")).reason == "ValueError:ungrounded_score"
 
 
 def test_no_proposed_relation_makes_no_blind_calls() -> None:

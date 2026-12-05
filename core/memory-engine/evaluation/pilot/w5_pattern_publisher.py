@@ -283,7 +283,10 @@ async def discover(
         provider=proposals,
     )
     if generated.abstained:
-        raise ValueError("incomplete_primary_generation" + (":" + proposals.failure if proposals.failure else ""))
+        # The engine keeps the check that discarded the attempt; the provider wrapper keeps the call
+        # that failed inside it. Neither carries source content, and together they classify the loss.
+        cause = proposals.failure or generated.reason or "unattributed"
+        raise ValueError(f"incomplete_primary_generation:{cause}")
     eligible = tuple(c.predicate for c in generated.candidates)
     groups = dict.fromkeys(g.artifact_ids for g in generated.recall)
     left = []
