@@ -19,6 +19,9 @@ name: Claude Code Review
 #
 # Same-repository, non-draft, non-Dependabot PRs only: fork and Dependabot PRs never receive the OAuth secret.
 #
+# Temporarily disabled while the Claude Code quota is exhausted. Set the repository variable
+# CLAUDE_CODE_ENABLED=true to re-enable this workflow without restoring any action configuration.
+#
 # Verifying the reviewer itself: the repository variable CLAUDE_REVIEW_MODE does not affect it, but the reviewer cannot
 # prove it finds bugs by going green. Plant a defect in a throwaway PR (a guard deleted from a migration's trigger, an
 # `assemble` bypass on a read path) and confirm it is reported inline; do this after any change to REVIEW.md, the skill,
@@ -40,7 +43,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]' &&
       github.event.pull_request.user.login != 'dependabot[bot]' &&
-      !endsWith(vars.CLAUDE_REVIEW_MODE, 'native')
+      !endsWith(vars.CLAUDE_REVIEW_MODE, 'native') &&
+      vars.CLAUDE_CODE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # `contents: write` is the *only* elevated grant, and it exists for one mutation: `resolveReviewThread`, which
