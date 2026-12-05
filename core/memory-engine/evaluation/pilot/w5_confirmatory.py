@@ -339,7 +339,12 @@ async def publish_p(root: Path) -> None:
     gen = generation(root)
     roster = gen["P"]["roster"]
     package = package_of(root, "P")
-    public = PublicPatterns.model_validate_json((root / "P.public.json").read_bytes())
+    # The public partition is what the cohort actually is. Parsing it without checking it against the
+    # manifest it was generated from would let a changed input publish under unchanged provenance.
+    public_raw = (root / "P.public.json").read_bytes()
+    if digest(public_raw) != read(root / "P.manifest.json")["public_sha256"]:
+        raise ValueError("public_partition_digest_mismatch")
+    public = PublicPatterns.model_validate_json(public_raw)
     cells = root / "cells-p"
     cells.mkdir(mode=0o700, exist_ok=True)
     ledgers = root / ("ledgers-" + trace_tag())
@@ -506,16 +511,62 @@ async def publish_u(root: Path) -> None:
 
 
 # ---------------------------------------------------------------- commitment
+PATTERN_STEPS = 9
+
+
+def p_trace_manifest(root: Path) -> list[dict[str, Any]]:
+    """One retained trace per scenario arm, bound to this edition, package and principal.
+
+    The scorer reads a trace's own events, so a trace that merely sits in the right directory proves
+    nothing about what produced it. Every expected trace is located by its derived principal and its
+    identity is checked against the bytes it claims to describe before a commitment may exist.
+    """
+    package = package_of(root, "P")
+    manifest: list[dict[str, Any]] = []
+    for cluster in generation(root)["P"]["roster"]:
+        payload = read(root / "cells-p" / f"{cluster}.json")["rows"]
+        for arm_index, arm in enumerate(P_ARMS):
+            principal = "w5-" + digest(canonical_json([package, cluster, "scenario", arm]))
+            matches = sorted(root.glob(f"traces-*/{package}-P/{principal}.json"))
+            if len(matches) != 1:
+                raise ValueError(f"missing_or_duplicate_trace:{cluster}:{arm}")
+            raw = matches[0].read_bytes()
+            trace = json.loads(raw)
+            expected = dict(
+                edition=EDITION_P,
+                package_sha256=package,
+                suite="P",
+                cluster=cluster,
+                noise="scenario",
+                arm=arm,
+                principal=principal,
+            )
+            for field, value in expected.items():
+                if trace.get(field) != value:
+                    raise ValueError(f"trace_identity_mismatch:{cluster}:{arm}:{field}")
+            if trace.get("slots") != payload[arm_index][:4]:
+                raise ValueError(f"trace_slot_mismatch:{cluster}:{arm}")
+            manifest.append(dict(principal=principal, cluster=cluster, arm=arm, sha256=digest(raw)))
+    return manifest
+
+
 def p_grid(root: Path) -> list[dict[str, Any]]:
     gen = generation(root)
+    roster = gen["P"]["roster"]
     rows: list[dict[str, Any]] = []
-    for cluster in gen["P"]["roster"]:
+    for cluster in roster:
         cell = read(root / "cells-p" / f"{cluster}.json")
         if cell["status"] != "predicted":
             raise ValueError(f"incomplete_p_cell:{cluster}:{cell['status']}")
         payload = cell["rows"]
         if digest(canonical_json(payload)) != cell["prediction_sha256"]:
             raise ValueError(f"cell_digest_mismatch:{cluster}")
+        # A short or over-long cell would commit a grid the sealed reader rejects only after gold is
+        # open, so the exact ordered shape is required before a commitment can exist at all.
+        if len(payload) != len(P_ARMS):
+            raise ValueError(f"p_cell_arm_count_mismatch:{cluster}:{len(payload)}")
+        if any(len(arm_rows) != PATTERN_STEPS for arm_rows in payload):
+            raise ValueError(f"p_cell_step_count_mismatch:{cluster}")
         for arm_index, arm in enumerate(P_ARMS):
             for step, decision in enumerate(payload[arm_index]):
                 rows.append(
@@ -524,6 +575,8 @@ def p_grid(root: Path) -> list[dict[str, Any]]:
                         decision=decision,
                     )
                 )
+    if len(rows) != len(roster) * len(P_ARMS) * PATTERN_STEPS:
+        raise ValueError(f"p_grid_shape_mismatch:{len(rows)}")
     return rows
 
 
@@ -582,33 +635,53 @@ def commit(root: Path) -> None:
             continue
         marker = root / f"commitment-{suite}.json"
         payload = root / f"predictions-{suite}.json.gz"
-        if marker.exists():
-            raise SystemExit(f"{suite} predictions already committed")
-        grid = builder(root)
-        raw = canonical_json(grid)
-        temporary = payload.with_suffix(".tmp")
-        temporary.write_bytes(gzip.compress(raw, mtime=0))
-        temporary.replace(payload)
-        manifest = read(root / f"{suite}.manifest.json")
-        record = dict(
-            suite=suite,
-            edition=EDITION_P if suite == "P" else EDITION_U,
-            package_sha256=package_of(root, suite),
-            public_sha256=manifest["public_sha256"],
-            sealed_sha256=manifest["sealed_sha256"],
-            generation_sha256=digest((root / "generation.json").read_bytes()),
-            provider_plan_sha256=generation(root)["provider_plan_sha256"],
-            revision=_revision(),
-            grid_sha256=digest(raw),
-            rows=len(grid),
-            time=now(),
-        )
-        with marker.open("x") as handle:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            handle.write(canonical_json(record).decode())
-            handle.flush()
-            os.fsync(handle.fileno())
-        print(json.dumps({"suite": suite, "committed": digest(raw), "rows": len(grid)}))
+        # Check-then-write was a race: two callers could both pass the existence check and both stage a
+        # payload before either created the marker. The lock serialises the whole commitment instead.
+        with (root / f".commitment-{suite}.lock").open("a") as serialise:
+            fcntl.flock(serialise.fileno(), fcntl.LOCK_EX)
+            if marker.exists():
+                raise SystemExit(f"{suite} predictions already committed")
+            grid = builder(root)
+            traces = p_trace_manifest(root) if suite == "P" else []
+            raw = canonical_json(grid)
+            temporary = payload.with_suffix(".tmp")
+            temporary.write_bytes(gzip.compress(raw, mtime=0))
+            temporary.replace(payload)
+            _commit_record(root, suite, marker, raw, traces, len(grid))
+
+
+def _commit_record(
+    root: Path,
+    suite: str,
+    marker: Path,
+    raw: bytes,
+    traces: list[dict[str, Any]],
+    rows: int,
+) -> None:
+    """Write the one-shot commitment, including the traces and the grid it binds."""
+    if marker.exists():  # pragma: no cover - the caller holds the lock
+        raise SystemExit(f"{suite} predictions already committed")
+    manifest = read(root / f"{suite}.manifest.json")
+    record = dict(
+        suite=suite,
+        edition=EDITION_P if suite == "P" else EDITION_U,
+        package_sha256=package_of(root, suite),
+        public_sha256=manifest["public_sha256"],
+        sealed_sha256=manifest["sealed_sha256"],
+        generation_sha256=digest((root / "generation.json").read_bytes()),
+        provider_plan_sha256=generation(root)["provider_plan_sha256"],
+        revision=_revision(),
+        grid_sha256=digest(raw),
+        rows=rows,
+        traces_sha256=digest(canonical_json(traces)),
+        trace_count=len(traces),
+        time=now(),
+    )
+    with marker.open("x") as handle:
+        handle.write(canonical_json(record).decode())
+        handle.flush()
+        os.fsync(handle.fileno())
+    print(json.dumps({"suite": suite, "committed": digest(raw), "rows": rows}))
 
 
 # ---------------------------------------------------------------- scoring
