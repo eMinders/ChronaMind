@@ -203,10 +203,38 @@ percent of cells and no arm is favoured by construction — the failure happens 
 scenario probe in two of the three cases — but it is a limitation of this edition and not a footnote to
 be dropped.
 
-**At the time of writing the P suite has no verdict.** `v5` is publishing with no failed cell
-outstanding, no commitment, and no sealed byte read; at the measured rate it needs about five more
-hours. When it completes it must still satisfy the same conjunction, including zero false admissions. A
-run that is still going is not a gate that passed, and neither is a run that has been stopped twice.
+### The blocker that outlasted the others: a free-tier daily embedding quota
+
+Once the transport defects were fixed, the run failed five more scenarios in a burst — and the burst
+is not the same failure. Those cells died with the same `incomplete_primary_generation` message, but
+the ledgers show what actually happened: four consecutive `embed` attempts were refused with HTTP 429
+and a `Retry-After` of 90 seconds, which is the capped value the transport will wait. The candidate
+generator treats an unusable embedder as "no candidates", so it abstains, and the cell is lost with a
+message that names the wrong layer. A direct probe names it correctly:
+
+> `RESOURCE_EXHAUSTED` — *Quota exceeded for metric:
+> generativelanguage.googleapis.com/embed_content_free_tier_requests, limit: 1000, model:
+> gemini-embedding-2 … Embed content requests per day limit exceeded on Free Tier. Please retry in
+> 5h41m.*
+
+The free tier allows **1,000 embedding requests per day**. This edition needs one embedding call per
+scenario — measured at 1 to 4 items each — so a 384-scenario edition fits in one day's quota only if
+nothing else uses the key. Earlier editions, the integration test and the probes did use it, and the
+quota was gone after 188 published scenarios. Every subsequent scenario would spend four 90-second
+waits and then fail, so the publication was stopped rather than allowed to burn the window and the
+quota.
+
+This is the third distinct external limit this edition has met, and the record should be plain about
+what each one was: CoArena's 10 requests/minute per key (solved by four keys with one clock each and a
+retry ladder that outlasts a minute), the model occasionally answering with a document the edition
+cannot use (solved by classifying it as a schema attempt), and now Gemini's 1,000 requests/day on the
+free tier, which no amount of pacing fixes. The suite resumes when that quota resets; a paid embedding
+key would remove the limit but is not something this run may assume.
+
+**At the time of writing the P suite has no verdict.** `v5` holds 188 published scenarios, 5 failed and
+re-attemptable, no commitment, and no sealed byte read. When it completes it must still satisfy the
+same conjunction, including zero false admissions. A run that is still going is not a gate that passed,
+and neither is a run that has been stopped three times for three different reasons.
 
 ## Two engineering findings closed in this edition
 
@@ -308,4 +336,5 @@ re-run at that revision, not at a later one.
 | Retained evidence: U summary | `reports/w5/confirmatory_v3_u.json.gz` |
 | Retained evidence: P throughput arithmetic | `reports/w5/g5_throughput_blocker.json.gz` |
 | Retained evidence: the 429 ladder that stopped v4 | `reports/w5/g5_credential_refusal_ladder.json.gz` |
-| Retained evidence: the two re-attempted cells | `reports/w5/g5_abandoned_cell_ledgers.json.gz` |
+| Retained evidence: the re-attempted cells | `reports/w5/g5_abandoned_cell_ledgers.json.gz` |
+| Retained evidence: the embedding quota refusal | `reports/w5/g5_embedding_quota_exhausted.json.gz` |
