@@ -125,6 +125,18 @@ database because the launcher polled for a transient unit that had not yet start
 never fairly attempted; the current chain gives each launch its own database and runs shards strictly
 one at a time.
 
+## A defect this edition surfaced but did not fix
+
+`chronamind_cognition.pipeline` builds an `infer` call's source list from **every scored row**
+(`sources = [item.artifact_id for item in candidate.evidence]`), and `relation_ledger` rejects a source
+whose `predicate.observation(...)` is `None` with `relation_source_mismatch`. An `outside_context` row —
+a fact that is not about the predicate — therefore fails the whole call when it appears alongside
+supporting facts. The correct source list is `candidate.proposal_sources`, the rows that proposed the
+relation, but changing it moves what the engine accepts and needs its own decision entry and controls
+under this repository's engine rules. It is recorded here as a tracked follow-up rather than fixed
+inside a gate publication. It does not affect this suite: `discover()` reads `Generation.candidates`
+directly and never issues `infer`.
+
 ## What would close this gate
 
 One of:
