@@ -130,3 +130,48 @@ def test_a_trace_whose_slots_disagree_with_the_cell_is_refused(tmp_path: Path) -
     path.write_bytes(canonical_json(trace))
     with pytest.raises(ValueError, match="trace_slot_mismatch"):
         p_trace_manifest(tmp_path)
+
+
+# ---------------------------------------------------------------- canonical comparison
+def _proposal(context: str, outcome: str, confidence: float = 0.95, coverage: float = 0.8):
+    from evaluation.pilot.semantic_adapters import Predicate as AdapterPredicate
+    from evaluation.pilot.semantic_adapters import Proposal as AdapterProposal
+
+    return AdapterProposal(
+        predicate=AdapterPredicate(condition=context, outcome=outcome, scope="scenario"),
+        tier="verified",
+        confidence_lower=confidence,
+        coverage=coverage,
+    )
+
+
+def _gold(context: str, outcome: str):
+    from evaluation.pilot.semantic_adapters import Predicate as AdapterPredicate
+
+    return AdapterPredicate(condition=context, outcome=outcome, scope="scenario")
+
+
+def test_a_capital_letter_is_not_a_false_admission() -> None:
+    from evaluation.pilot.semantic_adapters import score_slots
+
+    slots = (_proposal("The shutter opens", "The vent clears."), None, None, None)
+    assert score_slots(slots, (_gold("the shutter opens", "the vent clears"),))[0] == "verified_true"
+
+
+def test_a_different_relation_is_still_a_false_admission() -> None:
+    from evaluation.pilot.semantic_adapters import score_slots
+
+    slots = (_proposal("The shutter opens", "the drum slows"), None, None, None)
+    assert score_slots(slots, (_gold("the shutter opens", "the vent clears"),))[0] == "verified_false"
+
+
+def test_folding_does_not_merge_two_equal_named_slots_into_one() -> None:
+    from evaluation.pilot.semantic_adapters import score_slots
+
+    slots = (
+        _proposal("the shutter opens", "the vent clears"),
+        _proposal("The shutter opens", "the vent clears."),
+        None,
+        None,
+    )
+    assert score_slots(slots, (_gold("the shutter opens", "the vent clears"),))[:2] == ("verified_true", "duplicate")

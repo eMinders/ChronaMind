@@ -54,7 +54,7 @@ from evaluation.pilot.w5_user_publisher import PublicUsers
 from tests.integration.schema import engine_database
 from tests.integration.test_api_wiring_lifecycle_db import caller, world
 
-EDITION_P = "own_P_prospective_v7"
+EDITION_P = "own_P_prospective_v8"
 EDITION_U = "own_U_prospective_v2"
 P_SCENARIOS = int(os.environ.get("W5_P_SCENARIOS", "120"))
 U_USERS = int(os.environ.get("W5_U_USERS", "24"))
