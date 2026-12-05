@@ -15,4 +15,7 @@ class GraphState(BaseModel):
     messages: Annotated[list, add_messages] = Field(
         default_factory=list, description="The messages in the conversation"
     )
+    submission_digest: str | None = Field(
+        default=None, description="Identity of the last chat submission or interrupt answer"
+    )
     long_term_memory: str = Field(default="", description="The long term memory of the conversation")

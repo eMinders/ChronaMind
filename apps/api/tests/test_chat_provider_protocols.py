@@ -16,6 +16,7 @@ from app.schemas.chat import Message
 from app.services.llm import registry
 from app.services.llm.router import DynamicLLMRouter
 from app.services.llm.service import LLMService
+from app.services.llm.stream_completion import IncompleteProviderStream
 from app.utils import graph as graph_utils
 
 
@@ -117,6 +118,74 @@ def test_graph_answer_matches_upstream_protocol(monkeypatch, provider, stream):
     asyncio.run(chat())
     assert len(requests) == 1
     assert str(requests[0].url) == root + ("/v1/chat/completions" if is_openai else "/v1/messages")
+
+
+def test_anthropic_stop_reason_cannot_substitute_for_message_stop(monkeypatch):
+    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-key")
+    model = DynamicLLMRouter().get_chat_model(provider="anthropic", model="demo")
+
+    async def send(client, request, **kwargs):
+        events = _response("anthropic", True).text.split("event: message_stop")[0]
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=events, request=request)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "send", send)
+
+    async def read():
+        with pytest.raises(IncompleteProviderStream):
+            async for _ in model.astream("hi"):
+                pass
+
+    asyncio.run(read())
+
+
+@pytest.mark.parametrize("terminal", [None, "response.completed", "response.incomplete", "response.failed", "error"])
+def test_responses_api_stream_requires_successful_completion(monkeypatch, terminal):
+    model = DynamicLLMRouter().get_chat_model(provider="openai", model="demo", use_responses_api=True)
+
+    async def send(client, request, **kwargs):
+        assert request.url.path.endswith("/responses")
+        events = [
+            {
+                "type": "response.output_text.delta",
+                "content_index": 0,
+                "output_index": 0,
+                "item_id": "message",
+                "sequence_number": 1,
+                "delta": "hello",
+            }
+        ]
+        if terminal == "error":
+            events.append(
+                {"type": "error", "code": "server_error", "message": "failed", "param": None, "sequence_number": 2}
+            )
+        elif terminal:
+            events.append(
+                {
+                    "type": terminal,
+                    "sequence_number": 2,
+                    "response": {
+                        "id": "resp_test",
+                        "created_at": 1,
+                        "object": "response",
+                        "model": "demo",
+                        "status": terminal.removeprefix("response."),
+                        "output": [],
+                    },
+                }
+            )
+        data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=data, request=request)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "send", send)
+
+    async def read():
+        return "".join([chunk.text async for chunk in model.astream("hi")])
+
+    if terminal == "response.completed":
+        assert asyncio.run(read()) == "hello"
+    else:
+        with pytest.raises(IncompleteProviderStream):
+            asyncio.run(read())
 
 
 def test_anthropic_connection_error_retries_then_falls_back(monkeypatch):
