@@ -75,6 +75,10 @@ class ExternalModelPlan(Record):
     # never above it. One key is the default and describes every earlier edition.
     min_interval_seconds: Decimal = Field(gt=0, le=120)
     chat_credential_count: int = Field(default=1, ge=1, le=8)
+    # The embedding provider meters its own quota, so it rotates on its own count. One key is the
+    # default and describes every earlier edition; both counts are bound into the signed plan, so a
+    # launch cannot quietly run with fewer keys than the edition assumed.
+    embedding_credential_count: int = Field(default=1, ge=1, le=8)
     proposal_prompt: str = Field(min_length=1)
     freeform_prompt: str = Field(min_length=1)
     score_prompt: str = Field(min_length=1)
@@ -239,24 +243,33 @@ class ExternalMeteredModel:
         log: Path,
         credential: str | Sequence[str],
         *,
-        embedding_credential: str | None = None,
+        embedding_credential: str | Sequence[str] | None = None,
         sleeper: object = asyncio.sleep,
     ) -> None:
         credentials = (credential,) if isinstance(credential, str) else tuple(credential)
-        if not credentials or not all(credentials) or not embedding_credential:
+        embeddings = (
+            (embedding_credential,) if isinstance(embedding_credential, str) else tuple(embedding_credential or ())
+        )
+        if not credentials or not all(credentials) or not embeddings or not all(embeddings):
             # Two distinct secrets. A missing embedding credential must never fall back to the
             # chat secret, which would send one provider's key to the other provider.
             raise ValueError("provider_credential_required")
-        if len(set(credentials)) != len(credentials) or embedding_credential in credentials:
+        if (
+            len(set(credentials)) != len(credentials)
+            or len(set(embeddings)) != len(embeddings)
+            or set(credentials) & set(embeddings)
+        ):
             # Rotation is only meaningful across distinct keys, and one key must never serve both
             # operations. A repeat would silently move this run's rate onto one provider bucket.
             raise ValueError("distinct_provider_credentials_required")
         if len(credentials) != plan.chat_credential_count:
             raise ValueError("chat_credential_count_mismatch")
+        if len(embeddings) != plan.embedding_credential_count:
+            raise ValueError("embedding_credential_count_mismatch")
         self.plan = plan
         self.client = client
         self.credentials = credentials
-        self.embedding_credential = embedding_credential
+        self.embedding_credentials = embeddings
         self.log = log.open("xb")
         self.sleeper = sleeper
         self.calls = self.inputs = self.outputs = 0
@@ -270,7 +283,10 @@ class ExternalMeteredModel:
             for index in range(len(credentials))
         )
         self.chat_pacer = self.chat_pacers[0]
-        self.embed_pacer = pacer_for(plan.embedding_url, float(plan.min_interval_seconds))
+        self.embedding_pacers = tuple(
+            pacer_for(plan.embedding_url, float(plan.min_interval_seconds), index) for index in range(len(embeddings))
+        )
+        self.embed_pacer = self.embedding_pacers[0]
 
     # ---- ledger -------------------------------------------------------------------------
     def record(self, data: dict) -> None:
@@ -307,7 +323,7 @@ class ExternalMeteredModel:
     def _request_headers(self, embedding: bool, credential_index: int = 0) -> dict[str, str]:
         headers = {"content-type": "application/json", "accept": "application/json"}
         if embedding:
-            headers["x-goog-api-key"] = self.embedding_credential
+            headers["x-goog-api-key"] = self.embedding_credentials[credential_index]
         else:
             headers["authorization"] = "Bearer " + self.credentials[credential_index]
         return headers
@@ -331,8 +347,8 @@ class ExternalMeteredModel:
             # The credential is chosen per physical attempt, so a rate-limited key is skipped by
             # the retry instead of being retried into the same wall.
             if embedding:
-                credential_index = 0
-                pacer = self.embed_pacer
+                credential_index = _next_credential(plan.embedding_url, len(self.embedding_credentials))
+                pacer = self.embedding_pacers[credential_index]
             else:
                 credential_index = _next_credential(plan.completion_url, len(self.credentials))
                 pacer = self.chat_pacers[credential_index]
@@ -675,6 +691,22 @@ def reconcile_ledger(paths: Sequence[Path]) -> dict[str, object]:
         unsettled_posts=len(unsettled),
         retried_posts=sum(1 for post in posts.values() if post["retried"]),
         credentials_used=len({int(row["credential_index"]) for row in seen if "credential_index" in row}),
+        # The two providers meter separately, and the indices are per endpoint, so a union count
+        # would read "one key" for a run that used one chat key and one embedding key.
+        chat_credentials_used=len(
+            {
+                int(row["credential_index"])
+                for row in seen
+                if "credential_index" in row and row.get("operation") != "embed"
+            }
+        ),
+        embedding_credentials_used=len(
+            {
+                int(row["credential_index"])
+                for row in seen
+                if "credential_index" in row and row.get("operation") == "embed"
+            }
+        ),
         engine_evidence_rows=engine_rows,
         input_tokens=prompt,
         output_tokens=completion,

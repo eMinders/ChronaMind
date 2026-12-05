@@ -469,6 +469,8 @@ async def execute_pattern(
     token: str | Sequence[str],
     tls: ssl.SSLContext | bool,
     trace: _TraceDirectory | None = None,
+    *,
+    embedding_token: str | Sequence[str] | None = None,
 ) -> list[list[object]]:
     method = CognitionMethod(**config.method.model_dump())
     external = isinstance(config.model, ExternalModelPlan)
@@ -497,7 +499,11 @@ async def execute_pattern(
                     client,
                     log,
                     token,
-                    embedding_credential=os.environ.get("W5_EMBEDDING_TOKEN") or None,
+                    embedding_credential=(
+                        embedding_token
+                        if embedding_token is not None
+                        else (os.environ.get("W5_EMBEDDING_TOKEN") or None)
+                    ),
                 )
             elif tokenizer is not None:
                 model = MeteredModel(config.model, tokenizer, client, log)

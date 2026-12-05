@@ -54,7 +54,7 @@ from evaluation.pilot.w5_user_publisher import PublicUsers
 from tests.integration.schema import engine_database
 from tests.integration.test_api_wiring_lifecycle_db import caller, world
 
-EDITION_P = "own_P_prospective_v5"
+EDITION_P = "own_P_prospective_v6"
 EDITION_U = "own_U_prospective_v2"
 P_SCENARIOS = int(os.environ.get("W5_P_SCENARIOS", "120"))
 U_USERS = int(os.environ.get("W5_U_USERS", "24"))
@@ -152,6 +152,41 @@ def chat_credentials() -> tuple[str, ...]:
     return tokens
 
 
+def embedding_credentials() -> tuple[str, ...]:
+    """The signed embedding credentials, in a fixed order, read from files by path.
+
+    The embedding provider meters its own quota, which no amount of pacing can stretch past, so it
+    rotates on its own count and never borrows a chat key. ``W5_EMBEDDING_TOKEN_FILES`` names one
+    file per credential; ``W5_EMBEDDING_TOKEN`` stays the single-key form every earlier edition used.
+    """
+    listed = [part for part in os.environ.get("W5_EMBEDDING_TOKEN_FILES", "").split(os.pathsep) if part]
+    paths = listed or [part for part in [os.environ.get("W5_EMBEDDING_TOKEN", "")] if part]
+    tokens = tuple(Path(path).read_text().strip() for path in paths)
+    if not tokens or not all(tokens):
+        raise ValueError("provider_credential_required")
+    if len(set(tokens)) != len(tokens):
+        raise ValueError("distinct_provider_credentials_required")
+    return tokens
+
+
+def shard() -> tuple[int, int]:
+    """The positional slice of the cohort this process publishes, as ``index/count``.
+
+    A scenario is an independent unit — its own database, scope, ledger and trace — so one cohort can
+    be published by several processes at once, and the provider sees overlapping requests instead of
+    one every ten seconds. The slice is positional and fixed at launch, so which process published a
+    cell can never depend on how another cell turned out.
+    """
+    raw = os.environ.get("W5_SHARD", "0/1")
+    parts = raw.split("/")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        raise ValueError(f"invalid_w5_shard:{raw}")
+    index, count = (int(part) for part in parts)
+    if not 0 <= index < count <= 16:
+        raise ValueError(f"invalid_w5_shard:{raw}")
+    return index, count
+
+
 def model_plan() -> ExternalModelPlan:
     return ExternalModelPlan(
         completion_url=os.environ["W5_COMPLETION_URL"],
@@ -164,17 +199,25 @@ def model_plan() -> ExternalModelPlan:
         temperature=0,
         seed=20261204,
         max_output_tokens=1024,
-        max_input_tokens_per_attempt=2048,
+        # The relay in front of this endpoint prepends its own preamble to every request, so the
+        # bound that guards settlement has to cover the preamble as well as this edition's prompt.
+        max_input_tokens_per_attempt=int(os.environ.get("W5_MAX_INPUT_TOKENS", "8192")),
         max_attempts_per_call=4,
         min_interval_seconds=Decimal(os.environ.get("W5_MIN_INTERVAL_SECONDS", "6.2")),
         chat_credential_count=int(os.environ.get("W5_CHAT_CREDENTIAL_COUNT", "1")),
+        embedding_credential_count=int(os.environ.get("W5_EMBEDDING_CREDENTIAL_COUNT", "1")),
         proposal_prompt=PROPOSAL_PROMPT,
         freeform_prompt=FREEFORM_PROMPT,
         score_prompt=SCORE_PROMPT,
         input_usd_per_million=CHAT_INPUT_USD_PER_MILLION,
         output_usd_per_million=CHAT_OUTPUT_USD_PER_MILLION,
         embedding_usd_per_million=EMBEDDING_USD_PER_MILLION,
-        budget=ExternalProviderBudget(calls=40, input_tokens=81_920, output_tokens=40_960, cost_usd=Decimal("1")),
+        budget=ExternalProviderBudget(
+            calls=40,
+            input_tokens=int(os.environ.get("W5_BUDGET_INPUT_TOKENS", "163840")),
+            output_tokens=40_960,
+            cost_usd=Decimal("1"),
+        ),
     )
 
 
@@ -288,12 +331,17 @@ async def publish_p(root: Path) -> None:
     ledgers = root / ("ledgers-" + os.environ.get("W5_TRACE_TAG", "1"))
     ledgers.mkdir(mode=0o700, exist_ok=True)
     tokens = chat_credentials()
+    embeddings = embedding_credentials()
+    index, count = shard()
+    slice_of = [case for position, case in enumerate(public.scenarios) if position % count == index]
+    if count > 1:
+        write(root / f"shard-{index}of{count}.json", dict(index=index, count=count, scenarios=len(slice_of)))
     deadline = datetime.now(UTC) + timedelta(hours=long_hours())
     os.environ["W5_OBSERVER_TRACE_DIR"] = str(trace_root(root))
     async with engine_world() as (conninfo, role, schema, _url, methods):
         config = pattern_config(root, role, schema, roster, methods["probe"])
         with _reserve_observer_trace_dir(package, "P") as trace:
-            for case in public.scenarios:
+            for case in slice_of:
                 path = cells / f"{case.cluster}.json"
                 if path.exists() and _json(path)["status"] == "predicted":
                     # A resumed run must find the retained trace before it trusts the cell;
@@ -305,7 +353,17 @@ async def publish_p(root: Path) -> None:
                 write(path, dict(cluster=case.cluster, status="started", started=now()))
                 try:
                     rows = await execute_pattern(
-                        config, conninfo, package, case, ledgers, deadline, None, tokens, True, trace
+                        config,
+                        conninfo,
+                        package,
+                        case,
+                        ledgers,
+                        deadline,
+                        None,
+                        tokens,
+                        True,
+                        trace,
+                        embedding_token=embeddings,
                     )
                     journal(root, "p", dict(cluster=case.cluster, status="predicted", rows=len(rows)))
                     write(

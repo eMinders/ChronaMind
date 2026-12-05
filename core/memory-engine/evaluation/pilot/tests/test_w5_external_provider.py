@@ -85,6 +85,7 @@ def model(
     recorder: Recorder,
     *,
     credentials: tuple[str, ...] | None = None,
+    embedding: str | tuple[str, ...] = "embed-key",
     reset_clocks: bool = True,
     **overrides: object,
 ) -> ExternalMeteredModel:
@@ -102,7 +103,7 @@ def model(
         client,
         tmp_path / "ledger.jsonl",
         credentials if credentials is not None else "chat-key",
-        embedding_credential="embed-key",
+        embedding_credential=embedding,
     )
     _OPEN.append(instance)
     instance.sleeper = sleeper
@@ -534,6 +535,87 @@ def test_a_rate_limited_key_hands_the_retry_to_another_key(tmp_path: Path) -> No
     assert _bearers(recorder) == ["Bearer key-a", "Bearer key-b"]
     rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
     assert [row["credential_index"] for row in rows if row["status"] == "response"] == [0, 1]
+
+
+def _embed_answers(count: int) -> Recorder:
+    return Recorder(
+        [
+            httpx.Response(200, json=embed_body(v64(1.0)), headers={"x-request-id": f"e{index}"})
+            for index in range(count)
+        ]
+    )
+
+
+def _embed_keys(recorder: Recorder) -> list[str]:
+    return [request.headers["x-goog-api-key"] for request in recorder.requests]
+
+
+def test_embedding_credentials_rotate_one_for_one(tmp_path: Path) -> None:
+    import asyncio
+
+    keys = ("emb-a", "emb-b", "emb-c")
+    recorder = _embed_answers(6)
+    instance = model(tmp_path, recorder, embedding=keys, embedding_credential_count=3)
+    for _ in range(6):
+        asyncio.run(instance.embed(["passage"]))
+    assert _embed_keys(recorder) == list(keys * 2)
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert [row["credential_index"] for row in rows if row["status"] == "reserved"] == [0, 1, 2, 0, 1, 2]
+    totals = reconcile_ledger([tmp_path / "ledger.jsonl"])
+    assert totals["embedding_credentials_used"] == 3
+    # A union count would read one key here only if the two providers were conflated; they are not.
+    assert totals["chat_credentials_used"] == 0
+
+
+def test_repeated_embedding_credential_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="distinct_provider_credentials_required"):
+        model(tmp_path, _embed_answers(1), embedding=("same", "same"), embedding_credential_count=2)
+
+
+def test_embedding_credential_count_must_match_the_signed_plan(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="embedding_credential_count_mismatch"):
+        model(tmp_path, _embed_answers(1), embedding=("emb-a", "emb-b"), embedding_credential_count=1)
+    with pytest.raises(ValueError, match="embedding_credential_count_mismatch"):
+        model(tmp_path, _embed_answers(1), embedding=("emb-a",), embedding_credential_count=3)
+
+
+def test_a_rate_limited_embedding_key_hands_the_retry_to_another_key(tmp_path: Path) -> None:
+    import asyncio
+
+    # The quota that stopped the previous edition was per key, so a retry that stayed on the
+    # refused key would spend the ladder inside one exhausted bucket.
+    recorder = Recorder(
+        [
+            httpx.Response(429, headers={"retry-after": "0"}, json={"error": "quota"}),
+            httpx.Response(200, json=embed_body(v64(1.0)), headers={"x-request-id": "second"}),
+        ]
+    )
+    instance = model(tmp_path, recorder, embedding=("emb-a", "emb-b"), embedding_credential_count=2)
+    asyncio.run(instance.embed(["passage"]))
+    assert _embed_keys(recorder) == ["emb-a", "emb-b"]
+
+
+def test_each_embedding_credential_keeps_its_own_spacing_clock(tmp_path: Path) -> None:
+    import asyncio
+    import time
+
+    instance = model(
+        tmp_path,
+        _embed_answers(6),
+        embedding=("emb-a", "emb-b", "emb-c"),
+        embedding_credential_count=3,
+        min_interval_seconds=Decimal("0.2"),
+    )
+
+    async def burst() -> float:
+        started = time.monotonic()
+        for _ in range(6):
+            await instance.embed(["passage"])
+        return time.monotonic() - started
+
+    elapsed = asyncio.run(burst())
+    assert elapsed < 1.0, "embedding rotation did not open independent spacing clocks"
+    assert elapsed >= 0.18, "each embedding credential must still wait for its own interval"
 
 
 def test_each_credential_keeps_its_own_spacing_clock(tmp_path: Path) -> None:
