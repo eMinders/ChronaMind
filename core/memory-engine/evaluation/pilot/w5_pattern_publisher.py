@@ -236,16 +236,28 @@ class Proposals:
         self.model = model
         self.group_limit = group_limit
         self.calls: list[tuple[tuple[str, ...], Predicate | None]] = []
+        # The engine discards an attempt on any provider failure and reports only "abstained", which
+        # cannot tell a spent provider budget from an answer the edition cannot use. Keeping the last
+        # cause here lets the cell record which one it was, without the engine logging source content.
+        self.failure: str | None = None
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
         if len(self.calls) >= self.group_limit:
             raise ValueError("proposal_slot_overflow")
-        p = await self.model.propose(passages)
+        try:
+            p = await self.model.propose(passages)
+        except Exception as error:
+            self.failure = f"propose:{type(error).__name__}:{error}"[:120]
+            raise
         self.calls.append((passages, p))
         return p
 
     async def score(self, predicate: Predicate, passage: str) -> Score:
-        return await self.model.score(predicate, passage)
+        try:
+            return await self.model.score(predicate, passage)
+        except Exception as error:
+            self.failure = f"score:{type(error).__name__}:{error}"[:120]
+            raise
 
 
 async def discover(
@@ -271,7 +283,7 @@ async def discover(
         provider=proposals,
     )
     if generated.abstained:
-        raise ValueError("incomplete_primary_generation")
+        raise ValueError("incomplete_primary_generation" + (":" + proposals.failure if proposals.failure else ""))
     eligible = tuple(c.predicate for c in generated.candidates)
     groups = dict.fromkeys(g.artifact_ids for g in generated.recall)
     left = []

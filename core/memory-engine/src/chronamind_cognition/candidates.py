@@ -11,9 +11,9 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from custom_memory_engine.api.protected_attributes import contains_protected_attribute
 from custom_memory_engine.api.relation_predicate import RelationPredicate as Predicate
@@ -43,7 +43,16 @@ type Arm = Literal["semantic", "entity_cooccurrence", "temporal_window", "scope_
 class Score(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     state: State
-    quote: str = Field(min_length=2, max_length=2048)
+    # ``outside_context`` asserts that the passage is not about the predicate at all, so there is no
+    # span to quote and an empty quote is the correct answer. Every state that speaks about the
+    # predicate must still carry a span, and any span that is present must be found in the passage.
+    quote: str = Field(default="", max_length=2048)
+
+    @model_validator(mode="after")
+    def evidence_state_carries_a_quote(self) -> Self:
+        if self.state != "outside_context" and len(self.quote.strip()) < 2:
+            raise ValueError("quote_required_for_evidence_state")
+        return self
 
 
 class Provider(Protocol):
@@ -249,7 +258,10 @@ async def generate_candidates[C: Context](
             evidence: list[Evidence] = []
             for row in rows:
                 score = await provider.score(predicate, row.content)
-                if len(score.quote.strip()) < 2 or score.quote not in row.content:
+                quote = score.quote.strip()
+                if quote and score.quote not in row.content:
+                    raise ValueError("ungrounded_score")
+                if score.state != "outside_context" and not quote:
                     raise ValueError("ungrounded_score")
                 evidence.append(Evidence(row.artifact_id, tuple(sorted({r.source_id for r in row.provenance})), score))
             candidate = Candidate(
