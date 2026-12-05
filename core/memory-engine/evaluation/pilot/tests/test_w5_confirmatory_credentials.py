@@ -141,3 +141,32 @@ def test_every_scenario_falls_in_exactly_one_slice() -> None:
                     assert assignment[position] is None, "a scenario was assigned twice"
                     assignment[position] = index
         assert all(entry is not None for entry in assignment), "a scenario was assigned to nothing"
+
+
+# ---------------------------------------------------------------- trace scopes
+def test_single_process_keeps_the_default_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evaluation.pilot.w5_confirmatory import trace_tag
+
+    monkeypatch.delenv("W5_TRACE_TAG", raising=False)
+    monkeypatch.delenv("W5_SHARD", raising=False)
+    assert trace_tag() == "1"
+
+
+def test_shards_derive_distinct_scopes_without_a_manual_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two shards with one shared default scope means the second cannot publish at all.
+    from evaluation.pilot.w5_confirmatory import trace_tag
+
+    monkeypatch.delenv("W5_TRACE_TAG", raising=False)
+    tags = set()
+    for index in range(4):
+        monkeypatch.setenv("W5_SHARD", f"{index}/4")
+        tags.add(trace_tag())
+    assert len(tags) == 4
+
+
+def test_an_explicit_tag_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evaluation.pilot.w5_confirmatory import trace_tag
+
+    monkeypatch.setenv("W5_SHARD", "3/4")
+    monkeypatch.setenv("W5_TRACE_TAG", "1700")
+    assert trace_tag() == "1700"

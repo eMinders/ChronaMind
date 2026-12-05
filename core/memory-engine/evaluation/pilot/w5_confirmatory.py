@@ -96,9 +96,23 @@ def digest(raw: bytes) -> str:
     return sha256(raw).hexdigest()
 
 
+def trace_tag() -> str:
+    """The scope suffix for this process's attempts, ledgers and traces.
+
+    An explicit ``W5_TRACE_TAG`` wins. Otherwise a sharded launch derives one from its own slice, because
+    a fixed default would have every process reserve the same scope: the first would publish and the
+    rest would fail before reaching their scenarios.
+    """
+    explicit = os.environ.get("W5_TRACE_TAG", "").strip()
+    if explicit:
+        return explicit
+    index, count = shard()
+    return "1" if count == 1 else f"shard{index}of{count}"
+
+
 def journal(root: Path, tag: str, entry: dict[str, Any]) -> None:
     """Append-only attempt record; never rewritten by a resumed run."""
-    path = root / f"attempts-{os.environ.get('W5_TRACE_TAG', '1')}.jsonl"
+    path = root / f"attempts-{trace_tag()}.jsonl"
     with path.open("a") as handle:
         handle.write(canonical_json({"tag": tag, "at": now(), **entry}).decode())
         handle.flush()
@@ -223,7 +237,7 @@ def model_plan() -> ExternalModelPlan:
 
 def trace_root(root: Path) -> Path:
     """One retained trace scope per launch, so a resumed run never collides with earlier bytes."""
-    return root / ("traces-" + os.environ.get("W5_TRACE_TAG", "1"))
+    return root / ("traces-" + trace_tag())
 
 
 def generation(root: Path) -> dict[str, Any]:
@@ -328,7 +342,7 @@ async def publish_p(root: Path) -> None:
     public = PublicPatterns.model_validate_json((root / "P.public.json").read_bytes())
     cells = root / "cells-p"
     cells.mkdir(mode=0o700, exist_ok=True)
-    ledgers = root / ("ledgers-" + os.environ.get("W5_TRACE_TAG", "1"))
+    ledgers = root / ("ledgers-" + trace_tag())
     ledgers.mkdir(mode=0o700, exist_ok=True)
     tokens = chat_credentials()
     embeddings = embedding_credentials()
