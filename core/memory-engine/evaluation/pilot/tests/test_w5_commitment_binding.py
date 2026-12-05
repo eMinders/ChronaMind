@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from evaluation.harness.config import canonical_json
-from evaluation.pilot.w5_confirmatory import PATTERN_STEPS, p_grid, p_trace_manifest
+from evaluation.pilot.w5_confirmatory import EDITION_P, PATTERN_STEPS, p_grid, p_trace_manifest
 from evaluation.pilot.w5_publisher import P_ARMS
 
 
@@ -61,7 +61,7 @@ def build(root: Path, *, arms: int = 2, steps: int = PATTERN_STEPS, traces: str 
         directory = root / "traces-1" / f"{package}-P"
         directory.mkdir(parents=True, exist_ok=True)
         trace = {
-            "edition": "own_P_prospective_v6",
+            "edition": EDITION_P,
             "package_sha256": package,
             "suite": "P",
             "cluster": "c1",
