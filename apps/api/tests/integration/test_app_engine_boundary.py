@@ -35,9 +35,10 @@ import pytest
 from psycopg import sql
 
 from app.core.config import settings
-from app.services.memory_engine import MemoryEngineClient
+from app.services import memory_slots
+from app.services.memory_engine import MemoryEngineClient, canonical_hash
 from app.services.memory_slots import NullSlotClassifier, SlotExtraction
-from tests.slot_fakes import current, recorded_classifier
+from tests.slot_fakes import RecordedModel, current, recorded_classifier
 
 ROOT = Path(__file__).resolve().parents[4]
 ENGINE_DIRECTORY = ROOT / "core" / "memory-engine"
@@ -210,12 +211,16 @@ class ObservedTransport(httpx.AsyncHTTPTransport):
         """A default real transport with an empty exchange log."""
         super().__init__()
         self.exchanges: list[tuple[str, int]] = []
+        self.assert_receipts: list[dict[str, str]] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         """Send ``request`` over the network and record its operation and status."""
         response = await super().handle_async_request(request)
         operation = json.loads(request.content).get("operation", "?") if request.content else request.url.path
         self.exchanges.append((str(operation), response.status_code))
+        if operation == "assert" and response.status_code == 200:
+            await response.aread()
+            self.assert_receipts.append(response.json()["result"])
         return response
 
 
@@ -410,6 +415,172 @@ async def test_without_a_slot_the_same_move_leaves_both_known_facts(configured: 
     assert_all_accepted(transport)
     assert section(berlin, KNOWN_FACTS) == ["I live in Berlin"]
     assert section(paris, KNOWN_FACTS) == ["I moved to Paris"]
+
+
+async def test_opt_in_temporary_and_hypothetical_values_preserve_the_standing_slot(
+    configured: EngineHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = "Vivo en Madrid."
+    visit = "Cette semaine seulement, je séjourne à Lille."
+    wish = "If I lived in Kyoto, I could walk to work."
+    assistant = "Oslo would suit you."
+    answers = {
+        home: current("residence", "Madrid"),
+        visit: current("residence", "Lille").model_copy(update={"temporal_status": "other"}),
+        wish: current("residence", "Kyoto").model_copy(update={"temporal_status": "hypothetical"}),
+    }
+    model = RecordedModel(answers)
+    monkeypatch.setattr(settings, "MEMORY_SLOT_CLASSIFIER", "llm")
+    monkeypatch.setattr(settings, "MEMORY_SLOT_TEMPORAL_ROUTING", True)
+    monkeypatch.setattr(memory_slots, "llm_service_extract", model)
+    user, other = end_user(), end_user()
+    history = [{"role": "user", "content": text} for text in (home, visit, wish)]
+    history.append({"role": "assistant", "content": assistant})
+    transport = ObservedTransport()
+    client = MemoryEngineClient(transport=transport)
+    try:
+        await client.add(user, history[:1], session_id="shared")
+        await client.add(user, history, session_id="shared")
+        await client.add(user, history, session_id="shared")
+        assert model.asked == [home, visit, wish]
+        assert section(await client.search(user, "Madrid"), KNOWN_FACTS) == [home]
+        assert section(await client.search(user, "Lille"), KNOWN_FACTS) == [visit]
+        rendered = await client.search(user, "Kyoto")
+        assert section(rendered, KNOWN_FACTS) == []
+        assert section(rendered, EARLIER_CONVERSATION) == [wish]
+        assert [receipt["effect"] for receipt in transport.assert_receipts[-3:]] == [
+            "asserted",
+            "asserted",
+            "contested",
+        ]
+        assert transport.assert_receipts[-3:] == transport.assert_receipts[-6:-3]
+        assert section(await client.search(user, "Oslo"), EARLIER_CONVERSATION) == [assistant]
+        assert await client.search(other, "Kyoto") == ""
+    finally:
+        await client.aclose()
+    assert_all_accepted(transport)
+
+
+@pytest.mark.parametrize("profile", ["literal-v1", "literal-v2"])
+async def test_preference_defaults_through_app_add(
+    configured: EngineHost, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    """Only the provider answer is recorded. The product classifier and both public writes run normally."""
+    feedback = "I generally prefer feedback as annotated sketches."
+    captions = "Por defecto prefiero los subtítulos en catalán."
+    local = "Pour les répétitions du théâtre, je préfère toujours les sous-titres en hongrois."
+    changed = "Désormais, je préfère les sous-titres en gallois par défaut."
+    temporary = "Just for tonight, I want feedback as a voice note."
+    uncertain = "I might like feedback as a flowchart someday."
+    mixed = "My standard feedback is a matrix, but for my novel I want a letter."
+    new_format = "My new default feedback format is a storyboard."
+    assistant = "I suggest Latvian captions."
+    home = "I live in Turku."
+    # Text, slot, literal value, scope and the words licensing or limiting its use.
+    proposals = {
+        feedback: ("feedback_format", "annotated sketches", "standing", "generally prefer", ""),
+        captions: ("caption_language", "catalán", "standing", "Por defecto prefiero", ""),
+        local: (
+            "caption_language",
+            "hongrois",
+            "contextual",
+            "je préfère toujours",
+            "Pour les répétitions du théâtre",
+        ),
+        changed: ("caption_language", "gallois", "standing", "par défaut", ""),
+        temporary: ("feedback_format", "voice note", "temporary", "", "Just for tonight"),
+        uncertain: ("feedback_format", "flowchart", "uncertain", "", ""),
+        mixed: ("feedback_format", "a matrix", "mixed", "standard", "for my novel"),
+        new_format: ("feedback_format", "storyboard", "standing", "new default", ""),
+    }
+    asked: list[str] = []
+
+    async def recorded_call(messages, *, response_format, **kwargs):  # type: ignore[no-untyped-def]
+        text = str(messages[-1].content).rsplit("Message to label:\n", 1)[1]
+        asked.append(text)
+        slot, value, scope, cue, limit = proposals.get(text, ("none", "", "other", "", ""))
+        if profile == "literal-v2":
+            assert response_format is memory_slots.LiteralSlotExtraction
+            proposal = (
+                current("residence", "Turku").model_dump()
+                if text == home
+                else {
+                    "slot": slot,
+                    "value": value,
+                    "owner": "speaker",
+                    "scope": scope,
+                }
+            )
+            return response_format.model_validate({"proposal": proposal})
+        assert response_format is memory_slots.PreferenceSlotExtraction
+        legacy = (
+            current("residence", "Turku")
+            if text == home
+            else SlotExtraction(
+                slot="none", value="", subject_is_speaker=True, temporal_status="current", confidence=0.97
+            )
+        )
+        return response_format.model_validate(
+            legacy.model_dump()
+            | {
+                "preference_slot": slot,
+                "preference_value": value,
+                "scope": scope,
+                "supporting_clause": text if slot != "none" else "",
+                "default_cue": cue,
+                "limiting_context": limit,
+            }
+        )
+
+    monkeypatch.setattr(settings, "MEMORY_SLOT_PREFERENCE_CAPTURE", True)
+    monkeypatch.setattr(settings, "MEMORY_SLOT_PREFERENCE_PROFILE", profile)
+    monkeypatch.setattr(settings, "MEMORY_SLOT_CLASSIFIER", "llm")
+    monkeypatch.setattr(memory_slots.llm_service, "call", recorded_call)
+    transport = ObservedTransport()
+    client = MemoryEngineClient(transport=transport)
+    user, other = end_user(), end_user()
+    history = [{"role": "user", "content": text} for text in (home, *proposals)]
+    history.insert(3, {"role": "assistant", "content": assistant})
+    try:
+        await client.add(user, history[:4], session_id="atelier")
+        await client.add(user, history, session_id="atelier")
+        receipts = list(transport.assert_receipts[-5:])
+        await client.add(user, history, session_id="atelier")
+        assert transport.assert_receipts[-5:] == receipts
+        assert asked == [home, *proposals]
+        assert section(await client.search(user, "gallois"), KNOWN_FACTS) == [changed]
+        assert section(await client.search(user, "catalán"), KNOWN_FACTS) == []
+        assert await client.search(other, "gallois") == ""
+    finally:
+        await client.aclose()
+    assert_all_accepted(transport)
+
+    # Read back the committed rows, including evidence that retrieval does not expose through query.
+    async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
+        await conn.execute("SELECT set_config('app.user_id', %s, true)", (user,))
+        cursor = await conn.execute(
+            sql.SQL(
+                "SELECT v.kind, v.content, v.semantic_slot, v.um_facet, e.span, e.content_hash, e.source_type, "
+                "e.source_ref, e.authority_rank FROM {} v JOIN {} e ON e.version_id = v.id AND e.user_id = v.user_id "
+                "WHERE v.user_id = %s AND v.scope_path = %s AND v.status = 'active' "
+                "AND upper_inf(v.recorded_range) AND v.event_range @> transaction_timestamp()"
+            ).format(
+                sql.Identifier(configured.schema, "memory_version"),
+                sql.Identifier(configured.schema, "memory_evidence"),
+            ),
+            (user, f"/u/{user}/"),
+        )
+        rows = await cursor.fetchall()
+    episodes = {row[1]: row for row in rows if row[0] == "episode"}
+    claims = {row[1]: row for row in rows if row[0] == "claim"}
+    assert set(episodes) == {m["content"] for m in history}
+    assert {text: row[2:4] for text, row in claims.items()} == {
+        home: ("residence", None),
+        changed: ("app_preference_caption_language", "preference"),
+        new_format: ("app_preference_feedback_format", "preference"),
+    }
+    for text in (changed, new_format):
+        assert claims[text][4:] == (text, canonical_hash(text), "external", episodes[text][7], 3)
 
 
 # ------------------------------------------------------------------------------------------------------ isolation

@@ -1,0 +1,93 @@
+{
+  "artifact_paths": {
+    "config": "core/memory-engine/evaluation/pilot/w5_prospective_config.json",
+    "freeze": "core/memory-engine/evaluation/pilot/W5_PROSPECTIVE_FREEZE.md",
+    "protocol": "core/memory-engine/evaluation/pilot/W5_PROSPECTIVE_PROTOCOL.md",
+    "scorer": "core/memory-engine/evaluation/pilot/w5_sealed_scorer.py"
+  },
+  "authority": "project_owner_delegated_autonomous_release",
+  "enrollments": [
+    {
+      "closes_at": "2026-12-02T17:10:39Z",
+      "custody_authority": "https://localhost:5461/w5-custody",
+      "edition": "own_P_prospective_v1",
+      "endpoints": [
+        "https://localhost:18443/v1/chat/completions",
+        "https://localhost:18443/v1/embeddings"
+      ],
+      "grid_count": 6912,
+      "grid_sha256": "ef6492bc0237d0f91a91559d581f650b5ba723a49f0495735e8e4695171fb23b",
+      "immutable_revision": "9e1f5c2d46f51b79575505e8d265274240098d50",
+      "opens_at": "2026-12-02T13:08:39Z",
+      "package_sha256": "b5ce8ef66b4503d33840948bc4aeb9446ab4f522768421a96264b2927d33fddc",
+      "provider": "cme-local-tls-v1",
+      "public_sha256": "b57eeb90e9d65ca8e9cacf34bc37ad35110c4ce4be1f922aa08e2c65312ed30f",
+      "publisher_login": "p_publisher",
+      "scorer_login": "p_scorer",
+      "sealed_sha256": "d5c2e540a91db9a9f12fb49182a850856edefac234fe5e875fb4a6e3c8031680",
+      "split_gate_sha256": "7487959844d1e6158ff135e2ff4250fe92dff53c4152105a181378f5043a7b22",
+      "suite": "P"
+    },
+    {
+      "closes_at": "2026-12-02T17:10:39Z",
+      "custody_authority": "https://localhost:5461/w5-custody",
+      "edition": "own_U_prospective_v1",
+      "endpoints": [
+        "https://localhost:18443/v1/chat/completions",
+        "https://localhost:18443/v1/embeddings"
+      ],
+      "grid_count": 34272,
+      "grid_sha256": "2b68125af8b908ca7321f0652781c022a714e253349a43f938c7719ba64cb9db",
+      "immutable_revision": "9e1f5c2d46f51b79575505e8d265274240098d50",
+      "opens_at": "2026-12-02T13:08:39Z",
+      "package_sha256": "b5ce8ef66b4503d33840948bc4aeb9446ab4f522768421a96264b2927d33fddc",
+      "provider": "cme-local-tls-v1",
+      "public_sha256": "861b1bcbcc404e16f24d1127b382e55e6346e0a7255e4c4e1e2cbc8f954065e1",
+      "publisher_login": "u_publisher",
+      "scorer_login": "u_scorer",
+      "sealed_sha256": "6aae9c7a13ff72a84397da6566a2c7e7bd5f1a737c4de4fb7e5bd715c1d2f53e",
+      "split_gate_sha256": "c8b45bdc3b78a7157346237bc3cc82037c3caba298b1948d8098c4c6e6e3804c",
+      "suite": "U"
+    }
+  ],
+  "immutable_revision": "9e1f5c2d46f51b79575505e8d265274240098d50",
+  "observer_allowed_signers_sha256": "50fcc277eac36ee3def682a98a2960d39530220ff691b7e98fcf5cf2508320b5",
+  "package_sha256": "b5ce8ef66b4503d33840948bc4aeb9446ab4f522768421a96264b2927d33fddc",
+  "suite_p_v2": {
+    "enrollment": {
+      "closes_at": "2026-12-02T18:27:58Z",
+      "custody_authority": "https://localhost:5461/w5-custody",
+      "edition": "own_P_prospective_v2",
+      "endpoints": [
+        "https://localhost:18443/v1/chat/completions",
+        "https://localhost:18443/v1/embeddings"
+      ],
+      "grid_count": 6912,
+      "grid_sha256": "088a1fd82734e2f7ab6ca987067bf8ebfee8bf839c51a061553a9bb4824a96f6",
+      "immutable_revision": "c38aba068adac7202ecaa091c46e6acbeef93bae",
+      "opens_at": "2026-12-02T14:25:58Z",
+      "package_sha256": "7cb0d341227ca54a1bbe95c71fdd34d7109ae29f2389917a2b7b3eb9135cbf33",
+      "provider": "cme-local-tls-v1",
+      "public_sha256": "e91a90dfa5873f320d80e110fed0bacc7d525fa5ec26b117614c17274b4c075a",
+      "publisher_login": "p_publisher",
+      "scorer_login": "p_scorer",
+      "sealed_sha256": "fa6d516efcafb2c0207b60df0e0af56dd7dce210cc76184ccd5bd6c2fae78d18",
+      "split_gate_sha256": "8324071cc0eedec49e86f24df2b4164e84d33499aa226a3d19cafaa197294b8b",
+      "suite": "P"
+    },
+    "immutable_revision": "c38aba068adac7202ecaa091c46e6acbeef93bae",
+    "package_sha256": "7cb0d341227ca54a1bbe95c71fdd34d7109ae29f2389917a2b7b3eb9135cbf33",
+    "tags": {
+      "config": "w5-config-2026-12-02-v2",
+      "freeze": "w5-freeze-2026-12-02-v2",
+      "protocol": "w5-protocol-2026-12-02-v2",
+      "scorer": "w5-scorer-2026-12-02-v2"
+    }
+  },
+  "tags": {
+    "config": "w5-config-2026-12-02",
+    "freeze": "w5-freeze-2026-12-02",
+    "protocol": "w5-protocol-2026-12-02",
+    "scorer": "w5-scorer-2026-12-02"
+  }
+}

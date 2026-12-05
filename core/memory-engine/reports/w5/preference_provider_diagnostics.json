@@ -1,0 +1,65 @@
+{
+  "bazaar": [
+    {
+      "endpoint": "models",
+      "http": 200,
+      "listed_exact": true,
+      "seconds": 1.916
+    },
+    {
+      "endpoint": "chat/completions",
+      "http": 429,
+      "seconds": 0.922
+    }
+  ],
+  "coarena_ergo": [
+    {
+      "listed": true,
+      "operation": "models",
+      "seconds": 0.195,
+      "status": 200
+    },
+    {
+      "billing_signal": "unspecified",
+      "operation": "chat/completions",
+      "seconds": 0.289,
+      "status": 503
+    },
+    {
+      "has_output": true,
+      "operation": "chat/completions (independent diagnostic)",
+      "retry_after_header": false,
+      "seconds": 0.989,
+      "signals": [],
+      "status": 200
+    },
+    {
+      "finite_dimensions": 0,
+      "model": "ergo-1-0",
+      "operation": "embeddings",
+      "physical_requests": 1,
+      "request_id_present": true,
+      "retry_after_present": false,
+      "seconds": 0.231,
+      "status": 404
+    }
+  ],
+  "direct_luna": {
+    "answer_correct": true,
+    "exact_identity": true,
+    "finished": true,
+    "http": 200,
+    "model": "gpt-6-luna",
+    "seconds": 0.833
+  },
+  "fallback_catalog": {
+    "explicit_alias_fields": {},
+    "listed": true,
+    "reported_separately_listed": true,
+    "requested": "deepseek-v4-1-flash-1017",
+    "returned": [
+      "gpt-6-luna"
+    ],
+    "status": 200
+  }
+}

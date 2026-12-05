@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, LiteralString, cast
 
 from psycopg import AsyncConnection, sql
@@ -46,6 +47,8 @@ from custom_memory_engine.semantic.contracts import AdjudicatedRelation, Extract
 
 #: How many neighbours adjudication sees. Ten is one batched call and covers a correction of any recent belief.
 RECALL_LIMIT = 10
+#: Additional current self-preference neighbours admitted below the ordinary floor.
+PREFERENCE_RECALL_LIMIT = 3
 #: Cosine similarity below which a neighbour is not worth adjudicating. 0.78 is the threshold the 2026 engines
 #: converge on for paraphrase-equivalence in multilingual embedding space; it is a *recall* bound, not a decision,
 #: so a false positive costs one extra pair in a model call and a false negative costs a missed supersession. Kept
@@ -76,6 +79,7 @@ class Neighbour:
     content: str
     similarity: float
     authority: Authority
+    preference_slot: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +113,7 @@ async def recall_neighbours(
     limit: int = RECALL_LIMIT,
     similarity_floor: float | None = None,
     schema_name: str = "cme_engine",
+    preference_at: tuple[datetime, datetime] | None = None,
 ) -> tuple[Neighbour, ...]:
     """Stage 1: the current single-valued beliefs that could be the one this claim is about.
 
@@ -131,12 +136,26 @@ async def recall_neighbours(
         raise ConflictError("recall_requires_an_embedding_or_a_query_text")
 
     versions = sql.Identifier(schema_name, "memory_version")
-    # Only current, only single-valued, only this subject: the same population `no_bitemporal_overlap` governs, so an
-    # exhaustive recall finds no more than the constraint could hold.
     population = (
         "m.user_id = %(user_id)s AND m.subject_key = %(subject_key)s AND m.scope_path = %(scope_path)s "
-        "AND m.single_valued AND m.status = 'active' AND m.recorded_range IS NOT NULL "
-        "AND upper_inf(m.recorded_range)"
+        "AND m.single_valued AND m.status = 'active' AND m.recorded_range IS NOT NULL AND upper_inf(m.recorded_range)"
+    )
+    parameters: dict[str, object] = {
+        "user_id": user_id,
+        "subject_key": subject_key,
+        "scope_path": scope_path,
+        "limit": limit,
+    }
+    if preference_at is not None:
+        parameters["event_time"], parameters["belief_time"] = preference_at
+        population += (
+            " AND m.event_range @> %(event_time)s AND m.recorded_range @> %(belief_time)s"
+            " AND m.assertion_mode = 'asserted' AND m.lifecycle = 'asserted'"
+        )
+    floor = (
+        similarity_floor
+        if similarity_floor is not None
+        else (DEFAULT_SIMILARITY_FLOOR if embedding is not None else TRIGRAM_SIMILARITY_FLOOR)
     )
     if embedding is not None:
         if not isinstance(embedding_model, str) or not embedding_model.strip():
@@ -144,10 +163,8 @@ async def recall_neighbours(
         column, slot_type = _slot(embedding, embedding_model)
         statement = sql.SQL(
             "SELECT m.id, m.content, 1 - (e.{slot} <=> %(embedding)s::{slot_type}({dimensions})) AS similarity "
-            "FROM {versions} AS m "
-            "JOIN {embeddings} AS e ON e.version_id = m.id AND e.user_id = m.user_id "
-            "AND e.embedding_model = %(embedding_model)s AND e.{slot} IS NOT NULL "
-            "WHERE {population} "
+            "FROM {versions} AS m JOIN {embeddings} AS e ON e.version_id = m.id AND e.user_id = m.user_id "
+            "AND e.embedding_model = %(embedding_model)s AND e.{slot} IS NOT NULL WHERE {population} "
             "ORDER BY e.{slot} <=> %(embedding)s::{slot_type}({dimensions}), m.id LIMIT %(limit)s"
         ).format(
             versions=versions,
@@ -157,66 +174,133 @@ async def recall_neighbours(
             dimensions=sql.Literal(len(embedding)),
             population=sql.SQL(population),
         )
-        parameters: dict[str, object] = {
-            "user_id": user_id,
-            "subject_key": subject_key,
-            "scope_path": scope_path,
-            "embedding_model": embedding_model,
-            "embedding": vector_literal(embedding),
-            "limit": limit,
-        }
+        parameters.update({"embedding_model": embedding_model, "embedding": vector_literal(embedding)})
     else:
         assert content is not None
-        # `similarity()` and `%` belong to whichever schema `pg_trgm` was installed in, so both are qualified from the
-        # catalog rather than from a `search_path` assumption (see `engine.hybrid.trgm_schema`).
         extension = await trgm_schema(connection)
         if extension is None:
-            # Migration 23 requires the extension, so its absence is a provisioning defect, not a reason to silently
-            # stop detecting conflicts -- which would be the pre-W3.5 behaviour arriving through the back door.
             raise ConflictError("pg_trgm_required_for_text_recall")
         similarity = sql.SQL("{}.similarity").format(sql.Identifier(extension))
         statement = sql.SQL(
-            "SELECT m.id, m.content, {similarity}(m.content, %(content)s) AS similarity "
-            "FROM {versions} AS m WHERE {population} "
-            # the `%` operator, spelled schema-qualified and with psycopg's placeholder escape
-            "AND m.content OPERATOR({schema}.%%) %(content)s "
+            "SELECT m.id, m.content, {similarity}(m.content, %(content)s) AS similarity FROM {versions} AS m "
+            "WHERE {population} AND m.content OPERATOR({schema}.%%) %(content)s "
             "ORDER BY similarity DESC, m.id LIMIT %(limit)s"
         ).format(
-            versions=versions,
-            population=sql.SQL(population),
-            similarity=similarity,
-            schema=sql.Identifier(extension),
+            versions=versions, population=sql.SQL(population), similarity=similarity, schema=sql.Identifier(extension)
         )
-        parameters = {
-            "user_id": user_id,
-            "subject_key": subject_key,
-            "scope_path": scope_path,
-            "content": content,
-            "limit": limit,
-        }
+        parameters["content"] = content
 
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(statement, parameters)
-        found = await cursor.fetchall()
-        if not found:
+        selected: dict[str, tuple[str, float]] = {
+            str(version_id): (str(row_content), float(score))
+            for version_id, row_content, score in await cursor.fetchall()
+            if float(score) >= floor
+        }
+        slots: dict[str, str] = {}
+        if preference_at is not None and subject_key == "self":
+            preference_population = (
+                population
+                + " AND m.um_facet = 'preference' AND m.kind = 'claim' AND m.predicate_key = 'statement' "
+                + "AND m.semantic_slot IS NOT NULL AND m.cardinality_hint = 'single' "
+                + "AND EXISTS (SELECT 1 FROM {evidence} e JOIN {turns} t "
+                + "ON t.id = e.turn_id AND t.user_id = e.user_id "
+                + "WHERE e.version_id = m.id AND e.source_type = 'turn' AND t.role = 'user')"
+            )
+            await cursor.execute(
+                sql.SQL(
+                    "SELECT m.id, m.content, m.semantic_slot FROM {versions} AS m WHERE {population} "
+                    "ORDER BY (m.id = ANY(%(selected)s::text[])) DESC, lower(m.event_range) DESC, m.id "
+                    "LIMIT %(preference_limit)s"
+                ).format(
+                    versions=versions,
+                    population=sql.SQL(preference_population).format(
+                        evidence=sql.Identifier(schema_name, "memory_evidence"),
+                        turns=sql.Identifier(schema_name, "turn"),
+                    ),
+                ),
+                {
+                    **parameters,
+                    "selected": list(selected),
+                    "preference_limit": limit + PREFERENCE_RECALL_LIMIT,
+                },
+            )
+            expanded_limit = min(limit, len(selected) + PREFERENCE_RECALL_LIMIT)
+            for version_id, row_content, slot in await cursor.fetchall():
+                key = str(version_id)
+                slots[key] = str(slot)
+                if key not in selected and len(selected) < expanded_limit:
+                    selected[key] = (str(row_content), 0.0)
+        if not selected:
             return ()
-        ids = [str(row[0]) for row in found]
-        evidence = await _evidence_of(connection, user_id, ids, schema_name)
-    floor = (
-        similarity_floor
-        if similarity_floor is not None
-        else (DEFAULT_SIMILARITY_FLOOR if embedding is not None else TRIGRAM_SIMILARITY_FLOOR)
+        evidence = await _evidence_of(connection, user_id, tuple(selected), schema_name)
+    return tuple(
+        Neighbour(key, row_content, score, version_authority(evidence.get(key, ())), slots.get(key))
+        for key, (row_content, score) in selected.items()
     )
-    neighbours = [
-        Neighbour(
-            version_id=str(version_id),
-            content=str(row_content),
-            similarity=float(similarity),
-            authority=version_authority(evidence.get(str(version_id), ())),
+
+
+async def current_slot_occupied(
+    connection: AsyncConnection,
+    *,
+    user_id: str,
+    subject_key: str,
+    scope_path: str,
+    semantic_slot: str,
+    valid_from: datetime,
+    schema_name: str = "cme_engine",
+) -> bool:
+    """Check the exact governed destination before a contextual target can be absent."""
+    versions = sql.Identifier(schema_name, "memory_version")
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT 1 FROM {versions} WHERE user_id = %s AND subject_key = %s AND scope_path = %s "
+                "AND semantic_slot = %s AND single_valued AND status IN ('active', 'archived') "
+                "AND recorded_range IS NOT NULL AND upper_inf(recorded_range) "
+                "AND event_range && tstzrange(%s, NULL, '[)') LIMIT 1"
+            ).format(versions=versions),
+            (user_id, subject_key, scope_path, semantic_slot, valid_from),
         )
-        for version_id, row_content, similarity in found
-    ]
-    return tuple(item for item in neighbours if item.similarity >= floor)
+        return await cursor.fetchone() is not None
+
+
+async def recall_exact_neighbour(
+    connection: AsyncConnection,
+    *,
+    user_id: str,
+    subject_key: str,
+    scope_path: str,
+    version_id: str,
+    preference_at: tuple[datetime, datetime],
+    schema_name: str = "cme_engine",
+) -> Neighbour | None:
+    """Return one exact, still-current target or abstain when its state moved."""
+    versions = sql.Identifier(schema_name, "memory_version")
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT id, content, semantic_slot FROM {versions} "
+                "WHERE user_id = %s AND id = %s AND subject_key = %s AND scope_path = %s "
+                "AND kind = 'claim' AND predicate_key = 'statement' AND um_facet = 'preference' "
+                "AND semantic_slot IS NOT NULL AND cardinality_hint = 'single' "
+                "AND single_valued AND status = 'active' AND lifecycle = 'asserted' "
+                "AND assertion_mode = 'asserted' AND recorded_range IS NOT NULL AND upper_inf(recorded_range) "
+                "AND event_range @> %s AND recorded_range @> %s FOR UPDATE"
+            ).format(versions=versions),
+            (user_id, version_id, subject_key, scope_path, *preference_at),
+        )
+        row = await cursor.fetchone()
+    if row is None:
+        return None
+    evidence = await _evidence_of(connection, user_id, (str(row[0]),), schema_name)
+    return Neighbour(
+        version_id=str(row[0]),
+        content=str(row[1]),
+        similarity=1.0,
+        authority=version_authority(evidence.get(str(row[0]), ())),
+        preference_slot=str(row[2]) if row[2] is not None else None,
+    )
 
 
 async def _evidence_of(
@@ -320,6 +404,7 @@ def commit_strategy(
 __all__ = [
     "DEFAULT_SIMILARITY_FLOOR",
     "RECALL_LIMIT",
+    "PREFERENCE_RECALL_LIMIT",
     "TRIGRAM_SIMILARITY_FLOOR",
     "CommitStrategy",
     "ConflictError",
@@ -327,5 +412,7 @@ __all__ = [
     "Resolution",
     "adjudicate",
     "commit_strategy",
+    "current_slot_occupied",
+    "recall_exact_neighbour",
     "recall_neighbours",
 ]

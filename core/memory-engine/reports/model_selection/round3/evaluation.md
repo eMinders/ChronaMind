@@ -1,6 +1,6 @@
 # Model evaluation — measured through the provider API
 
-Endpoint: `https://api.pateway.ai/v1`  ·  models: 3  ·  cases: 57  ·  2026-11-25T14:33:59Z
+Endpoint: `https://llm-gateway.example/v1`  ·  models: 3  ·  cases: 57  ·  2026-11-25T14:33:59Z
 
 Scores are `passed/attempts` per task. `grounded` is the share of returned quotes that really appear
 verbatim in the turn — the property that decides whether an extraction is usable at all.

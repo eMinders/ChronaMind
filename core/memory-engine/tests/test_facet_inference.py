@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from chronamind_cognition.facets import infer_facet, propose_facet
+from chronamind_cognition.facets import infer_facet, propose_durable_facet, propose_facet
 from custom_memory_engine.api.entry import Call, EntryError
 from custom_memory_engine.api.facet_predicate import FacetPredicate, Observation, read_observation
 from custom_memory_engine.model.axes import FACETS
@@ -102,6 +102,37 @@ async def test_unreadable_or_deleted_sources_refuse_and_hypothesis_sources_canno
             await run(tier, ids)
         assert failure.value.code == "forbidden"
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (("blue",), None),
+        (("blue", "blue", "amber"), None),
+        (("blue", "amber", "blue"), "blue"),
+        (("blue", "amber", "amber"), "amber"),
+        (("blue", "amber", "red"), None),
+        (("blue", "blue", None), None),
+        (("blue", None, "blue"), "blue"),
+    ],
+)
+def test_durable_preference_uses_the_complete_window(values, expected) -> None:
+    observations = [Observation(str(i), SCOPE, "context_2", value) for i, value in enumerate(values)]
+    result = propose_durable_facet(observations, scope=SCOPE, slot="context_2")
+    assert (result.predicate.value if result else None) == expected
+    if result:
+        assert result.sources == tuple(item.source_id for item in observations)
+        assert result.undetermined == values.count(None)
+        assert result.counter == len(values) - values.count(expected) - values.count(None)
+
+
+def test_durable_preference_requires_distinct_scoped_slot_observations() -> None:
+    item = Observation("a", SCOPE, "context_2", "blue")
+    other = Observation("b", SCOPE, "context_2", "blue")
+    for missing in (None, other, Observation("c", SCOPE, "context_0", "blue")):
+        assert propose_durable_facet([item, missing, other], scope=SCOPE, slot="context_2") is None
+    with pytest.raises(ValueError, match="scope_invalid"):
+        propose_durable_facet([item, other], scope="/u/bob/", slot="context_2")
 
 
 def test_stable_evidence_can_accumulate_past_the_five_turn_change_detector() -> None:

@@ -23,13 +23,15 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 import pytest
 
+from app.core.config import settings
 from app.services.memory_engine import MemoryEngineClient, _render, canonical_hash
-from app.services.memory_slots import NullSlotClassifier
+from app.services.memory_slots import MULTI, NullSlotClassifier, SlotClassification
 from tests.slot_fakes import ASKED, current, recorded_classifier
 
 pytestmark = pytest.mark.anyio
@@ -70,16 +72,12 @@ class Recorder:
 
 @pytest.fixture
 def configured(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core.config import settings
-
     monkeypatch.setattr(settings, "MEMORY_ENGINE_URL", "http://engine.test", raising=False)
     monkeypatch.setattr(settings, "MEMORY_ENGINE_TOKEN", "token", raising=False)
 
 
 @pytest.fixture
 def unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core.config import settings
-
     monkeypatch.setattr(settings, "MEMORY_ENGINE_URL", "", raising=False)
 
 
@@ -158,6 +156,27 @@ async def test_add_records_the_turn_before_it_asserts_a_claim(configured) -> Non
     # claim as third-party evidence (V2-D96), which would make long-term memory write-only
     assert claim["evidence"][0]["role"] == "user"
     assert episode["source"]["role"] == "user"
+
+
+async def test_temporal_context_and_external_evidence_preserve_the_speaker(
+    configured: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "MEMORY_SLOT_TEMPORAL_ROUTING", True)
+    recorder = Recorder()
+    contexts: list[tuple[str, ...]] = []
+
+    class RecordingClassifier:
+        async def classify(self, message: str, context: Sequence[str]) -> SlotClassification:
+            contexts.append(tuple(context))
+            return MULTI
+
+    client = MemoryEngineClient(transport=transport(recorder), slot_classifier=RecordingClassifier())
+    history = [{"role": role, "content": role + " text"} for role in ("user", "system", "tool", "assistant", "user")]
+    await client.add("alice", history, session_id="s1")
+    assert contexts == [(), ("user: user text", "assistant: assistant text")]
+    episodes = [body["arguments"]["source"] for _, body in recorder.requests if body["operation"] == "ingest_episode"]
+    assert [source.get("role") for source in episodes] == ["user", "system", None, "assistant", "user"]
+    assert all(source["type"] == "external" for source in episodes)
 
 
 async def test_a_message_that_is_not_a_clear_state_update_is_multi_and_names_no_slot(configured) -> None:  # type: ignore[no-untyped-def]

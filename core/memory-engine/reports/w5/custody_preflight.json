@@ -1,0 +1,248 @@
+{
+  "database_findings": [],
+  "external_evidence_required": [
+    "independent human custody, host identities and credential exclusivity",
+    "protected host, IAM, provider and PostgreSQL logs reconciled to an independently retained ledger checkpoint",
+    "storage durability, backup isolation and recovery drill preserving claims, commitments and audit history",
+    "TLS identity and routing from each study host and the audit transport",
+    "approved DDL, code and deployment configuration, including effective settings on study and recorder sessions"
+  ],
+  "relations": [
+    {
+      "relkind": "r",
+      "relname": "access_ledger",
+      "relpersistence": "p"
+    },
+    {
+      "relkind": "r",
+      "relname": "attempt",
+      "relpersistence": "p"
+    },
+    {
+      "relkind": "r",
+      "relname": "commitment",
+      "relpersistence": "p"
+    },
+    {
+      "relkind": "r",
+      "relname": "edition",
+      "relpersistence": "p"
+    },
+    {
+      "relkind": "r",
+      "relname": "prediction",
+      "relpersistence": "p"
+    },
+    {
+      "relkind": "v",
+      "relname": "scoring_input",
+      "relpersistence": "p"
+    },
+    {
+      "relkind": "r",
+      "relname": "slot",
+      "relpersistence": "p"
+    }
+  ],
+  "roles": [
+    {
+      "attributes": {
+        "database_connect": true,
+        "database_create": false,
+        "pilot_create": false,
+        "pilot_usage": true,
+        "rolbypassrls": false,
+        "rolcanlogin": true,
+        "rolcreatedb": false,
+        "rolcreaterole": false,
+        "rolname": "p_publisher",
+        "rolreplication": false,
+        "rolsuper": false,
+        "transport_access": false
+      },
+      "delegable_groups": [],
+      "executable_functions": [
+        {
+          "delegable": false,
+          "signature": "w5_pilot.append_rows(uuid,integer,jsonb)"
+        },
+        {
+          "delegable": false,
+          "signature": "w5_pilot.claim(text,text,text)"
+        },
+        {
+          "delegable": false,
+          "signature": "w5_pilot.commit_grid(uuid)"
+        },
+        {
+          "delegable": false,
+          "signature": "w5_pilot.public_input(uuid)"
+        }
+      ],
+      "kind": "publisher",
+      "login": "p_publisher",
+      "memberships": [
+        {
+          "rolbypassrls": false,
+          "rolcanlogin": false,
+          "rolcreatedb": false,
+          "rolcreaterole": false,
+          "rolname": "w5_publisher",
+          "rolreplication": false,
+          "rolsuper": false
+        }
+      ],
+      "relation_privileges": []
+    },
+    {
+      "attributes": {
+        "database_connect": true,
+        "database_create": false,
+        "pilot_create": false,
+        "pilot_usage": true,
+        "rolbypassrls": false,
+        "rolcanlogin": true,
+        "rolcreatedb": false,
+        "rolcreaterole": false,
+        "rolname": "u_publisher",
+        "rolreplication": false,
+        "rolsuper": false,
+        "transport_access": false
+      },
+      "delegable_groups": [],
+      "executable_functions": [
+        {
+          "delegable": false,
+          "signature": "w5_pilot.append_rows(uuid,integer,jsonb)"
+        },
+        {
+          "delegable": false,
+          "signature": "w5_pilot.claim(text,text,text)"
+        },
+        {
+          "delegable": false,
+          "signature": "w5_pilot.commit_grid(uuid)"
+        },
+        {
+          "delegable": false,
+          "signature": "w5_pilot.public_input(uuid)"
+        }
+      ],
+      "kind": "publisher",
+      "login": "u_publisher",
+      "memberships": [
+        {
+          "rolbypassrls": false,
+          "rolcanlogin": false,
+          "rolcreatedb": false,
+          "rolcreaterole": false,
+          "rolname": "w5_publisher",
+          "rolreplication": false,
+          "rolsuper": false
+        }
+      ],
+      "relation_privileges": []
+    },
+    {
+      "attributes": {
+        "database_connect": true,
+        "database_create": false,
+        "pilot_create": false,
+        "pilot_usage": true,
+        "rolbypassrls": false,
+        "rolcanlogin": true,
+        "rolcreatedb": false,
+        "rolcreaterole": false,
+        "rolname": "p_scorer",
+        "rolreplication": false,
+        "rolsuper": false,
+        "transport_access": false
+      },
+      "delegable_groups": [],
+      "executable_functions": [
+        {
+          "delegable": false,
+          "signature": "w5_pilot.read_scoring_input(text,text,text,text)"
+        }
+      ],
+      "kind": "scorer",
+      "login": "p_scorer",
+      "memberships": [
+        {
+          "rolbypassrls": false,
+          "rolcanlogin": false,
+          "rolcreatedb": false,
+          "rolcreaterole": false,
+          "rolname": "w5_scorer",
+          "rolreplication": false,
+          "rolsuper": false
+        }
+      ],
+      "relation_privileges": []
+    },
+    {
+      "attributes": {
+        "database_connect": true,
+        "database_create": false,
+        "pilot_create": false,
+        "pilot_usage": true,
+        "rolbypassrls": false,
+        "rolcanlogin": true,
+        "rolcreatedb": false,
+        "rolcreaterole": false,
+        "rolname": "u_scorer",
+        "rolreplication": false,
+        "rolsuper": false,
+        "transport_access": false
+      },
+      "delegable_groups": [],
+      "executable_functions": [
+        {
+          "delegable": false,
+          "signature": "w5_pilot.read_scoring_input(text,text,text,text)"
+        }
+      ],
+      "kind": "scorer",
+      "login": "u_scorer",
+      "memberships": [
+        {
+          "rolbypassrls": false,
+          "rolcanlogin": false,
+          "rolcreatedb": false,
+          "rolcreaterole": false,
+          "rolname": "w5_scorer",
+          "rolreplication": false,
+          "rolsuper": false
+        }
+      ],
+      "relation_privileges": []
+    }
+  ],
+  "server": {
+    "address": "172.17.0.3/32",
+    "assessor": "custodian_owner",
+    "database": "w5_custody",
+    "in_recovery": false,
+    "observed_at": "2026-12-02T13:08:08.338994+00:00",
+    "port": 5432,
+    "version": "16.16 (Debian 16.16-1.pgdg12+1)"
+  },
+  "settings": [
+    {
+      "name": "fsync",
+      "setting": "on",
+      "source": "command line"
+    },
+    {
+      "name": "full_page_writes",
+      "setting": "on",
+      "source": "command line"
+    },
+    {
+      "name": "synchronous_commit",
+      "setting": "on",
+      "source": "command line"
+    }
+  ],
+  "version": 1
+}

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Literal, Protocol, runtime_checkable
 
 import structlog
@@ -60,13 +60,15 @@ from custom_memory_engine.engine.ingest import (
     persist_turn,
 )
 from custom_memory_engine.engine.transactions import CandidateVersionInput, EvidenceInput, stage_candidate
-from custom_memory_engine.semantic import authority, conflict, entities, grounding, slots, temporal
+from custom_memory_engine.semantic import authority, conflict, contextual, entities, grounding, slots, temporal
 from custom_memory_engine.semantic.contracts import (
+    AdjudicatedRelation,
     ClaimKind,
     Embedder,
     ExtractedClaim,
     ExtractionRequest,
     ExtractionResult,
+    PreferenceOffer,
     RelationAdjudicator,
     StructuredExtractor,
 )
@@ -139,6 +141,9 @@ async def ingest_turn(
     context: Sequence[str] = (),
     language: str | None = None,
     similarity_floor: float | None = None,
+    include_current_self_preferences: bool = False,
+    preference_offers: Sequence[PreferenceOffer] = (),
+    contextual_preference_extraction: bool = False,
 ) -> IngestionReport:
     """Persist ``turn`` immediately, then understand it. The caller owns the transaction and ``app.user_id``.
 
@@ -166,6 +171,7 @@ async def ingest_turn(
         language=language,
         scope_path=scope_path,
         context=tuple(context),
+        preference_offers=tuple(preference_offers),
     )
     result: ExtractionResult = await extractor.extract(request)
     return await apply_extraction(
@@ -181,6 +187,9 @@ async def ingest_turn(
         schema_name=schema_name,
         language=language,
         similarity_floor=similarity_floor,
+        include_current_self_preferences=include_current_self_preferences,
+        preference_offers=preference_offers,
+        contextual_preference_extraction=contextual_preference_extraction,
     )
 
 
@@ -199,6 +208,9 @@ async def apply_extraction(
     language: str | None = None,
     similarity_floor: float | None = None,
     clock_tick: ClockTick | None = None,
+    include_current_self_preferences: bool = False,
+    preference_offers: Sequence[PreferenceOffer] = (),
+    contextual_preference_extraction: bool = False,
 ) -> IngestionReport:
     """Write one already-computed extraction.
 
@@ -228,6 +240,7 @@ async def apply_extraction(
             scope_path=scope_path,
             turn=turn,
             claim=claim,
+            extractor_version=result.extractor_version,
             embedder=embedder,
             adjudicator=adjudicator,
             entity_adjudicator=entity_adjudicator,
@@ -235,6 +248,10 @@ async def apply_extraction(
             schema_name=schema_name,
             language=result.language or language,
             similarity_floor=similarity_floor,
+            include_current_self_preferences=include_current_self_preferences,
+            preference_offers=preference_offers,
+            contextual_preference_extraction=contextual_preference_extraction,
+            claim_index=len(outcomes),
         )
         outcomes.append(outcome)
         for stage, count in claim_entities.items():
@@ -264,6 +281,7 @@ async def _ingest_claim(
     scope_path: str,
     turn: TurnInput,
     claim: ExtractedClaim,
+    extractor_version: str,
     embedder: Embedder | None,
     adjudicator: RelationAdjudicator | None,
     entity_adjudicator: entities.EntityAdjudicator | None,
@@ -271,6 +289,10 @@ async def _ingest_claim(
     schema_name: str,
     language: str | None,
     similarity_floor: float | None,
+    include_current_self_preferences: bool,
+    preference_offers: Sequence[PreferenceOffer],
+    contextual_preference_extraction: bool,
+    claim_index: int,
 ) -> tuple[ClaimOutcome, dict[str, int]]:
     """One claim, end to end. Every refusal returns a typed outcome, never an exception to interpret.
 
@@ -330,20 +352,96 @@ async def _ingest_claim(
         batch.counts,
     )
 
-    # 5. Embedding, when the deployment has one. Computed before the conflict recall so the recall can use it.
-    # 6. Three-stage conflict resolution: recall, adjudicate, decide.
-    neighbours = await conflict.recall_neighbours(
-        connection,
-        user_id=user_id,
-        subject_key=subject_key,
-        scope_path=scope_path,
-        embedding=embedding,
-        embedding_model=embedder.model if (embedder is not None and embedding is not None) else None,
-        content=claim.content,
-        similarity_floor=similarity_floor,
-        schema_name=schema_name,
+    # 5. An opt-in contextual target is an exact, server-owned version. The offered literal is never used as
+    # evidence, and a stale or ambiguous handle refuses the claim before ordinary relation recall can redirect it.
+    contextual_preference = (
+        contextual_preference_extraction
+        and claim.kind == "claim"
+        and claim.um_facet == "preference"
+        and claim.single_valued
+        and claim.assertion_mode == "asserted"
+        and claim.temporal.end is None
+        and claim.subject_mention is None
     )
-    proposals = await conflict.adjudicate(claim, neighbours, adjudicator, language=language)
+    contextual_alias: tuple[Literal["update", "correction", "duplicate"], str, datetime] | None = None
+    exact_target: conflict.Neighbour | None = None
+    if claim.preference_target is not None:
+        if not contextual_preference or turn.role != "user" or claim.content != claim.verbatim_quote:
+            return ClaimOutcome("rejected", "contextual_target_subject_invalid"), entity_outcomes
+        try:
+            offer = contextual.target_offer(
+                claim,
+                claim_index=claim_index,
+                offers=preference_offers,
+                target=claim.preference_target,
+                user_id=user_id,
+                scope_path=scope_path,
+            )
+        except contextual.ContextualTargetError as error:
+            return ClaimOutcome("rejected", error.code), entity_outcomes
+        assert offer is not None
+        exact_target = await conflict.recall_exact_neighbour(
+            connection,
+            user_id=user_id,
+            subject_key=subject_key,
+            scope_path=scope_path,
+            version_id=offer.version_id,
+            preference_at=(turn.occurred_at, clock_tick.instant),
+            schema_name=schema_name,
+        )
+        if exact_target is None or (exact_target.preference_slot, exact_target.content) != (offer.slot, offer.literal):
+            return ClaimOutcome("conflict", "contextual_target_stale"), entity_outcomes
+        if claim.preference_target.relation in ("update", "correction", "duplicate"):
+            contextual_alias = (claim.preference_target.relation, exact_target.version_id, turn.occurred_at)
+    elif contextual_preference:
+        if turn.role != "user":
+            return ClaimOutcome("rejected", "contextual_target_subject_invalid"), entity_outcomes
+        if semantic_slot is not None and await conflict.current_slot_occupied(
+            connection,
+            user_id=user_id,
+            subject_key=subject_key,
+            scope_path=scope_path,
+            semantic_slot=semantic_slot,
+            valid_from=bounds.start or turn.occurred_at,
+            schema_name=schema_name,
+        ):
+            return ClaimOutcome("conflict", "contextual_target_required"), entity_outcomes
+
+    # 6. Embedding, when the deployment has one. Computed before the conflict recall so the recall can use it.
+    # 7. Three-stage conflict resolution: recall, adjudicate, decide.
+    preference_recall = (
+        not contextual_preference_extraction
+        and include_current_self_preferences
+        and adjudicator is not None
+        and turn.role == "user"
+        and claim.kind == "claim"
+        and claim.um_facet == "preference"
+        and claim.assertion_mode == "asserted"
+        and claim.single_valued
+        and semantic_slot is not None
+        and claim.subject_mention is None
+        and subject_key == "self"
+        and bounds.end is None
+    )
+    if exact_target is not None and claim.preference_target is not None:
+        neighbours = (exact_target,)
+        proposals = (AdjudicatedRelation(exact_target.version_id, claim.preference_target.relation),)
+    elif contextual_preference:
+        neighbours, proposals = (), ()
+    else:
+        neighbours = await conflict.recall_neighbours(
+            connection,
+            user_id=user_id,
+            subject_key=subject_key,
+            scope_path=scope_path,
+            embedding=embedding,
+            embedding_model=embedder.model if (embedder is not None and embedding is not None) else None,
+            content=claim.content,
+            similarity_floor=similarity_floor,
+            schema_name=schema_name,
+            preference_at=(turn.occurred_at, clock_tick.instant) if preference_recall else None,
+        )
+        proposals = await conflict.adjudicate(claim, neighbours, adjudicator, language=language)
     resolution = conflict.commit_strategy(claim, candidate_authority, proposals, neighbours)
     if resolution.strategy == "quarantine":
         await _persist_claim_provenance_and_mentions(
@@ -383,7 +481,7 @@ async def _ingest_claim(
         valid_from_basis=bounds.basis,
         assertion_mode=claim.assertion_mode,
         confidence=claim.confidence,
-        extractor_version="semantic-ingestor",
+        extractor_version=extractor_version,
         evidence=(EvidenceInput(turn_id=turn.turn_id, evidence_span=claim.verbatim_quote),),
     )
     if resolution.strategy == "open_conflict" and resolution.existing_id is not None:
@@ -426,6 +524,16 @@ async def _ingest_claim(
             entity_outcomes,
         )
 
+    # A model-confirmed alias must close exactly the belief it saw. The legacy same-slot lookup cannot find it.
+    alias_target = None
+    if resolution.relation in ("correction", "update", "duplicate"):
+        for neighbour in neighbours:
+            if neighbour.version_id == resolution.existing_id and neighbour.preference_slot not in (
+                None,
+                semantic_slot,
+            ):
+                alias_target = (resolution.relation, neighbour.version_id, turn.occurred_at)
+                break
     applied = await apply_candidate(
         connection,
         candidate,
@@ -435,6 +543,9 @@ async def _ingest_claim(
         embedding=embedding,
         embedding_model=embedder.model if embedder is not None else DEFAULT_EMBEDDING_MODEL,
         decided_by="semantic-ingestor",
+        adjudicated_alias=alias_target or contextual_alias,
+        contextual_initial=contextual_preference and exact_target is None,
+        contextual_target=contextual_alias is not None,
     )
     if applied.decision.decision != "accept":
         await _persist_claim_provenance_and_mentions(
@@ -444,7 +555,13 @@ async def _ingest_claim(
             version_id=candidate.version_id,
             batch=batch,
         )
-        return ClaimOutcome("rejected", applied.decision.reason_code, version_id=candidate.version_id), entity_outcomes
+        refused: Outcome = (
+            "conflict"
+            if applied.decision.decision == "hold"
+            and (alias_target is not None or contextual_alias is not None or applied.supersession is not None)
+            else "rejected"
+        )
+        return ClaimOutcome(refused, applied.decision.reason_code, version_id=candidate.version_id), entity_outcomes
     persisted_version_id = (
         applied.committed.version_id
         if applied.committed is not None
@@ -461,16 +578,24 @@ async def _ingest_claim(
         version_id=persisted_version_id,
         batch=batch,
     )
-    outcome: Outcome = {
-        "reinforce": "reinforced",
-        "supersede": "superseded",
-        "insert": "written",
-    }.get(resolution.strategy, "written")  # type: ignore[arg-type]
+    outcome: Outcome = "written"
+    reason = applied.decision.reason_code
+    revision = applied.supersession
+    if applied.decision.reason_code == "reinforce_duplicate":
+        outcome = "reinforced"
+        if resolution.strategy == "reinforce":
+            reason = resolution.reason_code
+    elif revision and (revision.closed_version_ids or revision.deleted_version_ids):
+        outcome = "superseded"
+        if resolution.strategy == "supersede":
+            reason = resolution.reason_code
+    elif resolution.strategy == "insert":
+        reason = resolution.reason_code
     return (
         ClaimOutcome(
             outcome,
-            resolution.reason_code,
-            version_id=(applied.committed.version_id if applied.committed is not None else None),
+            reason,
+            version_id=persisted_version_id,
             existing_version_id=applied.existing_version_id,
         ),
         entity_outcomes,

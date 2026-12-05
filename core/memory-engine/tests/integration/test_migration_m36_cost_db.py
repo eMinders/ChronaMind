@@ -13,7 +13,7 @@ from custom_memory_engine.api.wiring import wire_engine
 from custom_memory_engine.engine import cost_accounting
 from custom_memory_engine.engine.cost import CostReport
 from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger, CostLedgerReport
-from custom_memory_engine.schema.migrate import MigrationConfig, MigrationRunner
+from custom_memory_engine.schema.migrate import VERSION, MigrationConfig, MigrationRunner
 from tests.integration.rollbacks import rollback_sql
 from tests.integration.test_api_wiring_structure import caller, make_version, world
 from tests.integration.test_migration_m1 import connect, database  # noqa: F401
@@ -89,7 +89,7 @@ async def test_rollback_guards_nonempty_ledger_and_restores_previous_catalog(dat
     config, schema = database
     rollback = cast(LiteralString, rollback_sql(from_version=36, to_version=35))
     async with connect(database) as conn:
-        await conn.execute(cast(LiteralString, rollback_sql(from_version=37, to_version=36)), prepare=False)
+        await conn.execute(cast(LiteralString, rollback_sql(from_version=VERSION, to_version=36)), prepare=False)
         ledger = CostLedger(conn, schema_name=schema)
         await ledger.record("u1", CostEvent("op", "key", "verify", "local", "model", "config", 1, "failure"))
         with pytest.raises(RaiseException, match="rollback_would_discard"):

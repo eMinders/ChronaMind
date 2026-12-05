@@ -270,11 +270,15 @@ async def test_a_replay_returns_the_original_answer_not_a_new_one(database) -> N
         assert await engine.call(caller("alice"), "assert", args) == Rejected("instruction_injection")
         assert await engine.call(caller("alice"), "assert", args) == Rejected("instruction_injection")
         accepted = await engine.call(caller("alice"), "assert", claim())
+        hypothetical = claim(assertion_mode="hypothetical", idempotency_key="h1")
+        held = await engine.call(caller("alice"), "assert", hypothetical)
+        assert isinstance(held, Receipt) and held.effect == "contested"
         episode = await engine.call(caller("alice"), "ingest_episode", episode_args())
         await conn.execute("SELECT set_config('app.clock', %s, false)", ((T0 + timedelta(days=1)).isoformat(),))
         assert await engine.call(caller("alice"), "assert", claim()) == accepted
+        assert await engine.call(caller("alice"), "assert", hypothetical) == held
         assert await engine.call(caller("alice"), "ingest_episode", episode_args()) == episode
-        assert await rows(conn, "SELECT count(*) FROM memory_version") == [(3,)]
+        assert await rows(conn, "SELECT count(*) FROM memory_version") == [(4,)]
 
 
 async def test_assert_refuses_what_it_cannot_ground_or_support(database) -> None:  # noqa: F811

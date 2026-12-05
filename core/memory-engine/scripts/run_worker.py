@@ -12,7 +12,7 @@ Environment (see ``deploy/README.md`` for the full table):
 ``CME_WORKER_USERS``              comma-separated principals this worker serves
 ``CME_LLM_BASE_URL``/``_API_KEY`` provider credentials, from the env file only
 ``CME_EXTRACTOR_MODEL``           extraction model; ``CME_ADJUDICATOR_MODEL`` for both adjudicators (default: same)
-``CME_EMBEDDING_ASSET``/``_DIR``  the local embedder, or unset for lexical-only
+``CME_EMBEDDING_PROVIDER``        shared with the host, defaults to ONNX (unset asset for lexical-only)
 
     python scripts/run_worker.py           # serve until SIGTERM
     python scripts/run_worker.py --once    # one pass over every user, then exit

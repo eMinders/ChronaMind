@@ -1,6 +1,6 @@
 # W5 execution and readiness plan
 
-**W5 development is authorized.** The Project Owner requested implementation and closure of the thirteen issues under tracker #75. Issue #340 closed J7 through delegated internal review. Issue #342 closed J8 for the synthetic PDP-1 scope. Issue #343 quarantined the existing `own_P` split. G5 and G5b remain open.
+**W5 implementation is complete. G5 and G5b remain open.** All thirteen implementation issues (#326–#338) closed in PR #350. Issue #340 closed J7 through delegated internal review, issue #342 closed J8 for the synthetic PDP-1 scope, and issue #343 recorded pre-W5 manifest access and split regeneration on historical `own_P`, retiring that split from confirmatory use. Under Project Owner delegated autonomous authorization (`V2-D130`), fresh prospective editions `own_P_prospective_v2` (G5) and `own_U_prospective_v1` (G5b) completed end-to-end through signed offline release verification, TLS custody, observer signing, and sealed scoring (`reports/w5/g5_prospective_report.json`, `reports/w5/g5b_prospective_report.json`, `reports/closure/75-w5-gates.md`). The historical results remain **provisional** under `V2-D130`. Suite P used fixed cell counts with an IID bound. Suite U changed preference before all scored choices. Both require fresh editions and independently retained observer records.
 
 ## Purpose and boundary
 
@@ -22,7 +22,7 @@ Runtime implementation and development verification follow the issue contracts b
 | RL-093 slow-lane contention and HNSW | `tests/integration/test_slow_lane_concurrency_db.py`, `tests/integration/test_concurrency_and_hnsw.py`, issue #339 | Pass, eight slow-lane workers across two users and a descriptive synthetic HNSW comparison |
 | J7 testing-matrix review | `tests/integration/report.md`, issue #340 | Closed on delegated internal technical review |
 | Held-out `own_P` eligibility | Manifest access and split regeneration during pre-W5 verification, issue #343 | Existing split retired from confirmatory use under the current protocol |
-| Confirmatory test authorization | Signed `PilotFreeze`, eligible split and one-shot claim immediately before separately authorized execution | Pending |
+| Confirmatory test authorization | Signed `PilotFreeze`, eligible split and one-shot claim immediately before separately authorized execution | Fresh eligible editions require independent custody, signed freeze and per-suite authorization before execution. `V2-D130` covers the historical delegated runs. |
 | Project Owner W5 authorization | W5 tracker #75 and child issues #326–#338 | Granted for W5 development |
 
 The historical G-TS result establishes byte integrity only. A future confirmatory replacement requires prospective generation, an independent access ledger, an eligible split, genuine freeze signatures and separate execution authorization. See `evaluation/pilot/OWN_P_QUARANTINE.md` and `evaluation/pilot/PDP-1_PROTOCOL.md`.
@@ -73,7 +73,7 @@ C-027 cognition cost accounting is wired with every cognition-producing path and
 
 ## Development verification
 
-Use the required pull-request workflows for engine static checks, PostgreSQL integration, application boundaries, API and Studio. The separate `app-engine-boundary` job exercises live API routes with the engine interpreter and disposable PostgreSQL/pgvector and requires zero skips. Run the safe engine selections in `.github/workflows/custom-memory-engine.yaml`. Restricted verification is disabled pending a prospective protocol and enforced reviewer protection.
+Use the required pull-request workflows for engine static checks, PostgreSQL integration, application boundaries, API and Studio. The separate `app-engine-boundary` job exercises live API routes with the engine interpreter and disposable PostgreSQL/pgvector and requires zero skips. Run the safe engine selections in `.github/workflows/custom-memory-engine.yaml`. Restricted CI verification remains disabled. The prospective protocol and delegated run are recorded in `evaluation/pilot/`. Independent reviewers must resolve the sampling, change-exposure and observer-provenance findings in [the gate record](../../reports/closure/75-w5-gates.md#methodology-and-release-provenance-for-independent-review).
 
 ## W5 lane closure checks after authorization
 
@@ -107,7 +107,7 @@ public API import-boundary and role checks
 - `UM-014`: [#337](https://github.com/eMinders/ChronaMind/issues/337)
 - `C-025`: [#338](https://github.com/eMinders/ChronaMind/issues/338)
 
-PR #350 merged the thirteen W5 implementation tasks into `main` at `9ef4750`. Each child issue is closed with its development acceptance record. Tracker [#75](https://github.com/eMinders/ChronaMind/issues/75) remains open for the prospective G5 and G5b measurements. The [W6 tracker](https://github.com/eMinders/ChronaMind/issues/76) requires both gates on `main` and Project Owner authorization to enter W6.
+PR #350 merged the thirteen W5 implementation tasks into `main` at `9ef4750`. Each child issue is closed with its development acceptance record. PR #364 supplies the historical scorer summaries and development rehearsals. The [gate disposition](../../reports/closure/75-w5-gates.md#disposition) records the prospective requirements for tracker [#75](https://github.com/eMinders/ChronaMind/issues/75). The [W6 tracker](https://github.com/eMinders/ChronaMind/issues/76) requires both gates on `main` and Project Owner authorization to enter W6.
 
 ## Pre-W6 execution sequence
 

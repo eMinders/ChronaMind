@@ -41,10 +41,15 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` �
 | `035_fail_closed_provenance.sql` | Migration 35 (`INV-1`): replaces migration 22's NULL-sensitive archived provenance exemption so only explicit `retired`/`source_deleted` tombstones bypass the evidence-or-derivation requirement |
 | `036_cost_accounting.sql` | Migration 36 (`C-027`, #328): durable, tenant-scoped, content-free provider-attempt accounting with bounded dimensions, idempotency and RLS |
 | `037_negative_control_pins.sql` | Migration 37 extends verification provenance to negative-control artifacts. The existing primary key prevents sharing artifacts between roles. Rollback refuses while any negative-control pins remain. |
+| `038_clock_audit_index.sql` | Migration 38 indexes clock allocation receipts by tenant (`A-014`). |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
 [`migrate.py`](migrate.py) implements the `RL-041` migration runner described below. `RL-042` owns transactional supersession and `archive_version`. `RL-043` owns retrieval functions as engine APIs. `bitemporal_on_full.sql` still defines the design-check query helpers locally so the 43 assertions can run before those tasks.
+
+## Clock allocation (migration 38)
+
+Both audit reads in `clock/allocation.py` select a single `user_id` and the literal `clock_allocated`. The partial B-tree stores only those events and uses `user_id` as its search key. The runtime role reads the matching heap rows to evaluate the scope policy. The watermark aggregate reads `event_at` from those rows, and the duplicate-allocation check filters them by `details->>'transaction_id'`. Rollback drops the index and removes its migration history row.
 
 ## Cognition accounting (migration 36)
 
@@ -75,7 +80,7 @@ Only schemas created and marked by this runner, owned by the current role, are
 managed. Existing unmarked schemas are never adopted or erased. The twelve
 canonical tables stay unchanged; `_cme_schema_migrations` is a private migration-history
 table recording version, filename, canonical-LF source SHA-256, live-catalog digest
-and application time. Migrations **1–36** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
+and application time. Migrations **1–38** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
 schema from the same list (`tests/integration/schema.py`), so every migration is exercised by every suite.
 Unknown versions and edited historical sources are refused, rather than reapplied.
 
