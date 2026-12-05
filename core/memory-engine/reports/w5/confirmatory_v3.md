@@ -177,14 +177,23 @@ record of the split rather than a claim that it did not happen.
 
 ### The residual failure rate, and what it costs
 
-After both fixes the edition still loses the occasional scenario to an unreproducible `ValueError`.
-Three of roughly 54 scenario-attempts have failed — `p0005` and `p0010` on an unusable answer, `p0045`
-after all sixteen of its `P` calls had settled and before its `X-freeform` arm had sent any — and each
-one produced a different decision when re-attempted in isolation, so the failures are stochastic
-rather than properties of those scenarios. Every one of the three was re-attempted and every re-attempt
-succeeded, which is the design's own rule: a cell is re-attempted only while it has produced **no
-decision**, and a failed cell is never replaced. The partial ledgers of every re-attempted cell are
-retained with their digests.
+After both fixes the edition still loses the occasional scenario, and the reason is now named rather
+than guessed. Four of roughly 117 scenario-attempts failed. Two (`p0005`, `p0010`) were the unusable
+answer described above, which is fixed. The other two failed **after** all sixteen of the `P` arm's
+calls had settled and **before** the `X-freeform` arm sent anything, which localises them without
+ambiguity to the one thing that runs between the two arms:
+`discover` raises `incomplete_primary_generation` when the engine's candidate generation *abstains* on
+that scenario. A recorded failure message now confirms it on the later of the two (`p0106`).
+
+That is not flakiness and not a transport defect: on that scenario the engine produced no candidate to
+verify, and the publisher has no way to record a suite-level abstention, so the cell is lost. The same
+thing very likely happened to `p0045`, whose ledgers have exactly that shape. Every failed attempt was
+re-attempted and every re-attempt succeeded, which is the design's own rule: a cell is re-attempted only
+while it has produced **no decision**, and a failed cell is never replaced. The partial ledgers of every
+re-attempted cell are retained with their digests. At the observed rate an edition of 384 scenarios
+should lose roughly eight cells to this, and a scenario that abstains twice would be unavailable —
+which is a fact about the pipeline that a confirmatory record has to carry, not something to retry
+until it disappears quietly.
 
 That policy has a price that must be stated: because a failed attempt yields no outcome, re-attempting
 until a cell produces one is selection on an *infrastructure* failure and not on the result, but a
