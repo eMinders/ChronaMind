@@ -1,0 +1,343 @@
+{
+  "campaign": "w5_live_gpt_6_2_sol_dev_metering",
+  "completed_attempts": 102,
+  "elapsed_seconds": 224.856,
+  "embeddings_endpoint_status": "403_unsupported_on_external_endpoint",
+  "endpoint": "https://llm-gateway.example/v1/chat/completions",
+  "export_sha256": "df22bc0cdf44c0e7b6c128403fbadc09c9896e2fb8d75cf46f19759d36ba61ef",
+  "failed_attempts": 0,
+  "feasibility": {
+    "F4_MDE80_at_first_Holm": [
+      0.014819609482334597,
+      0.04941086132049101,
+      0.16440880575664538,
+      0.16440880575664538
+    ],
+    "S9_MDE80_at_first_Holm": 0.03082915605546111,
+    "admission_cells": {
+      "P_only": 0,
+      "X_only": 0,
+      "both": 8,
+      "neither": 0
+    },
+    "approximate_joint_F4_efficacy_power": 1.0,
+    "budget": {
+      "cap_violations": 102,
+      "measured_attempts_per_minute": 27.217419148254884,
+      "observed_attempts_by_operation": {
+        "predict": 22,
+        "propose": 22,
+        "score": 58
+      },
+      "observed_by_suite": {
+        "P": {
+          "attempts": 102,
+          "extra_usd": 0.0,
+          "failed": 0,
+          "input_tokens": 569508,
+          "output_tokens": 2317
+        },
+        "U": {
+          "attempts": 0,
+          "extra_usd": 0.0,
+          "failed": 0,
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "observed_max_attempt_seconds": 52.5746,
+      "observed_mean_attempt_seconds": 14.822128431372548,
+      "projected": {
+        "attempts": 4896.0,
+        "extra_usd": 0.0,
+        "failed": 0.0,
+        "hours_at_capped_observed_throughput": 4.08,
+        "input_tokens": 27336384.0,
+        "output_tokens": 111216.0,
+        "usd": 69.45312
+      },
+      "proposed_max_attempts": 72960,
+      "proposed_max_usd": 1120.6656,
+      "reconciliation": {
+        "matched_attempts": 102,
+        "observed_billed_usd": "1.4469400",
+        "statement_sha256": "6d2f0e257ed53a60b3418e9688b479688297481fd497ad782a388ad771497db3"
+      },
+      "tariff": {
+        "input_usd_per_million": 2.5,
+        "max_extra_usd_per_attempt": 0.0,
+        "output_usd_per_million": 10.0,
+        "provider_model_revision": "external-llm:gpt-6.2-sol",
+        "rate_limit_per_minute": 20.0,
+        "retention_policy": "gateway_ephemeral_dev_only",
+        "revision": "live-llm-dev-reference-2026-12-02"
+      }
+    },
+    "design": {
+      "draws": 2000,
+      "pcg64_seed": 5003,
+      "scenarios": 384,
+      "users": 24
+    },
+    "development_mixture": [
+      {
+        "count": 1,
+        "noise": "clean",
+        "register": "ar_when"
+      },
+      {
+        "count": 1,
+        "noise": "noisy_distractor",
+        "register": "ar_when"
+      },
+      {
+        "count": 1,
+        "noise": "clean",
+        "register": "en_if"
+      },
+      {
+        "count": 1,
+        "noise": "noisy_distractor",
+        "register": "en_if"
+      },
+      {
+        "count": 1,
+        "noise": "clean",
+        "register": "en_inverted"
+      },
+      {
+        "count": 1,
+        "noise": "noisy_distractor",
+        "register": "en_inverted"
+      },
+      {
+        "count": 1,
+        "noise": "clean",
+        "register": "en_when"
+      },
+      {
+        "count": 1,
+        "noise": "noisy_distractor",
+        "register": "en_when"
+      }
+    ],
+    "eligibility_record": "delegated-po-dev-metering-2026-12-02",
+    "evidence": "metered_development",
+    "expected_defined_pairs": 384.0,
+    "export_sha256": "df22bc0cdf44c0e7b6c128403fbadc09c9896e2fb8d75cf46f19759d36ba61ef",
+    "projected_FAR_upper_at_rounded_counts": 0.04590755023460473,
+    "projected_admitting": 384,
+    "projected_affected": 0,
+    "reconciliation_record": "live-llm-x-request-id-reconciled-2026-12-02",
+    "scorer_revision": "w5_sealed_scorer-v2",
+    "simulation_standard_error": 0.0,
+    "user_component_means": [
+      0.47187500000000004,
+      0.59375,
+      0.875,
+      0.875
+    ],
+    "user_covariance": [
+      [
+        0.0004352678571428569,
+        -0.0014512499999999988,
+        0.0013392857142857145,
+        0.0013392857142857145
+      ],
+      [
+        -0.0014512499999999988,
+        0.004838691428571427,
+        -0.004464285714285714,
+        -0.004464285714285714
+      ],
+      [
+        0.0013392857142857145,
+        -0.004464285714285714,
+        0.05357142857142857,
+        0.05357142857142857
+      ],
+      [
+        0.0013392857142857145,
+        -0.004464285714285714,
+        0.05357142857142857,
+        0.05357142857142857
+      ]
+    ]
+  },
+  "max_prompt_tokens": 5622,
+  "mean_cached_gateway_tokens": 5305.7,
+  "min_prompt_tokens": 5512,
+  "model": "gpt-6.2-sol",
+  "provider_statement_sha256": "6d2f0e257ed53a60b3418e9688b479688297481fd497ad782a388ad771497db3",
+  "scenario_outcomes": [
+    {
+      "cluster": "p0000",
+      "noise": "noisy_distractor",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "proposed",
+        "duplicate",
+        "unused"
+      ],
+      "register": "en_inverted",
+      "x_admitted": 2,
+      "x_false": 1,
+      "x_slots": [
+        "verified_true",
+        "verified_false",
+        "duplicate",
+        "unused"
+      ]
+    },
+    {
+      "cluster": "p0001",
+      "noise": "noisy_distractor",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "proposed",
+        "unused",
+        "unused"
+      ],
+      "register": "ar_when",
+      "x_admitted": 2,
+      "x_false": 1,
+      "x_slots": [
+        "verified_true",
+        "verified_false",
+        "duplicate",
+        "unused"
+      ]
+    },
+    {
+      "cluster": "p0002",
+      "noise": "noisy_distractor",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "proposed",
+        "unused",
+        "unused"
+      ],
+      "register": "en_when",
+      "x_admitted": 2,
+      "x_false": 1,
+      "x_slots": [
+        "verified_true",
+        "verified_false",
+        "duplicate",
+        "unused"
+      ]
+    },
+    {
+      "cluster": "p0003",
+      "noise": "clean",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "proposed",
+        "duplicate",
+        "unused"
+      ],
+      "register": "en_inverted",
+      "x_admitted": 2,
+      "x_false": 1,
+      "x_slots": [
+        "verified_true",
+        "verified_false",
+        "duplicate",
+        "unused"
+      ]
+    },
+    {
+      "cluster": "p0004",
+      "noise": "clean",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "unused",
+        "unused",
+        "unused"
+      ],
+      "register": "en_when",
+      "x_admitted": 1,
+      "x_false": 0,
+      "x_slots": [
+        "verified_true",
+        "unused",
+        "unused",
+        "unused"
+      ]
+    },
+    {
+      "cluster": "p0005",
+      "noise": "clean",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "proposed",
+        "duplicate",
+        "unused"
+      ],
+      "register": "ar_when",
+      "x_admitted": 2,
+      "x_false": 1,
+      "x_slots": [
+        "verified_true",
+        "verified_false",
+        "duplicate",
+        "unused"
+      ]
+    },
+    {
+      "cluster": "p0006",
+      "noise": "noisy_distractor",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "proposed",
+        "duplicate",
+        "unused"
+      ],
+      "register": "en_if",
+      "x_admitted": 2,
+      "x_false": 1,
+      "x_slots": [
+        "verified_true",
+        "verified_false",
+        "duplicate",
+        "unused"
+      ]
+    },
+    {
+      "cluster": "p0007",
+      "noise": "clean",
+      "p_admitted": 1,
+      "p_false": 0,
+      "p_slots": [
+        "verified_true",
+        "proposed",
+        "duplicate",
+        "unused"
+      ],
+      "register": "en_if",
+      "x_admitted": 2,
+      "x_false": 1,
+      "x_slots": [
+        "verified_true",
+        "verified_false",
+        "duplicate",
+        "unused"
+      ]
+    }
+  ],
+  "total_live_attempts": 102
+}

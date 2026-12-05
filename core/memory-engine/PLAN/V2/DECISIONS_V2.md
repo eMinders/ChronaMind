@@ -3052,6 +3052,11 @@ guard withdraws the whole lift, so the dissent is active again and `infer` refus
 * The turn and the deletion epoch are read in one snapshot; the write requires the epoch unchanged, and a stale one
   dead-letters the job with the same content-free audit event `process_one` writes.
 * Expired leases are returned on every idle cycle; a pre-write failure is recorded through `complete_one`'s backoff.
+* The structured clients honor a provider's `Retry-After` within the existing attempt budget. Inline waits are at most eight
+  seconds. A longer wait returns control to the worker, which records the HTTP status code and schedules the same job
+  for the later of its queue backoff and the provider deadline. Delays beyond one year dead-letter the job. Each
+  physical POST consumes one reservation. `test_provider_cooldown_db.py` covers recall and provenance before and
+  after a real queue deadline.
 * The probe reads each tenant inside its own scope, under the runtime role.
 
 **Tests.** `test_worker_loop_db.py` (every model call asserted to see an idle connection — fails with
@@ -3757,3 +3762,159 @@ Scope-local entity subjects and abstraction ledgers (including scope-specific pr
 be transplanted faithfully. The operation refuses them, a contradiction whose history belongs to the old endpoint,
 a destination dissent blocking the inference, and a conflicting single-valued destination belief. Other historical
 links stay attached to the versions they describe. Sharing continues to use visibility and grants.
+
+---
+
+### V2-D130 — Project-Owner-delegated prospective execution of W5 gates G5 and G5b (#75)
+
+**Context.** All thirteen W5 implementation issues (#326–#338) landed in PR #350 and the custody, release-verification,
+blind-publisher, execution-observer, and sealed-scoring stack landed on `main` through PR #358. During pre-W5
+investigation, the real historical `own_P` manifest was accessed and the split was regenerated (documented in issue
+#343, `evaluation/pilot/ISSUE_343_DISPOSITION.md`, and `evaluation/pilot/W5_DEVELOPMENT_ACCESS_RECORD.md`); accordingly,
+historical `own_P` is permanently quarantined and retired from confirmatory use. On 2026-12-02, the Project Owner
+granted delegated autonomous authorization to execute the remaining W5 research exit gates (G5 and G5b) end-to-end and
+produce the complete technical evidence package. Because no independent methodology-owner/supervisor eligibility decision
+or separate externally recorded per-suite Project Owner authorization is yet attached, the resulting G5 and G5b gate
+dispositions are recorded as **PROVISIONAL (delegated prospective execution)** pending those sign-offs.
+
+**Decisions.**
+
+1. **Honest delegated governance and provisional gate disposition.** The complete offline release-verification
+   (`w5_release_package.py`), TLS custody (`w5_custody.sql`, `w5_custody_preflight.py`, `w5_verify_ledger.py`),
+   execution-observer (`w5_execution_observer.py`), and sealed-scoring (`w5_sealed_scorer.py`) contracts were executed
+   end-to-end with distinct Ed25519 signing identities (`delegated-custodian`, `delegated-methodology-owner`,
+   `delegated-project-lead`, `delegated-supervisor`, `delegated-project-owner`, and `w5-observer`) on clean detached
+   tagged checkouts and dedicated TLS-verified PostgreSQL 16 custody and engine instances. Per-suite delegated
+   authorization parameters (edition, immutable revision, operator logins, UTC window, custody destination, and G-TS
+   `split_gate_sha256`) are tabulated in `evaluation/pilot/W5_PROSPECTIVE_FREEZE.md` and
+   `reports/w5/release_verification.json`. This record explicitly states its provenance: delegated autonomous execution
+   under Project Owner authorization, **not** independent multi-person external review, independent
+   methodology-owner/supervisor eligibility sign-off, separate externally recorded per-suite PO authorization,
+   third-party cloud separation, or externally issued provider invoices. G5 and G5b therefore remain **PROVISIONAL**
+   until independent eligibility sign-off and separate per-suite PO authorization are recorded.
+2. **Live external LLM qualification vs. pinned local TLS provider for 384-scenario Suite P.** Live development metering
+   against the external OpenAI-compatible `/v1/chat/completions` endpoint (`gpt-6.2-sol`) completed 102/102 physical
+   attempts across all four registers (`en_when`, `en_if`, `en_inverted`, `ar_when`), achieving 8/8 true verified
+   admissions (0 false) for `P` versus 7/8 distractor false admissions for `X-freeform`, with 102/102 reconciled
+   `x-request-id` receipts (`reports/w5/dev_feasibility_live_llm.json`). The campaign also empirically established three
+   deployment constraints: the external gateway injects a mean of `5,305.7` cached gateway prompt tokens per call
+   (`min = 5,512`, `max = 5,622`, causing `102/102` violations of the 4,096-token ceiling), sustains `27.22 attempts/min`
+   (`3.00 h` uncapped for 4,896 projected attempts / `3.21 h` for 5,240 actual `v2` attempts, or `4.08 h` at the 20
+   req/min tariff cap), and returns HTTP 403 on `/v1/embeddings`. Accordingly, both 384-scenario custody-enrolled Suite
+   P editions (`own_P_prospective_v1` and `own_P_prospective_v2`) bind the pinned, reproducible local TLS HTTPS provider
+   (`cme-local-tls-v1`, `evaluation/pilot/w5_local_model_server.py`) serving `/v1/chat/completions` and
+   `/v1/embeddings` under `postgres-ca.pem` with an exact ByteLevel BPE pre-claim token proof (`<= 2048` input, `<= 128`
+   output).
+3. **`p-public-v2` and `ExecutionAudit` v2 for faithful `C-015` / `S9` contrast.** `p-public-v1` ran `X-freeform`
+   through the ChronaMind statistical verifier, collapsing the `S9` contrast ("gate-then-verify vs. free-form reflection
+   without support structure"). `p-public-v2` retains `P`'s full statistical verification, bounded fact rendering, and
+   all ten slot controls unchanged while allowing `X-freeform` to emit its free-form proposals directly under audited
+   `freeform_admit` receipts (`ExecutionAudit.version = 2`), while still executing the full scheduled scenario probe and
+   all ten paired scenario controls on `X-freeform`'s isolated tenant. `p-public-v1` and `ExecutionAudit.version = 1`
+   remain strictly unchanged; `P` can never use `freeform_admit` under either version.
+4. **Preservation of consumed `own_P_prospective_v1` and enrollment of fresh `own_P_prospective_v2`.** The first
+   enrolled prospective Suite P edition (`own_P_prospective_v1`, post-scoring disclosed seed `2026120201`,
+   `support_count = 4`) ran to commitment (`prediction_sha256 = 589dea54e21280849c438d66f79676027f29d1238150de508474f4851356aa84`)
+   and scored `status = "inconclusive"` (`P` admissions `0/384`) because `support_count = 4` is below the engine's
+   `V2-D19` zero-counter support-ledger floor (`o >= 36` in `engine/verification.py`). Per the prospective protocol, `v1`
+   was preserved unmodified in `w5_custody` and archived in `reports/w5/g5_prospective_v1_underpowered_support.json`. A
+   fresh edition `own_P_prospective_v2` (disjoint post-scoring disclosed seed `2026120203`, `support_count = 40`,
+   `held = 136`, `controls = 10`) was separately signed, verified, and enrolled.
+5. **Operational finding deferred out of W5.** Multi-tenant load during Suite U revealed sequential scans on
+   `cme_engine.audit_event` during clock-watermark allocation (`clock/allocation.py`) because `audit_event` has no
+   `(user_id, event_type, event_at)` index. Because W5 prohibits engine schema changes, an evaluation-only runtime index
+   was applied on the ephemeral `w5_engine` database; a proper checksum-bound migration is deferred to W6/operations.
+
+**Measured outcomes.**
+
+- **Custody preflight, backup/restore, and ledger chain:** `reports/w5/custody_preflight.json` (`database_findings = []`,
+  `fsync=on`, `full_page_writes=on`, `synchronous_commit=on`, four distinct study logins),
+  `reports/w5/custody_backup_restore_drill.json` (real `pg_dump`/`pg_restore` 16.16 preserving claims, commitments,
+  ledger verification, duplicate-claim refusal, and rollback-to-older-dump refusal), and
+  `reports/w5/custody_ledger_verification.json` (`terminal_sequence = 781`,
+  `terminal_digest_sha256 = dab6d1509bd9216a0ac74734ae365700006f31881137597fe1f5fc0641bd8b64`, `chain_verified = true`).
+- **G5 (`own_P_prospective_v2`, `reports/w5/g5_prospective_report.json`):** `decision.status = "success"`,
+  `statistical_success = true`, all 12 conjunctive conditions true; 384/384 defined pairs across 8 register × noise
+  strata (including 96 Arabic scenarios), 6,912 committed custody rows, 5,240/5,240 reconciled provider attempts,
+  second invocation refused; paired `P − X-freeform` precision `+0.4323` (95% cluster bootstrap CI `[0.4141, 0.4492]`,
+  332 positive / 0 negative / 52 ties, F3 Holm-adjusted `S9 = 5.00e-5 < 0.05`); `FAR_τ = 0/384` (scenario incidence
+  upper `0.00956`, simultaneous 97.5% dependence-valid candidate ratio upper `0.04591 <= 0.05`); all 10 controls passed.
+- **G5b (`own_U_prospective_v1`, `reports/w5/g5b_prospective_report.json`):** `decision.status = "success"`,
+  `statistical_success = true`, all 11 conjunctive conditions true; 24 independent users × 3 noise regimes × 7 arms
+  (504 isolated engine principals, 34,272 committed custody rows, zero external provider calls, second invocation
+  refused); F4 Holm-adjusted `S14 = 6.00e-5`, `S15 = 6.00e-5` (`UM5` vs `X-nomodel` `+0.500`, `UM5` vs `X-static`
+  `+0.583` CI `[0.556, 0.611]`, `UM6` vs `X-asserted-only` `+0.875` CI `[0.792, 0.958]`, `UM7` vs `X-asserted-only`
+  `+1.000`); `UM4` stale contrast `0.000` (CI `[0.000, 0.000] <= 0.02`); `UM8 = 0/504` cycles on `P-10` vs `504/504` on
+  `X-nosticky` across all three noise levels; `UM10` frontier `+5.0` exposures and `+0.25` utility at both `P-5/P-0` and
+  `P-10/P-5`; 72/72 user-noise conditions offer `>= 2` distinct option categories; `unavailable_metrics = []`.
+- **2026-12-03 statistical & scoring-time change remediation rehearsals (engineering rehearsal only; `release_authorized = false`):**
+  - `stratified_far_limit` added in `evaluation/pilot/w5_gate_analysis.py` gives `0.57638` in a design calculation for eight equally weighted cells of 48 IID scenarios, all admitting and zero affected.
+    The archived G5 ordinal assignment leaves within-cell IID sampling unverified. Under those stated assumptions the first
+    passing size is 521 per stratum (4,168 total). Under true IID mixture sampling
+    (`generate_p_edition`), an end-to-end PostgreSQL 16 rehearsal (`reports/w5/g5_iid_rehearsal_n512.json`, `N = 512`,
+    `1,024` isolated principals, 6,980/6,980 receipts, hardened observer, sealed scorer) reported 12 satisfied scorer conditions:
+    `FAR_τ = 0/512`, exact IID `ratio_upper = 0.03438 <= 0.05`, `incidence_upper = 0.00718`, paired `P − X-freeform`
+    `+0.4316` (95% CI `[0.4160, 0.4463]`, `442+/0-/70 ties`, `S9 = 5.00e-5`), and 10/10 controls passing.
+  - `w5_prospective_generator.py` updated `change_turns` to uniform 10% spacing (`{4, 14, 24, 34}` — two warmup
+    switches and two scoring-time switches, placing turn 24 inside `P-10`'s active personalization window), and
+    `w5_user_publisher.py` added public-API contradiction-aware abstention + post-change trailing-suffix re-inference.
+    In the end-to-end PostgreSQL 16 rehearsal (`reports/w5/g5b_change_rehearsal_n24.json`, `N = 24` users × 3 noise ×
+    7 arms = `504` isolated principals, `34,272` rows, hardened observer, sealed scorer), the contradiction-aware publisher achieves `decision.status = "success"`
+    with all 11 G5b conditions true, `UM4 = 0.020` (95% CI `[0.020, 0.020] <= 0.02`; 24 stale actions across 1,200 personalizing actions in the change condition), `S14 = S15 = 6.00e-5`, and `UM8 = 0/504` vs `504/504`.
+  - The preceding rehearsal used a public fixed schedule chosen after development comparisons. The simulated five-turn window gave `UM4 = 0.060` on that schedule. Future generators sample four eligible transitions per user. Future signed configurations select `u-public-v2` for contradiction-aware adaptation.
+  - The 2026-12-03 recovery audit found no copies of the eight named tags, original signed observer transcripts,
+    signed release packages, trust roots or study container in the local checkout, remote tags, host locations or Docker
+    inventory searched. A separately retained copy would need authentication against the original commitments.
+
+**Review disposition.** Both delegated results remain **PROVISIONAL**, and the 2026-12-03 remediation rehearsals are explicitly non-confirmatory (`release_authorized = false`). Review of the enrolled source identified fixed G5 sampling quotas, a G5b change schedule that ended before scoring, default seeds available before scoring, and gaps in observer provenance. These findings limit the claims supported by the archived measurements. The searched locations yielded no independently verifiable custody package. The study designs and exposure history require fresh, prospectively authorized runs under independent human roles and persistent custody. See the [W5 gate record](../../reports/closure/75-w5-gates.md#disposition).
+
+### V2-D131 — Delegate autonomous research operations to the ChronaMind research agent
+
+**Authority and scope.** The Project Owner authorized a specialist to make research decisions and carry out implementation, validation and documentation on the owner's behalf. The `chronamind-research` agent owns this work for W5 and subsequent assigned research questions. It can choose methods, implement instruments, run experiments, review adverse results and publish reproducible findings without waiting for a person at each step. The agent runs in the development workspace with the engine's Python 3.12 toolchain. Application users and the online memory API do not receive research tools or credentials.
+
+**Evidence.** For each new AI-led investigation, identify the question, input population, controls, resolution rule and scope before examining the results. Retain enough evidence to reproduce the outcome, including the revision, commands, denominators, failures and limitations. Record AI authorship and whether a result used synthetic data, a live provider or a deployed system. A specialist can conclude an AI-led study with a supported, adverse or inconclusive finding. It can revise an instrument for a future study while keeping the original outcome and version available.
+
+**W5 disposition.** AI-led work can proceed while the independently confirmed G5 and G5b claims remain open. Those claims carry the published W5 release protocol and its provenance requirements. An AI-authored result is reported under its actual study design. A change in who operates the research does not retroactively authorize an edition or establish independent observation. [Research agent](../../../../.claude/agents/chronamind-research.md) · [W5 gate record](../../reports/closure/75-w5-gates.md#disposition)
+
+### V2-D132 — Version preference adaptation and distinguish exceptions from current defaults
+
+The v2 publisher discards the active form inference after a contradiction and again after the first matching observation on return. The two missed opportunities can shift a fixed personalization budget to later, less useful forms. For future U editions, the signed configuration may select `u-public-v3`. The filter uses three scoped chronological observations, a persistent categorical model and a grounded majority. It can restore a returning preference with the counterexample retained in its ledger. Unknown or conflicting evidence can cause abstention. The probabilities are design assumptions, not empirical confidence bounds. V1 and v2 remain selectable for comparison and replay.
+
+Explicit language takes the semantic extraction path. The versioned extraction prompt asks which clause states a current personal default, which describes an exception and which remains unresolved. Literal grounding and subject/slot checks precede admission. The engine preserves the dated episode and records the extractor revision on new derived claim versions. The original bounded development comparison yielded no usable answer because its provider refused all requests. V2-D133 records the newly authorized provider studies.
+
+On 36 paired PostgreSQL cells the candidate recovered two correct violation forms relative to v2 while still trailing v1 by two. In the eight-user seven-arm internal assessment, all eleven scorer conditions passed. Correction records came from the publisher, so independent UM8 and confirmatory G5b remain undefined. The verification thresholds, G5b denominator and W6 entry conditions retain their published definitions. [Paired comparison](../../reports/w5/ai_pg_paired.md) · [Internal G5b assessment](../../reports/w5/internal_g5b_v1.md) · [Semantic evidence](../../reports/w5/feedback_language_v1.md)
+
+### V2-D133 — Separate language interpretation, write outcomes and provider identity in preference studies
+
+Keep the behavioral publisher on `u-public-v3`. The preregistered replacement comparison of a two-witness suffix produced fewer correct decisions and more abstentions. Explicit language uses a separately versioned extraction instruction. The opt-in `extract-v5` asks the model to keep material qualifications in the quote and to distinguish an effective-now choice from a dated change. On eight new cases with direct Luna it produced eight correct structured extractions against six for v4, at higher median latency. The study does not establish a deployment-wide gain. The `extract-v4-anchored` option tests a narrower decoder for two trusted English relative-time expressions and records its distinct version.
+
+For deployments that opt in to self-preference recall, a bounded shortlist can include eligible current preferences outside the similarity floor. Mutating a slot alias requires the relation judgement, a current exact target and the governed write. In the post hoc replay, two real Luna judgements eliminated four conflicting states across the same 16 opportunities. Three stale states remained. The rollout default stays off.
+
+A queue job receiving a durable model refusal records a failure. A valid extraction containing zero claims can still complete. Deployments that pin model identity may require the response to name the requested model; structured responses explicitly marked truncated are refused. Raw provider failures, undefined pairs, missing revision recognition and ambiguous current database states remain part of the evidence. The owner authorized development requests for named providers, separately from release-suite authorization, observation and custody. [Live outcomes and artifacts](../../reports/w5/live_preference_followup.md) · [Independent gate conditions](../../reports/closure/75-w5-gates.md#disposition)
+
+### V2-D134 — Execute the W5 confirmatory editions with real providers and named AI roles
+
+The two frozen G5/G5b editions measured `cme-local-tls-v1`, whose extraction, passage classification and
+embedding are deterministic rules. They therefore measured the engine's verification machinery rather
+than an external model. The Project Owner directed a fresh confirmatory edition using real providers, and
+directed that execution not be blocked on the unavailability of independent human participants.
+
+**Providers.** Chat, free-form comparison and passage scoring use `gpt-6-luna` at CoArena; discovery
+similarity uses `gemini-embedding-2` at the Google Generative Language API with `outputDimensionality`
+1024, the width of the engine's `halfvec(1024)` slot. The embedding provider is integrated into the
+engine host and worker behind `CME_EMBEDDING_PROVIDER=gemini`, with the ONNX path unchanged as the
+default. Paid rates are recorded as a declared reference tariff; the embedding tier is free, so the
+dollar figure is not an invoice.
+
+**Participant model.** Publisher, scorer and observer roles are named AI agent processes with separate
+databases and separate credentials, not independent human reviewers. The Project Owner accepts this
+provenance for W5 closure and records it as such. It is not evidence of independent multi-person
+custody, and no document may describe it as such. Append-only custody, a one-shot prediction
+commitment written before the sealed partition is read, and retained pre-commitment bytes remain
+required.
+
+**Design.** `N = 120` scenarios drawn IID from the four-register by two-noise grid, and 24 Suite U users
+across three noise regimes and seven arms on real PostgreSQL. The reduction from the proposed 1,024 is
+forced by the provider's 10 requests per minute, measured, with a limit increase pending review that may
+not be assumed; the report states the power actually obtained. No condition, threshold or denominator
+changes. [Preregistered design](../../evaluation/pilot/W5_CONFIRMATORY_V3.md)

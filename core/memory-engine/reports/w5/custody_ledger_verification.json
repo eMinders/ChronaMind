@@ -1,0 +1,115 @@
+{
+  "chain_verified": true,
+  "summary_by_suite_action_outcome": [
+    {
+      "action": "append",
+      "count": 108,
+      "outcome": "attempted",
+      "suite": "P"
+    },
+    {
+      "action": "append",
+      "count": 108,
+      "outcome": "success",
+      "suite": "P"
+    },
+    {
+      "action": "claim",
+      "count": 2,
+      "outcome": "attempted",
+      "suite": "P"
+    },
+    {
+      "action": "claim",
+      "count": 2,
+      "outcome": "success",
+      "suite": "P"
+    },
+    {
+      "action": "commit",
+      "count": 2,
+      "outcome": "attempted",
+      "suite": "P"
+    },
+    {
+      "action": "commit",
+      "count": 2,
+      "outcome": "success",
+      "suite": "P"
+    },
+    {
+      "action": "generate",
+      "count": 2,
+      "outcome": "success",
+      "suite": "P"
+    },
+    {
+      "action": "read",
+      "count": 4,
+      "outcome": "attempted",
+      "suite": "P"
+    },
+    {
+      "action": "read",
+      "count": 4,
+      "outcome": "success",
+      "suite": "P"
+    },
+    {
+      "action": "append",
+      "count": 268,
+      "outcome": "attempted",
+      "suite": "U"
+    },
+    {
+      "action": "append",
+      "count": 268,
+      "outcome": "success",
+      "suite": "U"
+    },
+    {
+      "action": "claim",
+      "count": 1,
+      "outcome": "attempted",
+      "suite": "U"
+    },
+    {
+      "action": "claim",
+      "count": 1,
+      "outcome": "success",
+      "suite": "U"
+    },
+    {
+      "action": "commit",
+      "count": 1,
+      "outcome": "attempted",
+      "suite": "U"
+    },
+    {
+      "action": "commit",
+      "count": 1,
+      "outcome": "success",
+      "suite": "U"
+    },
+    {
+      "action": "generate",
+      "count": 1,
+      "outcome": "success",
+      "suite": "U"
+    },
+    {
+      "action": "read",
+      "count": 3,
+      "outcome": "attempted",
+      "suite": "U"
+    },
+    {
+      "action": "read",
+      "count": 3,
+      "outcome": "success",
+      "suite": "U"
+    }
+  ],
+  "terminal_digest_sha256": "dab6d1509bd9216a0ac74734ae365700006f31881137597fe1f5fc0641bd8b64",
+  "terminal_sequence": 781
+}

@@ -153,6 +153,17 @@ jobs:
           evaluation/pilot/tests/test_custody.py
           evaluation/pilot/tests/test_w5_custody_preflight.py
           evaluation/pilot/tests/test_w5_backup_restore.py
+          evaluation/pilot/tests/test_contextual_dev.py
+          evaluation/pilot/tests/test_contextual_archive.py
+          tests/test_contextual_preferences.py
+          tests/test_preference_judgement_replay.py
+          tests/test_provider_backoff.py
+          tests/integration/test_provider_cooldown_db.py
+          tests/integration/test_contextual_worker_db.py
+          tests/integration/test_self_preference_recall_db.py
+          tests/integration/test_semantic_ingestor_db.py
+          tests/integration/test_ingest_db.py
+          tests/integration/test_t49_restore_identity_db.py::test_the_rollback_reproduces_version_33_and_an_upgrade_is_not_stamped
           tests/integration/test_w5_public_runtime_db.py
           tests/integration/test_type_completeness.py::test_infer_enforces_ledger_bounds_and_routes_the_result_to_hypotheses
           tests/integration/test_type_completeness.py::test_verify_moves_an_inference_from_hypotheses_to_facts_through_engine_call

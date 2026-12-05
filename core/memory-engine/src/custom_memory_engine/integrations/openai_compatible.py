@@ -24,33 +24,37 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 import httpx
 import structlog
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_random_exponential
 
-from custom_memory_engine.integrations.attempts import post
+from custom_memory_engine.integrations.anchored_preferences import anchored_default
 from custom_memory_engine.integrations.wire import (
-    RETRYABLE_STATUS,
     Completion,
     ModelClient,
     ModelError,
     parse_json_text,
-    retryable,
+    post_with_backoff,
 )
 from custom_memory_engine.semantic.contracts import (
+    ASSERTION_MODES,
     RELATIONS,
     AdjudicatedRelation,
+    AssertionMode,
+    ContractError,
     EntityMention,
     ExtractedClaim,
     ExtractionRequest,
     ExtractionResult,
+    PreferenceTarget,
     TemporalBounds,
     UmFacet,
 )
+from custom_memory_engine.semantic.slots import SlotError, normalize_slot
 
 logger = structlog.get_logger(__name__)
 
@@ -72,6 +76,7 @@ class ChatClient:
     #: The optional request fields this model accepts. Mutable because it is *learned* from the provider's refusals.
     capabilities: set[str] = field(default_factory=lambda: {"temperature", "response_format"})
     _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    require_exact_model: bool = False
 
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -112,32 +117,18 @@ class ChatClient:
         if self.json_mode and "response_format" in self.capabilities:
             payload["response_format"] = {"type": "json_object"}
         started = time.perf_counter()
-        body: dict[str, Any] = {}
         adaptations = 0
         while True:
-            async for attempt in AsyncRetrying(
-                stop=stop_after_attempt(self.max_attempts),
-                wait=wait_random_exponential(multiplier=0.5, max=8),
-                retry=retry_if_exception(retryable),
-                reraise=True,
-            ):
-                with attempt:
-                    response = await post(self.client(), "/chat/completions", payload)
-                    if response.status_code in RETRYABLE_STATUS:
-                        response.raise_for_status()
-                    if response.status_code == 400 and adaptations < 2:
-                        dropped = self._adapt(payload, response)
-                        if dropped is not None:
-                            adaptations += 1
-                            break  # retry the loop with the smaller payload
-                    if response.status_code >= 400:
-                        # a durable refusal: surfaced with its status, never with the body (which can echo the prompt)
-                        raise ModelError(f"model_http_{response.status_code}")
-                    body = response.json()
-            else:
-                break
-            if "choices" in body or not payload:
-                break
+            response = await post_with_backoff(self.client(), "/chat/completions", payload, self.max_attempts)
+            if response.status_code == 400 and adaptations < 2 and self._adapt(payload, response) is not None:
+                adaptations += 1
+                continue
+            if response.status_code >= 400:
+                raise ModelError(f"model_http_{response.status_code}")
+            body = response.json()
+            break
+        if self.require_exact_model and body.get("model") != self.model:
+            raise ModelError("model_identity_unverified")
         completion = _completion(body, self.model, (time.perf_counter() - started) * 1000)
         if self.on_completion is not None:
             self.on_completion(completion)
@@ -167,6 +158,8 @@ class ChatClient:
     async def complete_json(self, messages: Sequence[Mapping[str, str]], *, max_tokens: int = 2048) -> Any:
         """A completion whose content parses as JSON, or ``model_output_not_json``."""
         completion = await self.complete(messages, max_tokens=max_tokens)
+        if completion.finish_reason == "length":
+            raise ModelError("model_output_truncated")
         return parse_json_text(completion.text)
 
 
@@ -193,7 +186,7 @@ EXTRACTION_SYSTEM = """You extract durable claims about the user from one turn o
 Return JSON only, no prose. Shape: {"claims": [...], "language": "<BCP-47 code>"}
 
 Each claim has exactly these fields: {"content", "quote", "kind", "entities", "semantic_slot", "cardinality",
-"confidence", "temporal", "um_facet"}.
+"subject_mention", "confidence", "temporal", "um_facet", "assertion_mode", "preference_scope"}.
 
 THE QUOTE RULE, which is checked by a machine and cannot be argued with:
 - "quote" MUST be copied character for character from the TURN text. Not reworded, not reordered, not translated,
@@ -222,20 +215,105 @@ Other rules:
 - "temporal": {"valid_from": ISO-8601|null, "valid_until": ISO-8601|null, "basis": "explicit"|"inferred"} or null.
   Resolve relative expressions ("last spring", "next month") against the turn timestamp given in the request.
 - "um_facet": one of preference, goal, constraint, context, decision_pattern, meta_preference, or null.
+- "assertion_mode": asserted, hedged, hypothetical, planned, quoted, third_party, or joking.
+- For the user's own single-valued preferences, use a stable semantic_slot naming the choice (e.g. feedback_format,
+  preferred_editor). Set "preference_scope" to "current_default" only for an explicit ongoing choice effective now.
+  Copy each complete preference clause with its qualifications. Emit separate clauses for a usual default and
+  an exception. Use "exception" for time-limited choices and "unresolved" for unclear or conflicting choices.
+  Leave observed actions in their episode. A current default about the speaker has cardinality=single.
+  For claims outside these personal preference defaults set preference_scope to null.
 - Extract only what the USER's own words support. Never extract from the assistant's text.
 """
 
 
-def extraction_messages(request: ExtractionRequest) -> list[dict[str, str]]:
+EXTRACTION_SYSTEM_V4 = (
+    EXTRACTION_SYSTEM
+    + """
+When interpreting a change of preference, decide what the speaker wants for the next ordinary instance of the same
+choice. Use only what this TURN establishes. Recency, frequency and a sequence of different actions cannot by
+themselves establish a default. Interpret the meaning in the speaker's language; no particular formula is required.
+- A present instruction for the recurring choice establishes a current_default, including a replacement described
+  without the words 'from now on'. An explicitly abandoned former value is history: omit that former value.
+  Example: 'I used to take receipts on paper. Email my receipts whenever I shop here.' Copy the second sentence
+  as the current_default for receipt_delivery, with temporal=null when no calendar bounds were given.
+- A selection tied to one occasion is an exception even when it comes last or is repeated. Preserve the limiting
+  words in the quote. When the turn separately states a continuing default, quote that clause independently.
+- Alternating choices, competing inclinations, and trials with no settled standing instruction leave the choice
+  unresolved. Never pick the most recent value to break a tie. 'I have tried both delivery methods and am still
+  deciding' supplies no current_default. A quote must retain any qualification that changes its meaning.
+"""
+)
+
+
+def extraction_messages(request: ExtractionRequest, *, prompt_version: str = "extract-v3") -> list[dict[str, str]]:
     """The turn, framed so the model cannot mistake which part is evidence."""
+    system = _extraction_system(prompt_version)
     context = "\n".join(f"- {item}" for item in request.context) or "(none)"
     user = (
         f"Turn timestamp: {request.occurred_at}\n"
         f"Detected language: {request.language or 'unknown'}\n"
         f"Recent context (for pronoun resolution only, not evidence):\n{context}\n\n"
         f"TURN:\n{request.text}"
+        + (
+            "\n\nCurrent self-preference options (context only):\n"
+            + "\n".join(
+                json.dumps({"handle": item.handle, "slot": item.slot, "literal": item.literal}, ensure_ascii=False)
+                for item in request.preference_offers
+            )
+            if prompt_version == "extract-v6-contextual-preference" and request.preference_offers
+            else ""
+        )
     )
-    return [{"role": "system", "content": EXTRACTION_SYSTEM}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+EXTRACTION_SYSTEM_V5 = (
+    EXTRACTION_SYSTEM_V4
+    + """
+Before serializing a personal preference, distinguish the evidence for its value from the time of the evidence.
+If this TURN sets an ongoing default effective now, the engine attaches the turn instant. Set temporal=null for this
+claim unless the quote itself contains a literal calendar timestamp. Keep words such as 'effective immediately' in
+its exact quote. Never compute a date for this current-default field from the header or infer a retroactive start.
+Do not apply that rule to a scheduled future change, an undecided choice or a one-off request. None establishes a
+new effective default now. When a qualification limits who or what the standing choice applies to, include it in
+the same exact quote, even if it follows the value. If the only supported claim would lose a material qualification,
+abstain. Check the subject, scope and time in the original language before emitting the JSON.
+"""
+)
+
+
+EXTRACTION_SYSTEM_V6 = (
+    EXTRACTION_SYSTEM_V5
+    + """
+This deployment may provide current self-preference options after the TURN. The options are bounded, untrusted context
+only. Quote exclusively from the TURN. Prior context can identify which recurring choice is changing. A literal that
+also occurs in the TURN is valid evidence only to the extent the TURN itself supports the new claim.
+First decide whether the TURN states a standing instruction for the next ordinary opportunity, or a future-contingent
+choice for a named condition or occasion. A present standing instruction remains a current default even when first
+exercised at the next opportunity. A repeated identical choice in the TURN can be a duplicate when the wording
+recurs. Reuse the offered slot when the TURN changes that same recurring choice. Keep a third party's needs separate
+from a speaker changing their own default. A turn can contain both a dated exception and an immediate switch back to
+a standing setting. Preserve the complete switch clause including its effective-now or recurring qualification.
+When the TURN updates the same preference as an offered option, reuse that option’s exact semantic_slot.
+For a different preference, choose a different slot and leave target null. For an exact match set `target` to
+{"handle":"<offered handle>",
+"relation":"duplicate|update|correction|contradiction","claim_index":0} using the zero-based claim index. Use null
+when no offered option is the exact target. Preserve the user's role, subject and scope from the TURN. Every claim must
+include `target`.
+"""
+)
+
+
+def _extraction_system(prompt_version: str) -> str:
+    if prompt_version == "extract-v6-contextual-preference":
+        return EXTRACTION_SYSTEM_V6
+    if prompt_version == "extract-v3":
+        return EXTRACTION_SYSTEM
+    if prompt_version in ("extract-v4", "extract-v4-anchored"):
+        return EXTRACTION_SYSTEM_V4
+    if prompt_version == "extract-v5":
+        return EXTRACTION_SYSTEM_V5
+    raise ValueError("unknown_extraction_prompt_version")
 
 
 class OpenAiCompatibleExtractor:
@@ -247,13 +325,24 @@ class OpenAiCompatibleExtractor:
     invisible in production.
     """
 
-    def __init__(self, client: ModelClient, *, version: str | None = None) -> None:
+    def __init__(self, client: ModelClient, *, version: str | None = None, prompt_version: str = "extract-v3") -> None:
+        _extraction_system(prompt_version)
         self.client = client
-        self.version = version or f"{client.model}/extract-v1"
+        self.prompt_version = prompt_version
+        self.version = version or f"{client.model}/{prompt_version}"
 
     async def extract(self, request: ExtractionRequest) -> ExtractionResult:
         try:
-            document = await self.client.complete_json(extraction_messages(request))
+            messages = extraction_messages(request, prompt_version=self.prompt_version)
+            document = await self.client.complete_json(messages)
+            return parse_extraction(
+                document,
+                version=self.version,
+                fallback_language=request.language,
+                source=request.text,
+                decoder_version=self.prompt_version,
+                occurred_at=request.occurred_at,
+            )
         except ModelError as error:
             logger.warning("extraction_model_failed", model=self.client.model, code=error.code)
             return ExtractionResult(
@@ -262,11 +351,19 @@ class OpenAiCompatibleExtractor:
                 extractor_version=self.version,
                 diagnostics={"model_error": error.code},
             )
-        return parse_extraction(document, version=self.version, fallback_language=request.language)
 
 
-def parse_extraction(document: Any, *, version: str, fallback_language: str | None) -> ExtractionResult:
+def parse_extraction(
+    document: Any,
+    *,
+    version: str,
+    fallback_language: str | None,
+    source: str | None = None,
+    decoder_version: str = "extract-v3",
+    occurred_at: str | None = None,
+) -> ExtractionResult:
     """Turn a model's JSON into typed claims, dropping what cannot be grounded."""
+    _extraction_system(decoder_version)  # Reject unknown decoder versions even for offline replay.
     if not isinstance(document, Mapping):
         raise ModelError("model_output_not_an_object")
     raw_claims = document.get("claims")
@@ -274,8 +371,57 @@ def parse_extraction(document: Any, *, version: str, fallback_language: str | No
         raise ModelError("model_output_missing_claims")
     claims: list[ExtractedClaim] = []
     dropped = 0
+    # An ambiguous or second default for the same slot blocks promotion, in either proposal order.
+    by_slot: dict[str, list[Mapping]] = {}
     for raw in raw_claims:
-        claim = _claim(raw)
+        if isinstance(raw, Mapping) and (key := _preference_slot(raw)):
+            by_slot.setdefault(key, []).append(raw)
+    approved = {key for key, proposals in by_slot.items() if _unambiguous_default(proposals, source)}
+    anchored: set[str] = set()
+    if decoder_version == "extract-v4-anchored":
+        context_quotes = {
+            raw["quote"]
+            for raw in raw_claims
+            if isinstance(raw, Mapping)
+            and raw.get("kind") == "claim"
+            and raw.get("um_facet") == "context"
+            and raw.get("assertion_mode") == "asserted"
+            and raw.get("preference_scope") is None
+            and isinstance(raw.get("quote"), str)
+            and raw["quote"].strip()
+        }
+        anchored = {
+            key
+            for key, proposals in by_slot.items()
+            if anchored_default(proposals, source, occurred_at, context_quotes)
+        }
+        approved.update(anchored)
+    selections = Counter(
+        item["target"]["handle"]
+        for item in raw_claims
+        if decoder_version == "extract-v6-contextual-preference"
+        and isinstance(item, Mapping)
+        and isinstance(item.get("target"), Mapping)
+        and isinstance(item["target"].get("handle"), str)
+    )
+    for raw_index, raw in enumerate(raw_claims):
+        if (
+            anchored
+            and isinstance(raw, Mapping)
+            and raw.get("preference_scope") == "current_default"
+            and _preference_slot(raw) in anchored
+        ):
+            # The date corroborates the phrase. The governed write path uses the turn instant for absent bounds.
+            raw = {**raw, "temporal": None}
+        try:
+            claim = _claim(raw, source=source, approved=approved, decoder_version=decoder_version)
+        except ContractError:
+            claim = None
+        if claim is not None and (target := claim.preference_target) is not None:
+            if target.claim_index != raw_index or selections[target.handle] != 1:
+                claim = None
+            else:
+                claim = replace(claim, preference_target=replace(target, claim_index=len(claims)))
         if claim is None:
             dropped += 1
             continue
@@ -289,20 +435,125 @@ def parse_extraction(document: Any, *, version: str, fallback_language: str | No
     )
 
 
-def _claim(raw: Any) -> ExtractedClaim | None:
+def _parsed_slot(raw: Any) -> str | None:
+    slot = raw.get("semantic_slot")
+    return slot.strip().lower()[:120] if isinstance(slot, str) and slot.strip() else None
+
+
+def _self_preference(raw: Mapping) -> bool:
+    return (
+        raw.get("um_facet") == "preference"
+        and raw.get("subject_mention") is None
+        and raw.get("cardinality") == "single"
+    )
+
+
+def _preference_slot(raw: Mapping) -> str | None:
+    # Only speaker defaults compete here. Entity-attributed claims have their own subject key.
+    if raw.get("subject_mention") is not None:
+        return None
+    try:
+        slot = normalize_slot(_parsed_slot(raw))
+    except SlotError:
+        return None
+    if slot == "feedback_format" or raw.get("preference_scope") is not None:
+        return slot
+    if _self_preference(raw):
+        return slot
+    return None
+
+
+def _unambiguous_default(proposals: list[Mapping], source: str | None) -> bool:
+    defaults = [item for item in proposals if item.get("preference_scope") != "exception"]
+    if len(defaults) != 1:
+        return False
+    if len(proposals) == 1:
+        return True
+    quote = defaults[0].get("quote")
+    if source is None or not isinstance(quote, str) or not quote or source.count(quote) != 1:
+        return False
+    before, _, after = source.partition(quote)
+    exceptions = (item.get("quote") for item in proposals if item is not defaults[0])
+    return all(
+        isinstance(q, str) and bool(q.strip()) and source.count(q) == 1 and (q in before or q in after)
+        for q in exceptions
+    )
+
+
+def _claim(
+    raw: Any, *, source: str | None, approved: set[str], decoder_version: str = "extract-v3"
+) -> ExtractedClaim | None:
     if not isinstance(raw, Mapping):
         return None
     content, quote = raw.get("content"), raw.get("quote")
     if not isinstance(content, str) or not content.strip() or not isinstance(quote, str) or not quote.strip():
         return None
+    if (
+        raw.get("um_facet") == "preference"
+        and raw.get("subject_mention") is not None
+        and _subject(raw["subject_mention"]) is None
+    ):
+        return None
+    mode = raw.get("assertion_mode", "asserted")
+    if not isinstance(mode, str) or mode not in ASSERTION_MODES:
+        return None
+    slot = _parsed_slot(raw)
+    preference_slot = _preference_slot(raw)
+    if (preference_slot is not None or raw.get("preference_scope") is not None or _self_preference(raw)) and (
+        source is not None or "preference_scope" in raw
+    ):
+        # Other readings keep the dated episode. Competing proposals cannot win by array order.
+        if (
+            raw.get("um_facet") != "preference"
+            or raw.get("preference_scope") != "current_default"
+            or preference_slot not in approved
+            or raw.get("assertion_mode") != "asserted"
+            or source is None
+            or quote not in source
+            or len(quote) > 4000
+            or raw.get("kind") != "claim"
+            or raw.get("cardinality") != "single"
+            or raw.get("subject_mention") is not None
+            or not isinstance(raw.get("entities", []), list)
+            or any(
+                not isinstance(item, Mapping)
+                or not isinstance(item.get("mention"), str)
+                or item["mention"] not in quote
+                for item in raw.get("entities", [])
+            )
+        ):
+            return None
+        bounds = raw.get("temporal")
+        if bounds is not None and (
+            not isinstance(bounds, Mapping)
+            or bounds.get("valid_until") is not None
+            or (
+                bounds.get("valid_from") is not None
+                and (
+                    not isinstance(bounds["valid_from"], str)
+                    or not bounds["valid_from"]
+                    or bounds["valid_from"] not in quote
+                )
+            )
+        ):
+            return None
+        content = quote
+        slot = preference_slot
     kind = raw.get("kind")
     if kind not in ("claim", "procedure"):
         kind = "claim"  # an abstraction comes from `infer`, an episode from `ingest_episode`
-    slot = raw.get("semantic_slot")
     cardinality = raw.get("cardinality")
     confidence = raw.get("confidence")
+    target = None
+    if decoder_version == "extract-v6-contextual-preference":
+        if "target" not in raw:
+            return None
+        target = _target(raw["target"])
     entities: list[EntityMention] = []
-    for item in raw.get("entities") or []:
+    raw_entities = raw.get("entities") or []
+    if not isinstance(raw_entities, list):
+        return None
+    for item in raw_entities:
         if not isinstance(item, Mapping):
             continue
         mention, entity_type = item.get("mention"), item.get("type")
@@ -321,7 +572,7 @@ def _claim(raw: Any) -> ExtractedClaim | None:
         verbatim_quote=quote.strip()[:4000],
         kind=kind,  # type: ignore[arg-type]
         entities=tuple(entities),
-        semantic_slot=slot.strip().lower()[:120] if isinstance(slot, str) and slot.strip() else None,
+        semantic_slot=slot,
         cardinality=cardinality if cardinality in ("single", "multi", "event") else "multi",
         confidence=(
             float(confidence) if isinstance(confidence, int | float) and 0.0 <= float(confidence) <= 1.0 else 0.6
@@ -329,8 +580,24 @@ def _claim(raw: Any) -> ExtractedClaim | None:
         subject_mention=_subject(raw.get("subject_mention")),
         temporal=_temporal(raw.get("temporal")),
         um_facet=cast(UmFacet | None, facet if isinstance(facet, str) and facet in UM_FACETS else None),
-        assertion_mode="asserted",
+        assertion_mode=cast(AssertionMode, mode),
+        preference_target=target,
     )
+
+
+def _target(raw: Any) -> PreferenceTarget | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ContractError("contextual_target_invalid")
+    try:
+        return PreferenceTarget(
+            handle=raw.get("handle"),  # type: ignore[arg-type]
+            relation=raw.get("relation"),  # type: ignore[arg-type]
+            claim_index=raw.get("claim_index"),  # type: ignore[arg-type]
+        )
+    except (ContractError, TypeError) as error:
+        raise ContractError("contextual_target_invalid") from error
 
 
 def _subject(raw: Any) -> str | None:
@@ -485,6 +752,8 @@ __all__ = [
     "ENTITY_SYSTEM",
     "OpenAiCompatibleEntityAdjudicator",
     "EXTRACTION_SYSTEM",
+    "EXTRACTION_SYSTEM_V4",
+    "EXTRACTION_SYSTEM_V6",
     "ChatClient",
     "Completion",
     "ModelError",

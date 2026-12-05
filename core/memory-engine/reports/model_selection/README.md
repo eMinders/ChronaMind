@@ -1,8 +1,13 @@
 # Model selection — measured, not assumed (revised 2026-11-25, `V2-D102`)
 
-Everything below was measured through the provider's own API by `scripts/eval_models.py`, on the same 46-case set, with
-the prompts the engine ships. The raw results are in `evaluation.json` (per-case failures included); the earlier sweeps
-are kept in `sweep1/`, `sweep2/` and `final/`. **No model was selected from a description or a leaderboard.**
+`scripts/eval_models.py` measured the candidates through the gateways used for each sweep, with the prompts the engine
+shipped. The 46-case results are in `evaluation.json` (including per-case failures). The other runs are in `sweep1/`,
+`sweep2/`, `final/` and `round3/`.
+
+In the JSON and Markdown reports for all five runs, the `.example` host is a public alias. The shared alias does not
+establish that the sweeps used the same endpoint. Commit `788af852ad21f7aee4ad9e084525735609304ca0` replaced only
+the endpoint text in those files. For the exact source bytes, use the same report paths at its parent,
+`e2fb17221108117e18714dcb9221270f21671cda`. A fresh live run requires a separately configured gateway.
 
 ## What the provider can and cannot do
 

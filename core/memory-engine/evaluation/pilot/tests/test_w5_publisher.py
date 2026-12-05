@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -16,6 +17,7 @@ from tokenizers.pre_tokenizers import Whitespace
 
 from evaluation.harness.config import canonical_json
 from evaluation.pilot import w5_publisher as publisher
+from evaluation.pilot import w5_user_publisher as user_adapter
 from evaluation.pilot.tests.test_w5_pattern_publisher import plan
 from evaluation.pilot.tests.test_w5_release_package import _package, _sign
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
@@ -97,6 +99,77 @@ def enrollment(cfg: publisher.PublisherConfig) -> EnrollmentMetadata:
             immutable_revision="5" * 40,
         )
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adapter", ["u-public-v1", "u-public-v2", "u-public-v3"])
+@pytest.mark.parametrize("arm", ["P-0", "P-5", "P-10", "X-nosticky"])
+async def test_signed_adapter_selects_causal_form_policy(tmp_path, monkeypatch, adapter, arm) -> None:
+    cfg = publisher.PublisherConfig.model_validate({**config(tmp_path).model_dump(), "adapter": adapter})
+    raw = public(cfg)["conditions"][0]
+    for i, event in enumerate(raw["turns"]):
+        color = "blue" if i < 21 else "amber"
+        if adapter == "u-public-v3" and 23 <= i <= 28:
+            color = ("blue", "amber", "green", "red", "offpolicy", "amber")[i - 23]
+        event["text"] = f"For context_2, I went with action_2_{color}."
+    case = publisher.Condition.model_validate_json(json.dumps(raw))
+    caller = SimpleNamespace(principal="invented", write_scope="/u/invented/")
+    run = SimpleNamespace(user=caller, agent=caller, engine=object())
+    monkeypatch.setattr(publisher, "public_arm", lambda *args: nullcontext(run))
+    monkeypatch.setattr(user_adapter, "ingest", AsyncMock(side_effect=lambda engine, user, turn: turn.key))
+    monkeypatch.setattr(user_adapter, "_qualify_option", AsyncMock(return_value={}))
+    monkeypatch.setattr(user_adapter, "recommend_option", AsyncMock(return_value=None))
+    monkeypatch.setattr(user_adapter, "probe", AsyncMock(return_value=None))
+    evidence = []
+    supports = []
+
+    async def infer(engine, agent, *, scope, slot, source_ids, method):
+        supports.append(tuple(source_ids))
+        values = [case.turns[int(key[1:])].text.split("_")[-1].rstrip(".") for key in source_ids]
+        value = max(values, key=values.count)
+        target = source_ids[-1]
+        evidence.append(SimpleNamespace(artifact_id=target, semantic_slot=f"preference.context_2.{value}"))
+        return user_adapter.Receipt(target, "inferred", case.turns[0].time)
+
+    async def context(engine, agent, *, scope, use):
+        return evidence if use == "form" else []
+
+    monkeypatch.setattr(user_adapter, "infer_facet", infer)
+    monkeypatch.setattr(user_adapter, "personalization_context", context)
+    rows = await publisher.execute(cfg, {}, "invented", case, arm, tmp_path, closes_at=case.turns[-1].time)
+    summary = rows[60]
+    assert isinstance(summary, dict)
+    snapshots = summary["snapshots"]
+    expected = {
+        "u-public-v1": ["blue", "blue", "blue", "blue", "amber"],
+        "u-public-v2": ["blue", "blue", None, "amber", "amber"],
+        "u-public-v3": ["blue", "blue", None, "amber", None],
+    }
+    assert [s["preferences"].get("pref_2") for s in snapshots[20:25]] == expected[adapter]
+    forms = rows[:60:3]
+    assert sum(isinstance(row, dict) and row["personalized"] for row in forms) == user_adapter.MODEL_FORM_BUDGETS[arm]
+    if arm != "P-0":
+        assert rows[6] == (
+            {"action": "blue", "personalized": True}
+            if adapter == "u-public-v1"
+            else {"action": "silver", "personalized": False}
+        )
+    if adapter == "u-public-v1":
+        assert supports[2] == ("t17", "t18", "t19", "t20", "t21")
+    elif adapter == "u-public-v2":
+        assert supports[2] == ("t21", "t22")
+    else:
+        assert ("t20", "t21", "t22") in supports
+        assert ("t22", "t23", "t24") in supports
+        assert [s["preferences"].get("pref_2") for s in snapshots[24:31]] == [
+            None,
+            "amber",
+            None,
+            None,
+            None,
+            None,
+            "amber",
+        ]
 
 
 def test_public_grid_matches_signed_order_and_scorer_ids(tmp_path, monkeypatch) -> None:
@@ -238,6 +311,8 @@ def test_publisher_validates_schedule_from_the_signed_revision(
         )
         raw = publisher.JointConfig(version=2, P=cfg, U=fixture).model_dump_json().encode()
     else:
+        if defect is None:
+            cfg = cfg.model_copy(update={"adapter": "u-public-v3"})
         raw = cfg.model_dump_json().encode()
     if defect == "legacy_p":
         raw = canonical_json(
@@ -326,6 +401,11 @@ def test_publisher_validates_schedule_from_the_signed_revision(
         assert not (tmp_path / f"{digest}-P").exists()
         return
     assert publisher.load_config(metadata, trust, repo, verified) == cfg
+    for wrong_roster in (cfg.roster + ("extra-cluster",), ("wrong-cluster", *cfg.roster[1:])):
+        count, grid = publisher.grid_binding(cfg.model_copy(update={"roster": wrong_roster}))
+        mismatched = verified.model_copy(update={"grid_count": count, "grid_sha256": grid})
+        with pytest.raises(ValueError, match="publisher_envelope_mismatch"):
+            publisher.load_config(metadata, trust, repo, mismatched)
     (trust / "postgres-ca.pem").write_bytes(ca + b"changed")
     with pytest.raises(ValueError, match="publisher_envelope_mismatch"):
         publisher.load_config(metadata, trust, repo, verified)
@@ -356,8 +436,8 @@ def test_config_bytes_must_still_match_the_verified_artifact(tmp_path) -> None:
         publisher.load_config(metadata, trust, repo, e)
 
 
-@pytest.mark.parametrize("case", ("ok", "wrong_confirmation", "expired", "wrong_suite"))
-def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeypatch, case) -> None:
+@pytest.mark.parametrize("case", ("ok", "wrong_confirmation", "expired", "wrong_suite", "linked_trace_root"))
+def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeypatch, capsys, case) -> None:
     cfg = config(tmp_path)
     e = enrollment(cfg)
     if case == "expired":
@@ -393,7 +473,18 @@ def test_cli_connects_only_after_verification_and_confirmation(tmp_path, monkeyp
         "--confirm-package",
         "bad" if case == "wrong_confirmation" else e.package_sha256,
     ]
-    if case == "ok":
+    if case == "linked_trace_root":
+        root = tmp_path / "private-invented-root"
+        root.symlink_to(tmp_path, target_is_directory=True)
+        monkeypatch.setenv("W5_OBSERVER_TRACE_DIR", str(root))
+        with pytest.raises(SystemExit):
+            publisher.main(args)
+        message = capsys.readouterr().err
+        assert "workspace_reservation, invalid_observer_trace_directory" in message
+        assert str(tmp_path) not in message
+        claim.assert_not_called()
+        assert not (tmp_path / f"{e.package_sha256}-U").exists()
+    elif case == "ok":
         assert publisher.main(args) == 0
         claim.assert_called_once()
         assert (tmp_path / f"{e.package_sha256}-U").is_dir()

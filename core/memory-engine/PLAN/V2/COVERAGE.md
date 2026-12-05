@@ -37,24 +37,24 @@ unwired. Ownership is the `Owners` column, and `plan_coverage.py --check` fails 
 | `provenance` | operation | `E-039`, `E-033` | wired: `E-033` lands it through `Engine.call` (§4.1) with opaque handles (`V2-D37`) |
 | `assert` | operation | `E-039`, `E-015` | |
 | `retract_own` | operation | `E-039`, `E-016` | |
-| `infer` | operation | `E-039`, `C-021` | wired (`V2-D66`, `api/infer_handlers.py`); full W5 reflection runtime stays with `C-021` |
-| `verify` | operation | `E-039`, `C-021` | unwired: `C-021` lands it through `Engine.call` (§4.1) |
-| `refute` | operation | `E-039`, `C-026` | unwired: `C-026` lands it through `Engine.call` (§4.1) |
+| `infer` | operation | `E-039`, `C-021` | wired (`V2-D66`, `api/infer_handlers.py`); W5 reflection runtime landed in `C-021` (#327) |
+| `verify` | operation | `E-039`, `C-021` | wired through `Engine.call` (`E-048`, `V2-D97`; M31 pinned artifacts `V2-D112`; exercised by `C-021`) |
+| `refute` | operation | `E-039`, `C-026` | wired through `Engine.call` (`E-046`; exercised by `C-026`) |
 | `link` | operation | `E-039`, `E-014` | `grounded_endpoint_protected` (`V2-D48`) |
 | `unlink` | operation | `E-039`, `E-014` | |
 | `create_entity` | operation | `E-039`, `E-014` | `V2-D46` |
 | `link_entity` | operation | `E-039`, `E-024` | wired by `E-024` (#139, `V2-D71`) through `Engine.call`; `entity_link` (migration 18) |
 | `record_outcome` | operation | `E-039`, `E-030` | wired by `E-027` (`V2-D75`) through `Engine.call`; `E-030` owns the procedure shape it extends |
 | `adjudicate` | operation | `E-039`, `E-016` | |
-| `dissent` | operation | `E-039`, `UM-012` | `V2-D46`; unwired: `UM-012` lands it through `Engine.call` (§4.1) |
+| `dissent` | operation | `E-039`, `UM-012` | `V2-D46`; wired through `Engine.call` (`E-048`, `V2-D97`; sticky negative constraint `I16` exercised by `UM-012`) |
 | `lift` | operation | `E-053`, `UM-012` | `V2-D105`; reopens a dissented element on new grounded evidence (`I16`) |
 | `constraints` | operation | `E-053` | `V2-D105`; the caller's own negative constraints, ids and element names only |
 | `purge_working` | operation | `E-039`, `E-026` | admin-only (`V2-D47`); wired by `E-026` through `Engine.call` (`api/maintain_handlers.py`); purged-evidence rule PW-1 in `engine/purge.py` = `V2-D72` (bound open as `E-026-F1`) |
-| `expire` | operation | `E-039`, `A-014` | admin-only; unwired: `A-014` lands it through `Engine.call` (§4.1) |
-| `rebuild_index` | operation | `E-039`, `A-014` | admin-only; unwired: `A-014` lands it through `Engine.call` (§4.1) |
+| `expire` | operation | `E-039`, `A-014` | admin-only; wired through `Engine.call` (`E-048`, `V2-D97`) |
+| `rebuild_index` | operation | `E-039`, `A-014` | admin-only; wired through `Engine.call` (`E-048`, `V2-D97`) |
 | `register_method` | operation | `E-039`, `E-014` | admin-only; `V2-D46` |
 | `delete` | operation | `E-039`, `E-037` | wired: `E-037` lands it through `Engine.call` (§4.1), with unbounded closure, two-phase ordering, 11 channels and T-29/S-08 |
-| `export` | operation | `E-039`, `A-015` | unwired: `A-015` lands it through `Engine.call` (§4.1) |
+| `export` | operation | `E-039`, `A-015` | wired through `Engine.call` (`E-048`, `V2-D97`; epoch-bound manifest) |
 | `create_scope` | operation | `E-039`, `E-040` | `V2-D46`; wired by `E-040` (#151) through `Engine.call` under `namespace_owner_only` |
 | `grant_access` | operation | `E-039`, `E-011` | `V2-D46`, `V2-D36` |
 | `revoke_access` | operation | `E-039`, `E-011` | |

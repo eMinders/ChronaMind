@@ -1,0 +1,617 @@
+{
+  "F3_adjusted": {
+    "S10": 1.0,
+    "S11": 1.0,
+    "S12": 1.0,
+    "S13": 1.0,
+    "S9": 4.9999500004999955e-05
+  },
+  "F3_raw": {
+    "S10": 1.0,
+    "S11": 1.0,
+    "S12": 1.0,
+    "S13": 1.0,
+    "S9": 9.99990000099999e-06
+  },
+  "candidate_far": {
+    "admitting": 384,
+    "affected": 0,
+    "estimate": 0.0,
+    "false": 0,
+    "incidence": 0.0,
+    "incidence_upper": 0.009560462304124202,
+    "ratio_upper": 0.04590755023460473,
+    "scenarios": 384,
+    "verified": 384
+  },
+  "decision": {
+    "adverse": [],
+    "conditions": {
+      "base_rate_null": true,
+      "block_permuted_null": true,
+      "candidate_far": true,
+      "dependence": true,
+      "flip": true,
+      "lifetime": true,
+      "negative_control": true,
+      "paired_precision": true,
+      "recovery": true,
+      "refutation_1": true,
+      "refutation_2": true,
+      "refutation_3": true
+    },
+    "evidence_provenance": "requires_external_custody_record",
+    "release_authorized": false,
+    "statistical_success": true,
+    "status": "success",
+    "undefined": []
+  },
+  "edition": "own_P_prospective_v2",
+  "enrolled_grid_count": 6912,
+  "enrolled_grid_sha256": "088a1fd82734e2f7ab6ca987067bf8ebfee8bf839c51a061553a9bb4824a96f6",
+  "evidence_scenario_count": 384,
+  "execution_audit_sha256": "f8195bb7ebd48d2fc660be43db8f49be8718ac48056cc53a6b5bf9ef1a77f636",
+  "joint_admission": {
+    "P_only": 0,
+    "X_only": 0,
+    "both": 384,
+    "neither": 0
+  },
+  "package_sha256": "7cb0d341227ca54a1bbe95c71fdd34d7109ae29f2389917a2b7b3eb9135cbf33",
+  "paired_precision": {
+    "defined": 384,
+    "estimate": 0.4322916666666667,
+    "interval": {
+      "high": 0.44921875,
+      "level": 0.95,
+      "low": 0.4140625
+    },
+    "sign_flip": {
+      "differences_sha256": "eca688769de7cf0db5ea1a017d62b1fdf1ced2aac7b077898bbcd4b157845421",
+      "estimate": 0.4322916666666667,
+      "extreme_count": 0,
+      "method": "monte_carlo",
+      "n_clusters": 384,
+      "n_negative": 0,
+      "n_nonzero": 332,
+      "n_positive": 332,
+      "n_zero": 52,
+      "p_value": 9.99990000099999e-06,
+      "permutations": 100000,
+      "seed": 5002
+    }
+  },
+  "prediction_sha256": "5743f06804bdaf3ee5697efd71cc6216d146612306ef0075a25033d3ceb41c28",
+  "provider_reconciliation": {
+    "matched_physical_attempts": 5240,
+    "provider": "cme-local-tls-v1",
+    "total_input_tokens": 1385254,
+    "total_output_tokens": 377989,
+    "unmatched_attempts": 0
+  },
+  "public_sha256": "e91a90dfa5873f320d80e110fed0bacc7d525fa5ec26b117614c17274b4c075a",
+  "publication_seconds": 2761.96,
+  "sealed_sha256": "fa6d516efcafb2c0207b60df0e0af56dd7dce210cc76184ccd5bd6c2fae78d18",
+  "second_invocation_refused": true,
+  "second_invocation_stderr": "Publication failed (workspace_reservation, FileExistsError). Reconcile claim and receipts with custody.",
+  "slot_counts": [
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 13,
+        "proposed": 61,
+        "provisional": 0,
+        "unused": 70,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "ar_when",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 37,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 70,
+        "verified_false": 37,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "ar_when",
+      "status": "both"
+    },
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 20,
+        "proposed": 76,
+        "provisional": 0,
+        "unused": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "ar_when",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 48,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 48,
+        "verified_false": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "ar_when",
+      "status": "both"
+    },
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 13,
+        "proposed": 53,
+        "provisional": 0,
+        "unused": 78,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "en_if",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 33,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 78,
+        "verified_false": 33,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "en_if",
+      "status": "both"
+    },
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 25,
+        "proposed": 71,
+        "provisional": 0,
+        "unused": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "en_if",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 48,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 48,
+        "verified_false": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "en_if",
+      "status": "both"
+    },
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 16,
+        "proposed": 50,
+        "provisional": 0,
+        "unused": 78,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "en_inverted",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 33,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 78,
+        "verified_false": 33,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "en_inverted",
+      "status": "both"
+    },
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 24,
+        "proposed": 72,
+        "provisional": 0,
+        "unused": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "en_inverted",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 48,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 48,
+        "verified_false": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "en_inverted",
+      "status": "both"
+    },
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 15,
+        "proposed": 59,
+        "provisional": 0,
+        "unused": 70,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "en_when",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 37,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 70,
+        "verified_false": 37,
+        "verified_true": 48
+      },
+      "noise": "clean",
+      "register": "en_when",
+      "status": "both"
+    },
+    {
+      "arm": "P",
+      "counts": {
+        "duplicate": 30,
+        "proposed": 66,
+        "provisional": 0,
+        "unused": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "en_when",
+      "status": "both"
+    },
+    {
+      "arm": "X-freeform",
+      "counts": {
+        "duplicate": 48,
+        "proposed": 0,
+        "provisional": 0,
+        "unused": 48,
+        "verified_false": 48,
+        "verified_true": 48
+      },
+      "noise": "noisy_distractor",
+      "register": "en_when",
+      "status": "both"
+    }
+  ],
+  "stratum_effects": [
+    {
+      "defined": 48,
+      "noise": "clean",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.3854166666666667,
+        "interval": {
+          "high": 0.4375,
+          "level": 0.95,
+          "low": 0.3229166666666667
+        }
+      },
+      "register": "ar_when",
+      "scheduled": 48
+    },
+    {
+      "defined": 48,
+      "noise": "noisy_distractor",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.5,
+        "interval": {
+          "high": 0.5,
+          "level": 0.95,
+          "low": 0.5
+        }
+      },
+      "register": "ar_when",
+      "scheduled": 48
+    },
+    {
+      "defined": 48,
+      "noise": "clean",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.34375,
+        "interval": {
+          "high": 0.40625,
+          "level": 0.95,
+          "low": 0.28125
+        }
+      },
+      "register": "en_if",
+      "scheduled": 48
+    },
+    {
+      "defined": 48,
+      "noise": "noisy_distractor",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.5,
+        "interval": {
+          "high": 0.5,
+          "level": 0.95,
+          "low": 0.5
+        }
+      },
+      "register": "en_if",
+      "scheduled": 48
+    },
+    {
+      "defined": 48,
+      "noise": "clean",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.34375,
+        "interval": {
+          "high": 0.40625,
+          "level": 0.95,
+          "low": 0.28125
+        }
+      },
+      "register": "en_inverted",
+      "scheduled": 48
+    },
+    {
+      "defined": 48,
+      "noise": "noisy_distractor",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.5,
+        "interval": {
+          "high": 0.5,
+          "level": 0.95,
+          "low": 0.5
+        }
+      },
+      "register": "en_inverted",
+      "scheduled": 48
+    },
+    {
+      "defined": 48,
+      "noise": "clean",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.3854166666666667,
+        "interval": {
+          "high": 0.4375,
+          "level": 0.95,
+          "low": 0.3229166666666667
+        }
+      },
+      "register": "en_when",
+      "scheduled": 48
+    },
+    {
+      "defined": 48,
+      "noise": "noisy_distractor",
+      "paired_precision": {
+        "defined": 48,
+        "estimate": 0.5,
+        "interval": {
+          "high": 0.5,
+          "level": 0.95,
+          "low": 0.5
+        }
+      },
+      "register": "en_when",
+      "scheduled": 48
+    }
+  ],
+  "stratum_metrics": [
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "ar_when",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 85,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "ar_when",
+      "scheduled": 48,
+      "value": 0.5647058823529412
+    },
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "ar_when",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 96,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "ar_when",
+      "scheduled": 48,
+      "value": 0.5
+    },
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "en_if",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 81,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "en_if",
+      "scheduled": 48,
+      "value": 0.5925925925925926
+    },
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "en_if",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 96,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "en_if",
+      "scheduled": 48,
+      "value": 0.5
+    },
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "en_inverted",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 81,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "en_inverted",
+      "scheduled": 48,
+      "value": 0.5925925925925926
+    },
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "en_inverted",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 96,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "en_inverted",
+      "scheduled": 48,
+      "value": 0.5
+    },
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "en_when",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 85,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "clean",
+      "numerator": 48,
+      "register": "en_when",
+      "scheduled": 48,
+      "value": 0.5647058823529412
+    },
+    {
+      "arm": "P",
+      "denominator": 48,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "en_when",
+      "scheduled": 48,
+      "value": 1.0
+    },
+    {
+      "arm": "X-freeform",
+      "denominator": 96,
+      "executed_scenarios": 48,
+      "missing": 0,
+      "noise": "noisy_distractor",
+      "numerator": 48,
+      "register": "en_when",
+      "scheduled": 48,
+      "value": 0.5
+    }
+  ],
+  "suite": "P",
+  "undefined_pairs": 0
+}

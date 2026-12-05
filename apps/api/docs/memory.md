@@ -26,7 +26,7 @@ sequenceDiagram
     Note over G: After the LLM response (background)
     G-)C: add(user_id, messages)
     C->>H: ingest_episode (every turn)
-    C->>H: assert (each user turn that is not a question, as a claim)
+    C->>H: assert (user turns admitted as claims by the configured classifier)
 ```
 
 Every call is `POST {MEMORY_ENGINE_URL}/v1/call` with `Authorization: Bearer {MEMORY_ENGINE_TOKEN}` and the body
@@ -74,6 +74,55 @@ when episode and claim writes are replayed.
 |---|---|---|
 | `MEMORY_SLOT_CLASSIFIER` | `llm` | `llm`: the semantic classifier; `off`: every claim is multi-valued |
 | `MEMORY_SLOT_CLASSIFIER_MODEL` | *(default model)* | the model the classifier asks; one the app's LLM registry does not serve turns the classifier off with a start-up warning |
+| `MEMORY_SLOT_TEMPORAL_ROUTING` | `off` | `on` asks the same classifier to distinguish temporary exceptions from standing changes and routes grounded hypothetical slot values to the engine for confirmation |
+| `MEMORY_SLOT_PREFERENCE_CAPTURE` | `off` | `on` extends that classifier to recognize the speaker's standing defaults for feedback format and caption language |
+| `MEMORY_SLOT_PREFERENCE_PROFILE` | `literal-v1` | Selects `literal-v1` or `literal-v2` when preference capture is on |
+
+With temporal routing enabled, the classifier sees recent user and assistant messages labelled by speaker. System and
+tool output stays outside its context. A stay or assignment classified as temporary is stored with its full wording as a
+multi-valued claim. A confident, grounded hypothetical value for one of the speaker's three slots is held by the
+engine via `assertion_mode="hypothetical"`. Its episode remains available in the conversation record. This uses the
+existing model call and Tier B token. Changing the setting affects new assertions. Replaying existing assertions
+returns their original receipts.
+
+### Feedback and caption defaults
+
+Set `MEMORY_SLOT_CLASSIFIER=llm` and `MEMORY_SLOT_PREFERENCE_CAPTURE=on` in the API deployment environment and restart
+its processes. Set `MEMORY_ENGINE_URL` and the delegating Tier B `MEMORY_ENGINE_TOKEN`. The classifier model must be
+registered and available with structured output. `MEMORY_SLOT_TEMPORAL_ROUTING` is independent. With capture off,
+the app uses the original prompt, schema and write behavior.
+
+With capture on, ordinary chat calls `MemoryEngineClient.add()` after the assistant replies. The same model call can
+classify residence, employer and name, or one of two preferences. The language and the format may take any literal
+value the speaker supplies. A confident current default or reversal is written with `um_facet="preference"` in
+`app_preference_feedback_format` or `app_preference_caption_language` under the authenticated user's root scope.
+Each correction supersedes only the previous value of its own slot.
+
+The original profile (`literal-v1`) classifies the scope and identifies the complete supporting statement, its value, the words expressing a
+standing choice, and any restriction. The app checks that the quoted value and cue occur literally in that statement,
+that the statement covers the entire current user message apart from outer whitespace and final punctuation, and that
+the classifier found no limiting context. Scope interpretation depends on the selected model. A project-wide habit or
+a recurring choice for one genre still has a limiting context. Recent user and assistant messages may reveal such a
+restriction. Only the current user message can supply evidence.
+
+For `literal-v2`, set `MEMORY_SLOT_PREFERENCE_PROFILE=literal-v2` alongside `MEMORY_SLOT_PREFERENCE_CAPTURE=on`
+and restart the API. The response contains one proposal. For a preference, the model supplies the slot, owner,
+scope and literal value. The app accepts a value only for `owner="speaker"` and `scope="standing"`, checks that the
+value occurs in the current message, and takes the whole supporting statement directly from the transcript. A bare
+value is insufficient. The personal-attribute branch uses the original residence, employer, name and question checks.
+Both branches share one model call and the same retry policy. An unknown profile disables preference capture.
+
+The complete user text remains a verbatim episode. For an admitted preference the public `assert` cites the complete
+trimmed statement as its external span, the full original text's hash, and the episode's `app://session/` reference.
+The app declares `role="user"` on the request. The persisted source remains external with authority rank 3. Recognized
+temporary, contextual, uncertain, hypothetical, or mixed preferences stay in the conversation record alone. The same
+applies when a proposed preference fails grounding or exceeds the host's 512-character span limit. The existing
+1,000-character classifier input limit, unavailable classifier, and model failure use the legacy multi-valued fallback.
+
+The app keeps its existing per-turn keys, session write ordering, bounded decision cache, and structured-output retry.
+A deployment change does not migrate historical claims. Replaying an existing assertion returns its original receipt.
+The engine worker processes extraction jobs for engine-owned `turn` rows. This app path uses public `ingest_episode`
+and `assert` with external evidence and needs no worker configuration.
 
 ## No cache
 
@@ -190,7 +239,10 @@ an anonymous session gets no long-term memory at all.
 - `apps/api/tests/test_memory_router.py`: every inspector route against a scripted host: principal, arguments, error codes,
   the facts and conversation split, and Forget's order and checks.
 - `apps/api/tests/test_openapi_export.py`: `apps/api/docs/api/openapi.json` equals the application.
-- `apps/api/tests/integration/test_app_engine_boundary.py`: the client against a real engine host and PostgreSQL.
+- `apps/api/tests/integration/test_app_engine_boundary.py` drives the client against a real engine host and PostgreSQL.
+  From `apps/api`, run `uv run pytest -q tests/integration/test_app_engine_boundary.py -k preference_defaults` for
+  the English, Spanish and French regression. A recorded provider answer drives the configured classifier. The test
+  checks repeated history, the two revised defaults, preserved episodes, and their committed evidence.
 - `apps/api/tests/integration/test_memory_router_live.py`: the inspector routes against a real host holding both tokens.
 
   The two integration modules need `../../core/memory-engine/.venv` (`uv sync --locked --extra host` in

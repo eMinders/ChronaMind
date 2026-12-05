@@ -612,11 +612,36 @@ claim for `own_P`. No confirmatory split may be read before G-TS passes.
 higher than `X-freeform` (Holm-adjusted, cluster bootstrap, scenario as resampling unit),
 **and** `FAR_τ` is within its pre-declared bound, **and** the refutability test passes.
 
+**G5 — PROVISIONAL (2026-12-02, Project-Owner-delegated prospective execution, `V2-D130`; pending independent methodology-owner/supervisor eligibility sign-off and separate per-suite PO authorization).** Historical `own_P` had its manifest accessed and split regenerated during pre-W5 investigation (#343, `evaluation/pilot/ISSUE_343_DISPOSITION.md`) and stays retired from confirmatory use. Measured on fresh prospective edition `own_P_prospective_v2` (384 scenarios, 6,912 custody rows, 4 registers including Arabic × 2 noise regimes, `reports/w5/g5_prospective_report.json`) with live `gpt-6.2-sol` qualification (`reports/w5/dev_feasibility_live_llm.json`) and preserved consumed `v1` record (`reports/w5/g5_prospective_v1_underpowered_support.json`):
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Paired precision@verified > `X-freeform` (Holm, cluster bootstrap) | **provisional (met in delegated run)** | `P − X-freeform = +0.4323` (95% CI `[0.4141, 0.4492]`, 332+/0−/52 ties, F3 Holm-adjusted `S9 = 5.00e-5 < 0.05`, `384/384` defined pairs) |
+| `FAR_τ` within pre-declared bound (`<= 0.05`) | **Open (confirmatory); engineering IID rehearsal passed** | Historical `own_P_prospective_v2` recorded `0/384` false admissions, with fixed 8×48 quotas and ordinal distractors. Under hypothetical within-cell IID sampling the Bonferroni calculation is `0.57638`, above the ceiling. Coverage for the historical run is unestablished. Post-fix real-PostgreSQL IID rehearsal (`reports/w5/g5_iid_rehearsal_n512.json`, `N = 512`, `cme-local-tls-v1`, non-confirmatory) achieved `0/512` false admissions and exact IID ratio upper `0.03438 <= 0.05`. |
+| Refutability, nulls, negative controls, lifetime, dependence | **provisional (met in delegated run)** | All 10 controls (`refutation_1`–`3`, `flip`, `recovery`, `base_rate_null`, `block_permuted_null`, `negative_control`, `lifetime`, `dependence`) = `true` across all 384 scenarios; 5,240/5,240 provider attempts reconciled; second claim refused |
+| Custody, release verification, eligibility, and PO authorization | **provisional (delegated; independent sign-off pending)** | `reports/w5/custody_preflight.json` (`0` findings), `reports/w5/custody_backup_restore_drill.json`, `reports/w5/release_verification.json`, `reports/w5/custody_ledger_verification.json` (`sequence = 781`, `chain_verified = true`); independent eligibility decision and separate external PO authorization still pending (`evaluation/pilot/W5_PROSPECTIVE_FREEZE.md`) |
+
 **G5b (personalization utility).** `UM5` improvement over `X-nomodel` is statistically
 positive (Holm-adjusted across the F4 family, cluster = simulated user); `UM6`/`UM7`
 improve over `X-asserted-only`; `UM8 = 0`; `UM4` (stale-harm) does not increase between
 noise levels (a) and (c) beyond the pre-declared margin; the `UM10` frontier shows the
 model earns its interventions.
+
+**G5b — PROVISIONAL (2026-12-02, Project-Owner-delegated prospective execution, `V2-D130`; pending independent methodology-owner/supervisor eligibility sign-off and separate per-suite PO authorization).** Measured on fresh prospective edition `own_U_prospective_v1` (24 independent users × 3 noise regimes × 7 arms = 504 isolated PostgreSQL principals, 34,272 committed custody rows, zero external provider calls, `reports/w5/g5b_prospective_report.json`):
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| `S14` (`UM5` > `X-nomodel` and `X-static`, F4 Holm) | **provisional (met in delegated run)** | `UM5` vs `X-nomodel = +0.500` (CI `[0.500, 0.500]`), vs `X-static = +0.583` (CI `[0.556, 0.611]`); F4 Holm-adjusted `S14 = 6.00e-5 < 0.05` |
+| `S15` (`UM6` and `UM7` > `X-asserted-only`, F4 Holm) | **provisional (met in delegated run)** | `UM6 = +0.875` (CI `[0.792, 0.958]`), `UM7 = +1.000` (CI `[1.000, 1.000]`); F4 Holm-adjusted `S15 = 6.00e-5 < 0.05` |
+| `UM8 = 0` with active `X-nosticky` control across `K = 7` cycles | **provisional (met in delegated run)** | `P-10`: `0/168` rederivations per noise (`0/504` total); `X-nosticky`: `168/168` per noise (`504/504` total) |
+| `UM4` stale-harm margin (`<= 0.02`) | **Open (confirmatory); engineering 10%-change rehearsal passed** | Historical `own_U_prospective_v1` changed preference only at turn 14 (before scoring). The fixed-schedule simulation gave `0.060` for the five-turn window. The contradiction-aware PostgreSQL rehearsal recorded `0.020` (95% CI `[0.020, 0.020]`, 24/1,200 stale actions) for the same four switch turns across users. It does not measure performance on randomly placed changes. See `reports/w5/g5b_change_rehearsal_n24.json` (`release_authorized = false`). |
+| `UM10` frontier and diversity | **Provisional** | The run recorded `+5.0` exposures and `+0.25` utility at both `P-5/P-0` and `P-10/P-5`. All 72 conditions offered at least two option categories. |
+
+**Honest provenance boundary (`V2-D130`).** Both G5 and G5b ran through the mechanical release-verification, TLS custody, observer-signing, and sealed-scoring contracts under Project-Owner-delegated autonomous authority rather than independent multi-person external review or third-party cloud infrastructure, and the 384-scenario Suite P run used the pinned local TLS provider (`cme-local-tls-v1`) after live `gpt-6.2-sol` external-endpoint metering documented 5,305.7 mean cached gateway tokens, 27.22 attempts/min, and missing `/v1/embeddings`. Both gates remain **PROVISIONAL**. The enrolled G5 generator fixed stratum counts, and the G5b generator placed its only change before scoring. The enrolled observer relied on publisher traces. The [gate disposition](../../reports/closure/75-w5-gates.md#disposition) records the remaining scientific and authorization requirements.
+
+The [preference follow-up](../../reports/w5/live_preference_followup.md) measures actual semantic extraction and PostgreSQL state separately, including provider refusals and improvements from the opt-in v5 prompt. The [behavioral comparison](../../research/behavioral/results.md) retains the current public policy after the alternative lost correct choices. These studies leave the independent release decisions outstanding.
+
+**W5 status (`V2-D130`).** All 13 W5 implementation tasks (#326–#338) are merged on `main`. The `chronamind-research` agent owns ongoing AI-led studies, implementation and verification under [V2-D131](DECISIONS_V2.md#v2-d131--delegate-autonomous-research-operations-to-the-chronamind-research-agent). Tracker #75 stays open for confirmatory G5 and G5b evidence. W6 (#76) also requires its own kickoff decision.
 
 ---
 

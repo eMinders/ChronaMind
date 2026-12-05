@@ -1,0 +1,128 @@
+"""Both structured protocols honor provider cooldowns at the physical request boundary."""
+
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from structlog.testing import capture_logs
+
+from custom_memory_engine.integrations import wire
+from custom_memory_engine.integrations.anthropic_messages import MessagesClient
+from custom_memory_engine.integrations.attempts import AttemptUsage, observer
+from custom_memory_engine.integrations.openai_compatible import ChatClient
+from custom_memory_engine.integrations.wire import MAX_COOLDOWN_SECONDS, ModelError, ProviderStatusError
+
+
+class Meter:
+    def __init__(self) -> None:
+        self.reservations = 0
+        self.finished: list[AttemptUsage] = []
+
+    def reserve(self) -> Callable[[AttemptUsage], None]:
+        self.reservations += 1
+        return self.finished.append
+
+
+@pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize(
+    "header,wait",
+    [
+        ("5", 5),
+        ("-12", 2),
+        ("invalid", 2),
+        ("Fri, 01 Jan 2094 00:00:00 GMT private", 2),
+        ("0", 2),
+        ("", 2),
+        ("Sun, 06 Nov 1994 08:49:37 GMT", 2),
+    ],
+)
+async def test_only_physical_attempts_are_metered_during_short_backoff(
+    implementation, status, header, wait, monkeypatch
+):
+    meter = Meter()
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    responses = iter(
+        [
+            httpx.Response(
+                status, headers={"Retry-After": header}, json={"usage": {"input_tokens": 3, "output_tokens": 0}}
+            ),
+            httpx.Response(200, json={"usage": {"input_tokens": 4, "output_tokens": 1}}),
+        ]
+    )
+    client = implementation(
+        "http://offline.invalid", "fixture", "local", transport=httpx.MockTransport(lambda _: next(responses))
+    )
+    token = observer.set(meter)
+    try:
+        with capture_logs() as events:
+            await client.complete([])
+    finally:
+        observer.reset(token)
+        await client.aclose()
+    sleep.assert_awaited_once_with(wait)
+    assert [
+        (e["code"], e["attempt"], e["delay_seconds"]) for e in events if e["event"] == "model_request_backoff"
+    ] == [(f"model_http_{status}", 1, wait)]
+    assert meter.reservations == 2
+    assert [(u.success, u.input_tokens, u.output_tokens) for u in meter.finished] == [(False, 3, 0), (True, 4, 1)]
+
+
+@pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
+@pytest.mark.parametrize("header", ["00061", "http_date", "9" * 5000])
+async def test_long_delays_return_one_content_free_http_failure_without_sleep(implementation, header, monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    expected = 61
+    if header == "http_date":
+        clock = Mock(wraps=datetime)
+        clock.now.return_value = datetime(2026, 3, 10, 12, 0, 0, 750000, tzinfo=UTC)
+        monkeypatch.setattr(wire, "datetime", clock)
+        header = format_datetime(clock.now(UTC) + timedelta(seconds=61), usegmt=True)
+    elif len(header) > 100:
+        expected = MAX_COOLDOWN_SECONDS + 1
+    meter = Meter()
+    client = implementation(
+        "http://offline.invalid",
+        "fixture",
+        "local",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(429, headers={"Retry-After": header}, text="private refusal")
+        ),
+    )
+    token = observer.set(meter)
+    try:
+        with pytest.raises(httpx.HTTPStatusError, match="^model_http_429$") as raised:
+            await client.complete([])
+    finally:
+        observer.reset(token)
+        await client.aclose()
+    sleep.assert_not_awaited()
+    assert meter.reservations == len(meter.finished) == 1 and not meter.finished[0].success
+    assert isinstance(raised.value, ProviderStatusError)
+    assert raised.value.response.status_code == 429 and raised.value.retry_after_seconds == expected
+
+
+@pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
+@pytest.mark.parametrize("status", [401, 402, 403])
+async def test_a_durable_refusal_with_retry_after_is_still_terminal(implementation, status):
+    meter = Meter()
+    client = implementation(
+        "http://offline.invalid",
+        "fixture",
+        "local",
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, headers={"Retry-After": "99"})),
+    )
+    token = observer.set(meter)
+    try:
+        with pytest.raises(ModelError, match=f"^model_http_{status}$"):
+            await client.complete([])
+    finally:
+        observer.reset(token)
+        await client.aclose()
+    assert meter.reservations == len(meter.finished) == 1 and not meter.finished[0].success

@@ -19,9 +19,12 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
 
+import httpx
 import pytest
 from psycopg import AsyncConnection, pq, sql
+from structlog.testing import capture_logs
 
+from custom_memory_engine.integrations.openai_compatible import ChatClient, OpenAiCompatibleExtractor
 from custom_memory_engine.queue.worker import enqueue
 from custom_memory_engine.security import provision_runtime_role
 from custom_memory_engine.semantic import entities
@@ -303,6 +306,67 @@ async def test_an_extraction_failure_backs_off_instead_of_holding_the_lease(data
             f"SELECT status, attempts, next_run_at > pg_catalog.now() FROM {w.schema}.job WHERE id = 'job-t-fail'"
         )
         assert status == [("queued", 1, True)]
+
+
+@pytest.mark.parametrize(
+    ("http_status", "output", "status", "error_code"),
+    [
+        (402, "private refusal", "dead_letter", "model_http_402"),
+        (200, "private malformed answer", "queued", "model_output_not_json"),
+        (503, "private outage", "queued", "model_http_503"),
+        (429, "private throttling", "queued", "model_http_429"),
+        (200, '{"claims": []}', "done", None),
+    ],
+)
+async def test_extractor_diagnostics_determine_the_job_outcome(
+    database,  # noqa: F811
+    http_status: int,
+    output: str,
+    status: str,
+    error_code: str | None,
+) -> None:
+    async with world(database) as w:
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            w.spy.mark("extract")
+            return httpx.Response(http_status, json={"choices": [{"message": {"content": output}}]})
+
+        client = ChatClient(
+            "https://local.invalid", "fixture", "test", max_attempts=1, transport=httpx.MockTransport(respond)
+        )
+        settings = w.settings(extractor=OpenAiCompatibleExtractor(client))
+        await w.turn("t-model", "I live in Berlin", 1)
+        try:
+            with capture_logs() as events:
+                outcome = await run_once(w.worker, "alice", settings)
+                assert await run_once(w.worker, "alice", settings) == "idle"
+        finally:
+            await client.aclose()
+        assert outcome == f"{'idle' if status == 'queued' else status}:job-t-model"
+        assert w.spy.states == ["extract:idle"]
+        assert await w.rows(f"SELECT status, attempts FROM {w.schema}.job") == [(status, 1)]
+        if status == "queued":
+            assert await w.rows(f"SELECT next_run_at > now() FROM {w.schema}.job") == [(True,)]
+        assert await w.rows(f"SELECT count(*) FROM {w.schema}.memory_version WHERE kind = 'claim'") == [(0,)]
+        failures = [event for event in events if event["event"] == "slow_lane_job_failed"]
+        assert [event["error_code"] for event in failures] == ([] if status == "done" else [error_code])
+        assert output not in repr(failures)
+
+
+async def test_an_unrecognized_model_diagnostic_keeps_its_text_out_of_queue_logs(database) -> None:  # noqa: F811
+    class FailedExtractor:
+        async def extract(self, request: ExtractionRequest) -> ExtractionResult:
+            return ExtractionResult(claims=(), extractor_version="fake", diagnostics={"model_error": request.text})
+
+    async with world(database) as w:
+        await w.turn("t-private", "private adapter diagnostic", 1)
+        with capture_logs() as events:
+            assert await run_once(w.worker, "alice", w.settings(extractor=FailedExtractor())) == "idle:job-t-private"
+        assert await w.rows(f"SELECT status FROM {w.schema}.job") == [("queued",)]
+        assert "private adapter diagnostic" not in repr(events)
+        assert [event["error_code"] for event in events if event["event"] == "slow_lane_job_failed"] == [
+            "extraction_model_error"
+        ]
 
 
 async def test_a_lease_left_by_a_dead_worker_is_recovered_by_a_live_one_without_a_restart(database) -> None:  # noqa: F811

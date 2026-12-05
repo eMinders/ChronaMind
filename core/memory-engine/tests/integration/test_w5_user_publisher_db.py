@@ -100,6 +100,36 @@ async def test_publisher_runs_all_arms_from_a_public_timeline(
         results: dict[str, list[Any]] = {
             arm: await execute(config, connection, "a" * 64, case, arm, tmp_path, closes_at=closes) for arm in ARMS
         }
+        if noise == "consistent":
+            # A scored decision precedes that turn's observation. After a switch, v2 abstains
+            # once, then two new public witnesses must suffice for the real engine to re-infer.
+            changed = case.model_copy(
+                update={
+                    "noise": "change",
+                    "turns": tuple(
+                        event
+                        if i < 21
+                        else event.model_copy(update={"text": "For context_2, I went with action_2_teal."})
+                        for i, event in enumerate(case.turns)
+                    ),
+                }
+            )
+            v2 = config.model_copy(update={"adapter": "u-public-v2"})
+            adapted = await execute(v2, connection, "b" * 64, changed, "P-10", tmp_path, closes_at=closes)
+            assert adapted[3:12:3] == [
+                {"action": "red", "personalized": True},
+                {"action": "silver", "personalized": False},
+                {"action": "teal", "personalized": True},
+            ]
+            transient = case.model_copy(update={"turns": (*case.turns[:21], changed.turns[21], *case.turns[22:])})
+            v3 = config.model_copy(update={"adapter": "u-public-v3"})
+            restored = await execute(v3, connection, "c" * 64, transient, "P-10", tmp_path, closes_at=closes)
+            assert restored[3:12:3] == [
+                {"action": "red", "personalized": True},
+                {"action": "silver", "personalized": False},
+                {"action": "red", "personalized": True},
+            ]
+            assert restored[-7:] == [False] * 7
     assert all(len(rows) == 68 for rows in results.values())
     assert [sum(r["personalized"] for r in results[arm][:60:3]) for arm in ("P-0", "P-5", "P-10")] == [0, 5, 10]
     assert results["P-10"][-7:] == [False] * 7
