@@ -14,7 +14,8 @@ file), it extracts every backticked reference and checks it:
   ``evaluation/``;
 * ``path/to/file.py::test_name`` -- that file exists and defines that test;
 * ``path/with/a/slash.ext`` -- the file exists, resolved against the engine root, ``src/custom_memory_engine/`` or the
-  repository root.
+  repository root. Compressed and line-delimited evidence (``.gz``, ``.jsonl``) counts: a record that cites an archive
+  is citing it for a reader to open, so a missing archive is a missing citation and not a formatting detail.
 
 It cannot know whether a check *named in prose* exists, so the protocol (``PLAN/V2/CLOSURE_PROTOCOL.md``) requires
 every verification line to name a runnable command or a test, which this script then checks.
@@ -61,7 +62,7 @@ _TEST = re.compile(r"^(test_[A-Za-z0-9_]+)(\[[^\]]*\])?$")
 #: ``some/file.py::test_x`` (optionally parametrised)
 _NODE = re.compile(r"^([A-Za-z0-9_./-]+\.py)::(test_[A-Za-z0-9_]+)(\[[^\]]*\])?$")
 #: a relative file path: at least one slash and a known extension, no spaces or wildcards
-_PATH = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+\.(py|sql|md|json|yaml|yml|toml|txt)$")
+_PATH = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+\.(py|sql|md|json|jsonl|gz|yaml|yml|toml|txt)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,11 +89,20 @@ def defined_tests(roots: Iterable[Path] = TEST_ROOTS) -> set[str]:
     return names
 
 
-def _resolve(relative: str, roots: Sequence[Path] = PATH_ROOTS) -> Path | None:
+def _resolve(relative: str, roots: Sequence[Path] = PATH_ROOTS, source: str | None = None) -> Path | None:
+    """Find a cited path from the engine root, or from the directory of the record that cites it.
+
+    A record written for a reader browsing the tree cites ``../elsewhere.md`` relative to itself, while the
+    engine root cites ``elsewhere.md``; checking only one of the two reports a false failure on the other.
+    """
     for root in roots:
         candidate = root / relative
         if candidate.is_file():
             return candidate
+    if source is not None:
+        sibling = Path(source).parent / relative
+        if sibling.is_file():
+            return sibling
     return None
 
 
@@ -134,7 +144,7 @@ def check_text(text: str, source: str, tests: set[str]) -> tuple[list[Problem], 
         node = _NODE.match(reference)
         if node:
             checked += 1
-            path = _resolve(node.group(1))
+            path = _resolve(node.group(1), source=source)
             if path is None:
                 problems.append(Problem(source, reference, "file does not exist"))
             elif not re.search(rf"def\s+{re.escape(node.group(2))}\s*\(", path.read_text(encoding="utf-8")):
@@ -148,7 +158,7 @@ def check_text(text: str, source: str, tests: set[str]) -> tuple[list[Problem], 
             continue
         if _PATH.match(reference):
             checked += 1
-            if _resolve(reference) is None:
+            if _resolve(reference, source=source) is None:
                 problems.append(Problem(source, reference, "file does not exist"))
     return problems, checked
 
