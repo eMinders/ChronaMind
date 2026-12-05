@@ -734,10 +734,14 @@ def test_an_ungrounded_quote_costs_an_attempt_not_the_scenario(tmp_path: Path) -
     predicate = Predicate(context="the coil charges", outcome="the line settles")
     recorder = Recorder(
         [
-            httpx.Response(200, json=chat_body('{"state":"support","quote":"a span that is not there"}'),
-                           headers={"x-request-id": "u1"}),
-            httpx.Response(200, json=chat_body('{"state":"support","quote":"the coil charges"}'),
-                           headers={"x-request-id": "u2"}),
+            httpx.Response(
+                200,
+                json=chat_body('{"state":"support","quote":"a span that is not there"}'),
+                headers={"x-request-id": "u1"},
+            ),
+            httpx.Response(
+                200, json=chat_body('{"state":"support","quote":"the coil charges"}'), headers={"x-request-id": "u2"}
+            ),
         ]
     )
     instance = model(tmp_path, recorder)
