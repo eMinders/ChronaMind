@@ -724,3 +724,40 @@ def test_four_unusable_documents_still_fail_the_call(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="model_output_invalid"):
         asyncio.run(instance.score(predicate, "passage"))
     assert len(recorder.requests) == 4
+
+
+def test_an_ungrounded_quote_costs_an_attempt_not_the_scenario(tmp_path: Path) -> None:
+    import asyncio
+
+    from chronamind_cognition.candidates import Predicate
+
+    predicate = Predicate(context="the coil charges", outcome="the line settles")
+    recorder = Recorder(
+        [
+            httpx.Response(200, json=chat_body('{"state":"support","quote":"a span that is not there"}'),
+                           headers={"x-request-id": "u1"}),
+            httpx.Response(200, json=chat_body('{"state":"support","quote":"the coil charges"}'),
+                           headers={"x-request-id": "u2"}),
+        ]
+    )
+    instance = model(tmp_path, recorder)
+    answer = asyncio.run(instance.score(predicate, "when the coil charges the line settles"))
+    assert answer.quote == "the coil charges"
+    rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    codes = [row.get("code") for row in rows if row.get("status") == "invalid_output"]
+    assert codes == ["ungrounded_quote"], "the malformed answer must be recorded, not silently retried"
+
+
+def test_an_outside_context_answer_needs_no_span(tmp_path: Path) -> None:
+    import asyncio
+
+    from chronamind_cognition.candidates import Predicate
+
+    # The rubric's fourth state asserts the passage is not about the predicate at all.
+    recorder = Recorder(
+        [httpx.Response(200, json=chat_body('{"state":"outside_context","quote":""}'), headers={"x-request-id": "o1"})]
+    )
+    instance = model(tmp_path, recorder)
+    answer = asyncio.run(instance.score(Predicate(context="a", outcome="b"), "an unrelated passage"))
+    assert answer.state == "outside_context"
+    assert len(recorder.requests) == 1

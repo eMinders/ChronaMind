@@ -576,12 +576,21 @@ class ExternalMeteredModel:
             raise _InvalidDocument("model_output_truncated")
         return content
 
-    async def _validated(self, operation: str, instruction: str, payload: Mapping, kind: type) -> Any:
+    async def _validated(
+        self,
+        operation: str,
+        instruction: str,
+        payload: Mapping,
+        kind: type,
+        grounded_in: str | None = None,
+    ) -> Any:
         """Parse the signed output contract, retrying a structurally invalid document as a bounded failure.
 
         The prompt never changes between attempts, so a retry cannot make the task easier; it only
-        covers a model that returned a document outside the frozen schema. Every attempt is recorded
-        with the failing field path and never with the document itself.
+        covers a model that returned a document outside the frozen schema. A quoted span that is not
+        found in ``grounded_in`` is a contract violation of the same kind — the answer is malformed,
+        not a measurement — so it costs an attempt here instead of discarding the whole scenario.
+        Every attempt is recorded with the failing field path and never with the document itself.
         """
         from pydantic import ValidationError
 
@@ -601,7 +610,20 @@ class ExternalMeteredModel:
                 )
                 continue
             try:
-                return kind.model_validate_json(content)
+                answer = kind.model_validate_json(content)
+                quote = getattr(answer, "quote", "")
+                if grounded_in is not None and quote.strip() and quote not in grounded_in:
+                    self.record(
+                        dict(
+                            attempt=self.attempts,
+                            operation=operation,
+                            status="invalid_output",
+                            error="document_violation",
+                            code="ungrounded_quote",
+                        )
+                    )
+                    continue
+                return answer
             except ValidationError as error:
                 self.record(
                     dict(
@@ -626,7 +648,11 @@ class ExternalMeteredModel:
 
     async def score(self, predicate: Predicate, passage: str) -> Score:
         return await self._validated(
-            "score", self.plan.score_prompt, score_payload(predicate.model_dump(), passage), Score
+            "score",
+            self.plan.score_prompt,
+            score_payload(predicate.model_dump(), passage),
+            Score,
+            grounded_in=passage,
         )
 
 
