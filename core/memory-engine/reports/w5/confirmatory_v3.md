@@ -231,8 +231,14 @@ cannot use (solved by classifying it as a schema attempt), and now Gemini's 1,00
 free tier, which no amount of pacing fixes. The suite resumes when that quota resets; a paid embedding
 key would remove the limit but is not something this run may assume.
 
-**At the time of writing the P suite has no verdict.** `v5` holds 188 published scenarios, 5 failed and
-re-attemptable, no commitment, and no sealed byte read. When it completes it must still satisfy the
+The publication is scheduled to resume on its own: a transient timer probes the embedding endpoint
+every fifteen minutes, publishes the remaining scenarios once it answers, clears and re-attempts any
+cell that produced no decision (bounded at three passes), and then commits, scores and reports. If the
+commitment is ever refused the chain stops there and writes why, rather than scoring an edition it
+could not commit. Anyone reading this before those steps finish is reading a run in progress.
+
+**At the time of writing the P suite has no verdict.** `v5` holds 188 published scenarios, 6 cells
+without a decision and re-attemptable, no commitment, and no sealed byte read. When it completes it must still satisfy the
 same conjunction, including zero false admissions. A run that is still going is not a gate that passed,
 and neither is a run that has been stopped three times for three different reasons.
 
