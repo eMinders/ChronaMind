@@ -63,6 +63,7 @@ from app.services.memory_slots import (
     SlotClassification,
     SlotClassifier,
     configured_classifier,
+    configured_preference_profile,
 )
 
 #: How many per-message classifications one client remembers (#320). Only identities and typed decisions are kept,
@@ -268,7 +269,8 @@ class MemoryEngineClient:
                 text = str(message.get("content") or "")
                 if not text.strip():
                     continue
-                turn_id = _turn_id(session_id, position, str(message.get("role") or ""), text, history_epoch)
+                role = str(message.get("role") or "")
+                turn_id = _turn_id(session_id, position, role, text, history_epoch)
                 await self._post(
                     user_id,
                     "ingest_episode",
@@ -280,15 +282,14 @@ class MemoryEngineClient:
                             "ref": f"app://session/{turn_id}",
                             "span": text[:64],
                             "content_hash": canonical_hash(text),
-                            # The app keeps the transcript, so it is the one that knows who spoke. Without this the
-                            # engine would quarantine the claim as third-party evidence (`V2-D96`).
-                            "role": "assistant" if message.get("role") == "assistant" else "user",
+                            # The external reference may name a speaker only for roles the host accepts.
+                            **({"role": role} if role in ("user", "assistant", "system") else {}),
                         },
                         "event_time": message.get("occurred_at"),
                         "idempotency_key": f"episode:{turn_id}",
                     },
                 )
-                if message.get("role") == "user":
+                if role == "user":
                     key = (user_id, turn_id)
                     classification = self._classifications.get(key)
                     if classification is None:
@@ -298,7 +299,10 @@ class MemoryEngineClient:
                         self._classifications.move_to_end(key)
                     if classification.claim:
                         await self._post(user_id, "assert", _claim_arguments(scope, text, turn_id, classification))
-                context.append(text)
+                if not (settings.MEMORY_SLOT_TEMPORAL_ROUTING or configured_preference_profile()):
+                    context.append(text)
+                elif role in ("user", "assistant"):
+                    context.append(f"{role}: {text}")
             logger.info("long_term_memory_updated_successfully", user_id=user_id, messages=len(messages))
         except Exception as error:  # noqa: BLE001 - see `search`
             logger.exception("failed_to_update_long_term_memory", user_id=user_id, error=str(error))
@@ -395,6 +399,13 @@ def _claim_arguments(scope: str, text: str, turn_id: str, classification: SlotCl
     }
     if classification.semantic_slot is not None:
         arguments["semantic_slot"] = classification.semantic_slot
+    if classification.preference:
+        clause = text.strip()
+        arguments["um_facet"] = "preference"
+        arguments["content"] = clause
+        arguments["evidence"][0]["span"] = clause
+    if classification.assertion_mode is not None:
+        arguments["assertion_mode"] = classification.assertion_mode
     return arguments
 
 

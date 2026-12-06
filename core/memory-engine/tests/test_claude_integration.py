@@ -17,8 +17,11 @@ They do **not** prove a review finds bugs. Only a review that reports a planted 
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
+import textwrap
 from pathlib import Path
 from types import ModuleType
 
@@ -110,6 +113,44 @@ def test_a_pull_request_is_reviewed_when_it_opens_and_when_it_changes(review_wor
     assert types, "the review workflow must trigger on pull_request"
     declared = {t.strip() for t in types.group(1).split(",")}
     assert {"opened", "synchronize", "ready_for_review", "reopened"} <= declared
+
+
+@pytest.mark.parametrize(
+    ("value", "paused", "warning"),
+    [
+        ("", False, False),
+        ("2000-01-01T00:00:00Z", False, False),
+        ("2099-01-01T00:00:00Z", True, False),
+        ("2099-01-01T00:00:00", False, True),
+        ("tomorrow", False, True),
+    ],
+)
+def test_automatic_review_pause(
+    review_workflow: str, assistant_workflow: str, tmp_path: Path, value: str, paused: bool, warning: bool
+) -> None:
+    step = review_workflow.split("- name: Check the automatic review pause", 1)[1].split("      - name:", 1)[0]
+    output = tmp_path / "output"
+    summary = tmp_path / "summary"
+    result = subprocess.run(
+        ["bash", "-e"],
+        input=textwrap.dedent(step.split("        run: |\n", 1)[1]),
+        env={
+            **os.environ,
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "CLAUDE_REVIEW_PAUSED_UNTIL": value,
+        },
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert (output.read_text() if output.exists() else "") == ("paused=true\n" if paused else "")
+    assert ("::warning::" in result.stdout) == warning
+    if paused:
+        assert "Claude review skipped" in summary.read_text() and value in summary.read_text()
+    review_step = review_workflow.split("- name: Run the review", 1)[1].split("        uses:", 1)[0]
+    assert "steps.pause.outputs.paused != 'true'" in review_step
+    assert "CLAUDE_REVIEW_PAUSED_UNTIL" not in assistant_workflow
 
 
 # --- who is reviewed, and with what credentials ------------------------------------------------------------

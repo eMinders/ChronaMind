@@ -5,6 +5,7 @@ for the application. It includes environment detection, .env file loading, and
 configuration value parsing.
 """
 
+import math
 import os
 from enum import Enum
 from pathlib import Path
@@ -151,6 +152,7 @@ class Settings:
         self.OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
         self.OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "")
         self.ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+        self.ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "")
         self.GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
         self.GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
         self.MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
@@ -165,6 +167,12 @@ class Settings:
         self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2000"))
         self.MAX_LLM_CALL_RETRIES = int(os.getenv("MAX_LLM_CALL_RETRIES", "3"))
         self.LLM_TOTAL_TIMEOUT = int(os.getenv("LLM_TOTAL_TIMEOUT", "60"))
+        self.LLM_STREAMING = os.getenv("LLM_STREAMING", "true").lower() in ("true", "1", "t", "yes")
+
+        request_timeout = float(os.getenv("LLM_REQUEST_TIMEOUT", "20"))
+        if not math.isfinite(request_timeout) or request_timeout <= 0:
+            raise ValueError("LLM_REQUEST_TIMEOUT must be a positive finite number of seconds")
+        self.LLM_REQUEST_TIMEOUT = min(request_timeout, self.LLM_TOTAL_TIMEOUT)
 
         # Long term memory Configuration
         #
@@ -185,6 +193,13 @@ class Settings:
         # it, so an unrecognized value can never switch on the risky direction.
         self.MEMORY_SLOT_CLASSIFIER = os.getenv("MEMORY_SLOT_CLASSIFIER", "llm").strip().lower()
         self.MEMORY_SLOT_CLASSIFIER_MODEL = os.getenv("MEMORY_SLOT_CLASSIFIER_MODEL", "").strip()
+        # Opt-in only: route the classifier's temporal result through the engine's public assertion gate.
+        self.MEMORY_SLOT_TEMPORAL_ROUTING = os.getenv("MEMORY_SLOT_TEMPORAL_ROUTING", "off").strip().lower() == "on"
+        # Opt-in only: the same structured classifier may capture explicit speaker-wide feedback and caption defaults.
+        self.MEMORY_SLOT_PREFERENCE_CAPTURE = (
+            os.getenv("MEMORY_SLOT_PREFERENCE_CAPTURE", "off").strip().lower() == "on"
+        )
+        self.MEMORY_SLOT_PREFERENCE_PROFILE = os.getenv("MEMORY_SLOT_PREFERENCE_PROFILE", "literal-v1").strip().lower()
         self.LONG_TERM_MEMORY_COLLECTION_NAME = os.getenv("LONG_TERM_MEMORY_COLLECTION_NAME", "longterm_memory")
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")

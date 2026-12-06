@@ -170,6 +170,12 @@ def test_each_blind_call_contains_only_the_proposed_relation_and_one_readable_pa
 def test_a_provider_failure_discards_the_entire_attempt(failure: str) -> None:
     result = _generate(_Wire(failure))
     assert result.abstained and not result.candidates
+    # An abstention that cannot name its cause cannot be classified when a study loses a scenario.
+    assert result.reason and ":" in result.reason
+
+
+def test_an_ungrounded_quote_names_itself() -> None:
+    assert _generate(_Wire("ungrounded")).reason == "ValueError:ungrounded_score"
 
 
 def test_no_proposed_relation_makes_no_blind_calls() -> None:
@@ -190,3 +196,53 @@ def test_a_tier_c_context_is_refused_before_the_provider_sees_anything() -> None
     with pytest.raises(PermissionError):
         _generate(wire, tier_c=True)
     assert not wire.calls
+
+
+def test_outside_context_needs_no_quote_and_still_keeps_its_evidence() -> None:
+    """The rubric's own outside_context state has no span to quote, so rejecting it lost attempts."""
+
+    class _NoQuote(_Wire):
+        async def complete_json(self, messages, *, max_tokens):  # type: ignore[override]
+            data = json.loads(messages[1]["content"])
+            self.calls.append(data)
+            if "passages" in data:
+                return {"predicate": _PREDICATE}
+            if data["passage"] == _OUTSIDE:
+                return {"state": "outside_context", "quote": ""}
+            return {"state": "support", "quote": data["passage"]}
+
+    result = _generate(_NoQuote())
+    assert not result.abstained, "a rubric-legal answer must not discard the generation"
+    assert result.candidates, "the generation must still produce its candidate"
+    states = {e.score.state for c in result.candidates for e in c.evidence}
+    assert "outside_context" in states
+
+
+def test_an_evidence_state_without_a_quote_is_still_refused() -> None:
+    """Grounding is what protects a support claim from being fabricated; it must not loosen."""
+
+    class _BareSupport(_Wire):
+        async def complete_json(self, messages, *, max_tokens):  # type: ignore[override]
+            data = json.loads(messages[1]["content"])
+            self.calls.append(data)
+            if "passages" in data:
+                return {"predicate": _PREDICATE}
+            if data["passage"] == _COUNTER:
+                return {"state": "support", "quote": ""}
+            return {"state": "support", "quote": data["passage"]}
+
+    assert _generate(_BareSupport()).abstained
+
+
+def test_a_quote_that_is_present_must_still_be_found_in_the_passage() -> None:
+    class _WrongQuote(_Wire):
+        async def complete_json(self, messages, *, max_tokens):  # type: ignore[override]
+            data = json.loads(messages[1]["content"])
+            self.calls.append(data)
+            if "passages" in data:
+                return {"predicate": _PREDICATE}
+            if data["passage"] == _OUTSIDE:
+                return {"state": "outside_context", "quote": "a span from somewhere else"}
+            return {"state": "support", "quote": data["passage"]}
+
+    assert _generate(_WrongQuote()).abstained

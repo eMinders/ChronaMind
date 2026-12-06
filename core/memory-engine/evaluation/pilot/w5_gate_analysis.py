@@ -9,6 +9,7 @@ estimand has value None and keeps its missing denominator in the report.
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
+from math import fsum, isfinite
 from statistics import mean
 from typing import Annotated, Literal
 
@@ -143,9 +144,63 @@ def _decision(conditions: dict[str, bool | None]) -> dict:
     )
 
 
+def stratified_far_limit(
+    strata_counts: Sequence[tuple[int, int, int]],
+    weights: Sequence[float] | None = None,
+) -> tuple[float | None, float | None]:
+    """Simultaneous Bonferroni-weighted Clopper-Pearson bounds for fixed-quota stratified designs.
+
+    Each entry in ``strata_counts`` is ``(affected, admitting, total)`` for one stratum.
+    Counts require independent, identically distributed scenario draws within each
+    prespecified cell. Weights describe the target mixture (uniform by default).
+    The incidence and ratio each have marginal coverage of at least 97.5%.
+    The ratio uses simultaneous cell limits and the four-slot cap: expected false
+    slots are at most four times incidence, and expected slots at least admission probability.
+    """
+    if not strata_counts:
+        raise ValueError("empty_strata_counts")
+    n_strata = len(strata_counts)
+    resolved_weights = [1.0 / n_strata] * n_strata if weights is None else list(weights)
+    if len(resolved_weights) != n_strata or any(not isfinite(w) or not 0 < w <= 1 for w in resolved_weights):
+        raise ValueError("invalid_stratum_weights")
+    weight_sum = fsum(resolved_weights)
+    if abs(weight_sum - 1.0) > 1e-9:
+        raise ValueError("stratum_weights_must_sum_to_one")
+    resolved_weights = [w / weight_sum for w in resolved_weights]
+    total_admitting = 0
+    for affected_h, admitting_h, total_h in strata_counts:
+        if any(type(value) is not int for value in (affected_h, admitting_h, total_h)):
+            raise ValueError("invalid_stratum_counts")
+        if total_h <= 0 or not 0 <= affected_h <= admitting_h <= total_h:
+            raise ValueError("invalid_stratum_counts")
+        total_admitting += admitting_h
+    incidence_upper = sum(
+        w * cp_upper(affected_h, total_h, tail_probability=0.025 / n_strata)
+        for (affected_h, _, total_h), w in zip(strata_counts, resolved_weights, strict=True)
+    )
+    if total_admitting == 0:
+        return min(1.0, incidence_upper), None
+    u_joint = sum(
+        w * cp_upper(affected_h, total_h, tail_probability=0.0125 / n_strata)
+        for (affected_h, _, total_h), w in zip(strata_counts, resolved_weights, strict=True)
+    )
+    l_joint = sum(
+        w * (1.0 - cp_upper(total_h - admitting_h, total_h, tail_probability=0.0125 / n_strata))
+        for (_, admitting_h, total_h), w in zip(strata_counts, resolved_weights, strict=True)
+    )
+    ratio_upper = min(1.0, 4.0 * u_joint / l_joint) if l_joint > 0 else 1.0
+    return min(1.0, incidence_upper), ratio_upper
+
+
 def analyze_g5(
-    frozen_clusters: Sequence[str], records: Sequence[PClusterRecord], *, iid_scenarios: bool, sign_exchangeable: bool
+    frozen_clusters: Sequence[str],
+    records: Sequence[PClusterRecord],
+    *,
+    iid_scenarios: bool,
+    sign_exchangeable: bool,
+    stratum_weights: Mapping[tuple[str, str], float] | None = None,
 ) -> dict:
+    """Supply frozen target weights only when within-cell IID sampling is justified."""
     ids = _roster(frozen_clusters)
     rows = {row.cluster_id: row for row in records}
     if set(rows) != set(ids) or len(records) != len(ids):
@@ -154,6 +209,8 @@ def analyze_g5(
     precision = {}
     stratum_pairs: dict[tuple[str, str], dict[str, Fraction]] = {}
     stratum_sizes: Counter[tuple[str, str]] = Counter()
+    stratum_affected: Counter[tuple[str, str]] = Counter()
+    stratum_admitting: Counter[tuple[str, str]] = Counter()
     strata: dict[tuple, Counter] = {}
     affected = admitting = admitted = false = 0
     controls: dict[str, bool | None] = {}
@@ -177,6 +234,8 @@ def analyze_g5(
         f = p.slots.count("verified_false")
         admitting += bool(a)
         affected += bool(f)
+        stratum_admitting[stratum] += int(bool(a))
+        stratum_affected[stratum] += int(bool(f))
         admitted += a
         false += f
         for key, passed in (
@@ -197,6 +256,21 @@ def analyze_g5(
     raw = {"S9": paired["sign_flip"]["p_value"] if paired else None, **{f"S{i}": 1.0 for i in range(10, 14)}}
     adjusted = holm_adjust(raw) if paired else None
     upper = far_limit(affected, admitting, n) if iid_scenarios else None
+    stratified = None
+    if stratum_weights is not None:
+        if stratum_weights.keys() != stratum_sizes.keys():
+            raise ValueError("incomplete_or_unexpected_far_strata")
+        cells = sorted(stratum_weights)
+        incidence, ratio = stratified_far_limit(
+            [(stratum_affected[s], stratum_admitting[s], stratum_sizes[s]) for s in cells],
+            weights=[stratum_weights[s] for s in cells],
+        )
+        stratified = dict(
+            strata=len(cells),
+            incidence_upper=incidence,
+            ratio_upper=ratio,
+            target_weights=[dict(register=r, noise=k, weight=stratum_weights[r, k]) for r, k in cells],
+        )
     far = dict(
         false=false,
         verified=admitted,
@@ -207,6 +281,7 @@ def analyze_g5(
         incidence=affected / n,
         incidence_upper=cp_upper(affected, n) if iid_scenarios else None,
         ratio_upper=upper,
+        stratified_bonferroni=stratified,
     )
     decision = _decision(
         {

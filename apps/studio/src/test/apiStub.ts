@@ -9,11 +9,44 @@ export interface StubCall {
   form?: Record<string, string>;
 }
 
-type Answer = { status: number; body: unknown } | (() => never);
+type Answer =
+  | {
+      status: number;
+      body: unknown;
+      sse?: { events: unknown[]; perEventMs: number };
+    }
+  | (() => never);
 type Routes = Record<string, Answer | ((call: StubCall) => Answer)>;
 
 export function json(status: number, body: unknown): Answer {
   return { status, body };
+}
+
+/**
+ * A scripted server-sent-events response: each entry is one `data:` payload
+ * (the JSON the app will decode), emitted as its own chunk `perEventMs` apart
+ * so the incremental path is exercised, not one lump.
+ */
+export function sse(events: unknown[], perEventMs = 5): Answer {
+  return { status: 200, body: null, sse: { events, perEventMs } };
+}
+
+function sseStream(
+  events: unknown[],
+  perEventMs: number,
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    async start(controller) {
+      for (const event of events) {
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
+        );
+        await new Promise((resolve) => setTimeout(resolve, perEventMs));
+      }
+      controller.close();
+    },
+  });
 }
 
 /**
@@ -39,8 +72,19 @@ export function stubApi(routes: Routes) {
         status: 404,
       });
     }
+    // A route may return a fully-formed Response (e.g. a live stream whose
+    // body the test controls): pass it through untouched, not re-JSON-wrapped.
+    if (answer instanceof Response) {
+      return answer;
+    }
     if (typeof answer === "function") {
       return answer();
+    }
+    if (answer.sse) {
+      return new Response(sseStream(answer.sse.events, answer.sse.perEventMs), {
+        status: answer.status,
+        headers: { "Content-Type": "text/event-stream" },
+      });
     }
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,

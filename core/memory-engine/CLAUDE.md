@@ -1,13 +1,8 @@
 # ChronaMind custom memory engine — working notes
 
-Project context for `core/memory-engine/`, read by every Claude Code session and by Claude Code Review for changes
-under this path. The repository-wide rules are in the root [`CLAUDE.md`](../CLAUDE.md) and [`REVIEW.md`](../REVIEW.md);
-this file is what you need in addition before touching the engine.
-
-**What it is.** A PostgreSQL-backed cognitive memory engine: bi-temporal artifacts (episodes, claims, procedures,
-abstractions) with scope isolation, lifecycle governance, staged retrieval, and deletion that reaches every derived
-artifact. It is a research project with a thesis attached, so its governance documents and its statistics are as
-load-bearing as its code.
+Engine-specific guidance supplements the root [CLAUDE.md](../../CLAUDE.md) and [REVIEW.md](../../REVIEW.md).
+The PostgreSQL engine governs bi-temporal episodes, claims, procedures and abstractions through scope isolation,
+staged retrieval and deletion of derived artifacts. Its governance and statistical contracts apply to every change.
 
 ---
 
@@ -40,8 +35,9 @@ Frozen and checksum-bound (`validation/document_hashes.txt`): `Graduation_Projec
 
 ## Pre-W6 engineering state
 
-- W4 and the thirteen W5 implementation tasks landed. Tracker #75 remains open for G5 and G5b. Entry to W6 also
-  requires separate Project Owner authorization. See the [pre-W6 readiness record](evaluation/pilot/W5_PRE_W6_READINESS.md).
+- W4 and W5 implementation (#326–#338) landed on `main`. G5/G5b remain **PROVISIONAL** (`V2-D130`): sampling,
+  change timing and observer provenance require fresh evidence. W6 (#76) needs a separate kickoff decision.
+  [Gate disposition](reports/closure/75-w5-gates.md#disposition) · [Pre-W6 readiness](evaluation/pilot/W5_PRE_W6_READINESS.md)
 - **All 33** contract operations dispatch through `Engine.call`; `api/wiring.UNWIRED_OPERATIONS` is **empty** and
   asserted. `E-048` (`V2-D97`) wired `stats`, `verify` (`I11`), `dissent`, `expire`, `rebuild_index` and `export`
   (migration 25, an epoch-bound manifest); `E-053` (`V2-D105`) added `lift` (reopen a dissent on *grounded* evidence;
@@ -169,6 +165,8 @@ hid answers that keep a stale value. Labels stay in the model's vocabulary; a te
     needs a result, not "passed", and a criterion that cannot be met yet leaves the issue open.
 
 ## Commands
+
+**Research.** Invoke `claude --agent chronamind-research` at repo root or give a T3 delegate the [specialist instructions](../../.claude/agents/chronamind-research.md) and question. From this directory `uv run --no-sync python scripts/check_ai_research.py` emits JSON.
 
 **Pre-W6 verification.** Run `bash scripts/check_pre_w6.sh` for the source-only design rehearsal and paired-runner controls. `bash scripts/check_pre_w5.sh` reproduces the earlier pre-W5 check.
 

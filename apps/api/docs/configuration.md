@@ -27,12 +27,18 @@ cp .env.example .env.development
 
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
-| `OPENAI_API_KEY` | — | Yes | OpenAI API key |
-| `DEFAULT_LLM_MODEL` | `gpt-5-mini` | No | Starting model — see [LLM Service](llm-service.md) for fallback order |
+| `DEFAULT_PROVIDER` | `openai` | No | Use `openai` for Chat Completions or `anthropic` for Messages |
+| `OPENAI_API_KEY` | — | For OpenAI | OpenAI or OpenAI-compatible API key |
+| `OPENAI_BASE_URL` | *(empty)* | No | Custom OpenAI-compatible `/chat/completions` base URL |
+| `ANTHROPIC_API_KEY` | *(empty)* | For Anthropic | Anthropic Messages API key |
+| `ANTHROPIC_BASE_URL` | *(empty)* | No | Gateway root, including any proxy prefix. The SDK appends `/v1/messages` |
+| `DEFAULT_LLM_MODEL` | `gpt-5.6-luna` | No | Starting model — see [LLM Service](llm-service.md) for fallback order |
 | `DEFAULT_LLM_TEMPERATURE` | `0.2` | No | Temperature for chat completions |
 | `MAX_TOKENS` | `2000` | No | Max tokens per LLM response |
 | `MAX_LLM_CALL_RETRIES` | `3` | No | Retries per model before switching to fallback |
+| `LLM_REQUEST_TIMEOUT` | `20` | No | Provider request timeout in seconds (positive, capped at the total budget) |
 | `LLM_TOTAL_TIMEOUT` | `60` | No | Max seconds for the entire fallback loop |
+| `LLM_STREAMING` | `true` | No | Enable upstream token streaming. When false, the stream route emits the complete graph answer once |
 | `SESSION_NAMING_ENABLED` | `true` | No | Auto-generate a session title from the user's first message using an LLM background task |
 
 ---
@@ -47,6 +53,9 @@ cp .env.example .env.development
 | `LONG_TERM_MEMORY_COLLECTION_NAME` | `longterm_memory` | pgvector collection name |
 | `MEMORY_SLOT_CLASSIFIER` | `llm` | `llm` recognises single-valued facts with a language model; anything else disables it |
 | `MEMORY_SLOT_CLASSIFIER_MODEL` | *(empty)* | The one model the classifier may use; empty means `DEFAULT_LLM_MODEL` |
+| `MEMORY_SLOT_TEMPORAL_ROUTING` | `off` | Routes grounded hypothetical slot values through the engine's existing assertion gate |
+| `MEMORY_SLOT_PREFERENCE_CAPTURE` | `off` | Opts into explicit speaker-wide feedback-format and caption-language defaults using the same single structured call |
+| `MEMORY_SLOT_PREFERENCE_PROFILE` | `literal-v1` | With capture enabled, `literal-v1` selects the original checks. `literal-v2` selects separate preference and personal-attribute response shapes. An unknown profile disables preference capture |
 
 Both engine tokens must also be registered on the engine host in `CME_HOST_TOKENS`, each with `"delegate": true` and its
 tier (`B` for `MEMORY_ENGINE_TOKEN`, `C` for `MEMORY_ENGINE_USER_TOKEN`). See [Memory](memory.md#configuration).

@@ -49,7 +49,8 @@ from custom_memory_engine.semantic.entities import EntityAdjudicator
 logger = structlog.get_logger(__name__)
 
 type EntityKey = tuple[str, tuple[str, ...]]
-type RelationKey = tuple[str, str]
+type ClaimKey = tuple[ExtractedClaim, str | None]
+type RelationKey = tuple[ClaimKey, str]
 
 
 class JudgementError(RuntimeError):
@@ -75,7 +76,7 @@ class AnswerSheet:
     vectors: dict[str, tuple[float, ...]] = field(default_factory=dict)
     entity_questions: dict[EntityKey, list[tuple[str, str]]] = field(default_factory=dict)
     entity_answers: dict[EntityKey, str | None] = field(default_factory=dict)
-    relation_questions: dict[str, tuple[ExtractedClaim, dict[str, str], str | None]] = field(default_factory=dict)
+    relation_questions: dict[ClaimKey, dict[str, str]] = field(default_factory=dict)
     relation_answers: dict[RelationKey, AdjudicatedRelation] = field(default_factory=dict)
     #: How many judgements were asked and answered, for the worker's content-free log line.
     asked: dict[str, int] = field(default_factory=dict)
@@ -143,8 +144,8 @@ class _RecordingRelations:
     async def adjudicate(
         self, claim: ExtractedClaim, existing: Sequence[tuple[str, str]], *, language: str | None = None
     ) -> Sequence[AdjudicatedRelation]:
-        _, known, _ = self.sheet.relation_questions.get(claim.content, (claim, {}, language))
-        self.sheet.relation_questions[claim.content] = (claim, {**known, **dict(existing)}, language)
+        # The canonical wording may be identical for two claims with different quotes, slots or subjects.
+        self.sheet.relation_questions.setdefault((claim, language), {}).update(existing)
         return ()
 
 
@@ -155,13 +156,12 @@ class _ReplayRelations:
     async def adjudicate(
         self, claim: ExtractedClaim, existing: Sequence[tuple[str, str]], *, language: str | None = None
     ) -> Sequence[AdjudicatedRelation]:
-        del language
         # Only neighbours that are still the ones the model judged: a neighbour that appeared since the dry run has
         # no answer and therefore no opinion, which `commit_strategy` treats as "insert".
         return tuple(
             answer
             for version_id, _ in existing
-            if (answer := self.sheet.relation_answers.get((claim.content, version_id))) is not None
+            if (answer := self.sheet.relation_answers.get(((claim, language), version_id))) is not None
         )
 
 
@@ -195,7 +195,7 @@ async def prepare(
             vectors = await embedder.embed(unique)
             sheet.vectors = {text: tuple(vector) for text, vector in zip(unique, vectors, strict=True)}
         sheet.asked["vectors"] = len(unique)
-    if adjudicator is None and entity_adjudicator is None:
+    if not extraction.claims or (adjudicator is None and entity_adjudicator is None):
         return sheet
 
     # Round 1: what does the write ask, before any entity is confirmed?
@@ -214,12 +214,13 @@ async def prepare(
             sheet.relation_questions.clear()
             await dry_run(sheet.embedder(), sheet.recording_relations(), sheet.replay_entities())
     if adjudicator is not None:
-        for content, (claim, existing, language) in sheet.relation_questions.items():
+        for key, existing in sheet.relation_questions.items():
+            claim, language = key
             answers = await adjudicator.adjudicate(claim, tuple(existing.items()), language=language)
             for answer in answers:
                 if answer.existing_id in existing:
-                    sheet.relation_answers[(content, answer.existing_id)] = answer
-        sheet.asked["relations"] = sum(len(existing) for _, existing, _ in sheet.relation_questions.values())
+                    sheet.relation_answers[(key, answer.existing_id)] = answer
+        sheet.asked["relations"] = sum(map(len, sheet.relation_questions.values()))
     logger.info("judgements_prepared", **sheet.asked)
     return sheet
 

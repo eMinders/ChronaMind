@@ -29,6 +29,17 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
+RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+MAX_COOLDOWN_SECONDS = 365 * 24 * 3600
+
+
+class RetryableModelFailure(Exception):
+    """A transport may defer a failed model request without exposing its private response."""
+
+    code: str
+    retry_after_seconds: int
+
+
 type AssertionMode = Literal["asserted", "hedged", "hypothetical", "planned", "quoted", "third_party", "joking"]
 type Cardinality = Literal["single", "multi", "event"]
 type UmFacet = Literal["preference", "goal", "constraint", "context", "decision_pattern", "meta_preference"]
@@ -88,6 +99,41 @@ class EntityMention:
 
 
 @dataclass(frozen=True, slots=True)
+class PreferenceOffer:
+    """A server-owned current preference option supplied as untrusted model context."""
+
+    handle: str
+    version_id: str
+    slot: str
+    literal: str
+    scope_path: str
+
+    def __post_init__(self) -> None:
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (self.handle, self.version_id, self.slot, self.literal, self.scope_path)
+        ):
+            raise ContractError("preference_offer_invalid")
+
+
+@dataclass(frozen=True, slots=True)
+class PreferenceTarget:
+    """A model-selected option, bound to the extracted claim's array index."""
+
+    handle: str
+    relation: Relation
+    claim_index: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.handle, str) or not self.handle.strip():
+            raise ContractError("preference_target_handle_required")
+        if self.relation not in RELATIONS:
+            raise ContractError("preference_target_relation_invalid")
+        if isinstance(self.claim_index, bool) or not isinstance(self.claim_index, int) or self.claim_index < 0:
+            raise ContractError("preference_target_index_invalid")
+
+
+@dataclass(frozen=True, slots=True)
 class ExtractedClaim:
     """One atomic claim, as the model reports it. Every field is validated; none is trusted.
 
@@ -118,6 +164,7 @@ class ExtractedClaim:
     #: The model's own confidence, recorded but never used as an admission threshold: a self-reported number is not
     #: evidence, and the statistical verifier is what decides (``C-021``).
     confidence: float | None = None
+    preference_target: PreferenceTarget | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.content, str) or not self.content.strip():
@@ -179,6 +226,7 @@ class ExtractionRequest:
     scope_path: str | None = None
     #: Earlier turns of the same session, oldest first, so a pronoun can be resolved without a second round trip.
     context: tuple[str, ...] = ()
+    preference_offers: tuple[PreferenceOffer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.text, str) or not self.text.strip():
@@ -187,6 +235,10 @@ class ExtractionRequest:
             raise ContractError("extraction_occurred_at_required")
         if not isinstance(self.context, tuple) or not all(isinstance(item, str) for item in self.context):
             raise ContractError("extraction_context_invalid")
+        if not isinstance(self.preference_offers, tuple) or not all(
+            isinstance(item, PreferenceOffer) for item in self.preference_offers
+        ):
+            raise ContractError("extraction_preference_offers_invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +383,8 @@ __all__ = [
     "EntityMention",
     "ExtractedClaim",
     "ExtractionRequest",
+    "PreferenceOffer",
+    "PreferenceTarget",
     "ExtractionResult",
     "Relation",
     "RelationAdjudicator",

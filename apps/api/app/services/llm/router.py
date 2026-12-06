@@ -15,21 +15,15 @@ from typing import (
 from typing_extensions import override
 
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 from app.core.config import settings
 from app.core.logging import logger
+from app.services.llm.stream_completion import check_chat_completion
 
 # Optional provider imports (graceful degradation if SDKs are not installed)
-try:
-    from langchain_anthropic import ChatAnthropic  # pyright: ignore[reportMissingImports]
-
-    _HAS_LANGCHAIN_ANTHROPIC = True
-except ImportError:
-    ChatAnthropic = None  # type: ignore[assignment,misc]
-    _HAS_LANGCHAIN_ANTHROPIC = False
-
 try:
     from langchain_google_genai import ChatGoogleGenerativeAI  # pyright: ignore[reportMissingImports]
 
@@ -305,18 +299,20 @@ class OllamaAdapter(BaseLLMAdapter):
 
 
 class AnthropicAdapter(BaseLLMAdapter):
-    """Adapter for Anthropic Claude."""
+    """Adapter for Anthropic Messages API endpoints."""
 
     provider_name = "anthropic"
     DEFAULT_MODEL = "claude-3-5-sonnet-latest"
 
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, base_url: Optional[str] = None):
         """Initialize the Anthropic adapter.
 
         Args:
             api_key: The Anthropic API key.
+            base_url: Optional custom Anthropic Messages API base URL.
         """
         self.api_key = api_key
+        self.base_url = base_url or None
 
     @override
     def get_chat_model(
@@ -326,22 +322,20 @@ class AnthropicAdapter(BaseLLMAdapter):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> BaseChatModel:
-        if not _HAS_LANGCHAIN_ANTHROPIC:
-            raise ImportError(
-                "langchain-anthropic is not installed. Run 'uv add langchain-anthropic' to enable Anthropic support."
-            )
-
         target_model = model or self.DEFAULT_MODEL
         target_temp = temperature if temperature is not None else settings.DEFAULT_LLM_TEMPERATURE
         target_tokens = max_tokens or settings.MAX_TOKENS
 
-        return ChatAnthropic(  # type: ignore[misc]
-            model=target_model,
-            api_key=SecretStr(self.api_key),
-            temperature=target_temp,
-            max_tokens_to_sample=target_tokens,
-            **kwargs,
-        )
+        model_kwargs: Dict[str, Any] = {
+            "model": target_model,
+            "api_key": SecretStr(self.api_key),
+            "temperature": target_temp,
+            "max_tokens": target_tokens,
+        }
+        if self.base_url:
+            model_kwargs["base_url"] = self.base_url
+        model_kwargs.update(kwargs)
+        return ChatAnthropic(**model_kwargs)
 
 
 class GeminiAdapter(BaseLLMAdapter):
@@ -469,8 +463,13 @@ class DynamicLLMRouter:
         # 7. Anthropic
         anthropic_key = getattr(settings, "ANTHROPIC_API_KEY", "") or os.getenv("ANTHROPIC_API_KEY", "")
         if _is_active_key(anthropic_key):
-            self._adapters["anthropic"] = AnthropicAdapter(api_key=anthropic_key.strip())
-            logger.info("llm_router_provider_mounted", provider="anthropic")
+            anthropic_base_url = getattr(settings, "ANTHROPIC_BASE_URL", "") or os.getenv("ANTHROPIC_BASE_URL", "")
+            self._adapters["anthropic"] = AnthropicAdapter(api_key=anthropic_key.strip(), base_url=anthropic_base_url)
+            logger.info(
+                "llm_router_provider_mounted",
+                provider="anthropic",
+                custom_base_url=bool(anthropic_base_url),
+            )
         elif anthropic_key:
             logger.debug("llm_router_skipping_placeholder", provider="anthropic")
 
@@ -540,12 +539,26 @@ class DynamicLLMRouter:
     ) -> BaseChatModel:
         """Obtain a LangChain BaseChatModel from the requested or default provider."""
         adapter = self.get_adapter(provider)
-        return adapter.get_chat_model(
+        if not settings.LLM_STREAMING:
+            kwargs.setdefault("streaming", False)
+        if kwargs.get("streaming") is False:
+            kwargs["disable_streaming"] = True
+        if isinstance(adapter, AnthropicAdapter):
+            # The Anthropic SDK accepts timeout as an alias for default_request_timeout.
+            # Unknown keywords are forwarded to the Messages API as generation parameters.
+            for alias in ("default_request_timeout", "request_timeout"):
+                if alias in kwargs:
+                    kwargs.setdefault("timeout", kwargs.pop(alias))
+        if "timeout" not in kwargs and "request_timeout" not in kwargs:
+            kwargs["timeout"] = settings.LLM_REQUEST_TIMEOUT
+        chat_model = adapter.get_chat_model(
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
             **kwargs,
         )
+        check_chat_completion(chat_model)
+        return chat_model
 
 
 # Singleton instance exported for use across the application

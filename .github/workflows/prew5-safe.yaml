@@ -50,6 +50,7 @@ jobs:
           evaluation/harness/tests/test_guard_extended.py
           evaluation/stats/tests
           tests/test_ci_workflow.py
+          tests/test_check_ai_research.py
           tests/test_pilot_measurement.py
           tests/test_pilot_rules.py
           tests/test_unsigned_pilot_review.py

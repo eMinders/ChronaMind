@@ -28,12 +28,29 @@ class Proposal(Record):
     coverage: Rate
 
 
+def _canonical(predicate: Predicate) -> tuple[str, str]:
+    """The identity of a predicate for comparison: its wording, folded.
+
+    A model writes naturally, so it returns "The shutter opens" for a relation the generator plants as
+    "the shutter opens". Comparing the raw strings scores that as a false admission, which measures
+    capitalisation rather than whether the engine found the relation. The vocabulary this classifier
+    compares against is canonical, so comparison folds case, whitespace and a trailing full stop and
+    nothing else: two different relations still differ.
+    """
+
+    def fold(text: str) -> str:
+        return " ".join(text.split()).strip().rstrip(".").casefold()
+
+    return fold(predicate.condition), fold(predicate.outcome)
+
+
 def score_slots(slots: tuple[Proposal | None, ...], gold: tuple[Predicate, ...]) -> tuple[Slot, ...]:
     """Classify four explicitly executed slots against a frozen canonical predicate vocabulary."""
     if len(slots) != 4:
         raise ValueError("incomplete_or_overflowing_slots")
     result: list[Slot] = []
-    seen: set[Predicate] = set()
+    seen: set[tuple[str, str]] = set()
+    admitted_gold = {_canonical(predicate) for predicate in gold}
     for slot in slots:
         if slot is None:
             result.append("unused")
@@ -41,11 +58,11 @@ def score_slots(slots: tuple[Proposal | None, ...], gold: tuple[Predicate, ...])
             result.append(slot.tier)
         elif slot.confidence_lower < 0.90 or slot.coverage < 0.60:
             result.append("unqualified")
-        elif slot.predicate in seen:
+        elif _canonical(slot.predicate) in seen:
             result.append("duplicate")
         else:
-            seen.add(slot.predicate)
-            result.append("verified_true" if slot.predicate in gold else "verified_false")
+            seen.add(_canonical(slot.predicate))
+            result.append("verified_true" if _canonical(slot.predicate) in admitted_gold else "verified_false")
     return tuple(result)
 
 
@@ -83,6 +100,9 @@ class Trace(Record):
 class Gold(Record):
     user_id: Name
     noise: Noise
+    # Absent means the original decision-slot clock. New complete Suite U gold may
+    # opt into interaction_v2, where post-warmup slots are three decisions per turn.
+    interaction_clock: Literal["interaction_v2"] | None = None
     preferences: GroundTruth
     form_targets: dict[int, Name]
     # Sealed generic action used whenever personalization is unavailable.
@@ -103,7 +123,14 @@ def _ratio(numerator: float, denominator: int, missing: int = 0) -> dict:
     )
 
 
-def _preference_metrics(observed: tuple[PreferenceSnapshot, ...], truth: GroundTruth, horizon: int) -> dict:
+def _preference_metrics(
+    observed: tuple[PreferenceSnapshot, ...], truth: GroundTruth, horizon: int, *, interaction_clock: bool = False
+) -> dict:
+    slots = (*range(20), *range(20, 80, 3))
+    last_turn = len(slots) - 1 if interaction_clock else horizon
+    if interaction_clock and any(tuple(s.time_point for s in rows) != slots for rows in (truth.snapshots, observed)):
+        raise ValueError("incomplete_interaction_clock")
+
     def at(snapshots: tuple[PreferenceSnapshot, ...], time: int) -> dict[str, str]:
         return next((s.preferences for s in reversed(snapshots) if s.time_point <= time), {})
 
@@ -125,18 +152,28 @@ def _preference_metrics(observed: tuple[PreferenceSnapshot, ...], truth: GroundT
     missing_changes = 0
     checkpoints = {delta: [0, 0, 0] for delta in (1, 5, 20)}
     for key, changes in truth.change_points.items():
-        for change in changes:
+        if interaction_clock and (tuple(sorted(set(changes))) != changes or any(t not in slots for t in changes)):
+            raise ValueError("invalid_interaction_change_points")
+        for index, change in enumerate(changes):
+            change_turn = slots.index(change) if interaction_clock else change
             before = at(observed, max(0, change - 1)).get(key)
+            end = changes[index + 1] if interaction_clock and index + 1 < len(changes) else horizon + 1
             revision = next(
-                (s.time_point for s in observed if s.time_point >= change and s.preferences.get(key) != before), None
+                (s.time_point for s in observed if change <= s.time_point < end and s.preferences.get(key) != before),
+                None,
             )
             if revision is None:
                 missing_changes += 1
             else:
-                latencies.append(revision - change)
+                revision_turn = slots.index(revision) if interaction_clock else revision
+                latencies.append(revision_turn - change_turn)
             for delta, counts in checkpoints.items():
-                t = change + delta
-                if t > horizon or key not in at(truth.snapshots, t):
+                target = change_turn + delta
+                if target > last_turn:
+                    counts[2] += 1
+                    continue
+                t = slots[target] if interaction_clock else target
+                if key not in at(truth.snapshots, t):
                     counts[2] += 1
                 else:
                     counts[1] += 1
@@ -258,7 +295,12 @@ def score_user_trace(trace: Trace, gold: Gold) -> tuple[UArmRecord, dict]:
         reflection_rederived=trace.reflection_rederived,
         lift_evidence=trace.lift_evidence,
     )
-    metrics = _preference_metrics(trace.snapshots, gold.preferences, 87)
+    metrics = _preference_metrics(
+        trace.snapshots,
+        gold.preferences,
+        87,
+        interaction_clock=gold.interaction_clock == "interaction_v2",
+    )
     metrics.update(
         UM4=_ratio(stale, exposures),
         UM5=_ratio(correct, 20),

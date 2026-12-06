@@ -29,6 +29,9 @@ evals/reports/
 !.claude/NOTICE.md
 !.claude/skills/
 !.claude/skills/**
+!.claude/agents/
+.claude/agents/*
+!.claude/agents/chronamind-research.md
 # ...but not the bytecode caches Python writes beside a skill's scripts
 .claude/skills/**/__pycache__/
 .cursor/

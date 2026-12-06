@@ -235,9 +235,11 @@ async def _original_answer(
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
             sql.SQL(
-                "SELECT c.decision, c.reason_code, lower(v.recorded_range) FROM {v} AS v LEFT JOIN LATERAL ("
-                "SELECT decision, reason_code FROM {c} WHERE candidate_version_id = v.id AND user_id = v.user_id "
-                "ORDER BY decided_at, id LIMIT 1) AS c ON true WHERE v.id = %s AND v.user_id = %s"
+                "SELECT c.decision, c.reason_code, CASE WHEN c.decision = 'hold' THEN c.decided_at "
+                "ELSE lower(v.recorded_range) END FROM {v} AS v LEFT JOIN LATERAL ("
+                "SELECT decision, reason_code, decided_at FROM {c} WHERE candidate_version_id = v.id "
+                "AND user_id = v.user_id ORDER BY decided_at, id LIMIT 1) AS c ON true "
+                "WHERE v.id = %s AND v.user_id = %s"
             ).format(v=runtime.table("memory_version"), c=runtime.table("memory_conflict")),
             (version_id, user),
         )

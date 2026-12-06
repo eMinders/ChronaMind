@@ -86,10 +86,16 @@ jobs:
         # Both modules skip without the engine interpreter or the database. Both are provided above, so a skip means the
         # job silently tested nothing: the step fails on it instead of reporting success. The second module drives the
         # /api/v1/memory routes against the real host with both delegating tokens (Tier B agent, Tier C inspector).
+        env:
+          MEMORY_ADD_LIVE_EVAL: offline
+          MEMORY_LITERAL_V2_EVAL: offline
         run: |
+          set -o pipefail
           cd apps/api && uv run --no-sync pytest -q -rs -m integration \
             tests/integration/test_app_engine_boundary.py \
-            tests/integration/test_memory_router_live.py | tee /tmp/boundary.txt
+            tests/integration/test_memory_router_live.py \
+            tests/live/test_contextual_memory_live.py \
+            tests/live/test_literal_v2_live.py | tee /tmp/boundary.txt
           if grep -qiE "[0-9]+ skipped" /tmp/boundary.txt; then echo "a boundary test skipped"; exit 1; fi
 
   workflows:
