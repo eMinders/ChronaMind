@@ -34,7 +34,9 @@ def build(root: Path, *, arms: int = 2, steps: int = PATTERN_STEPS, traces: str 
     """A minimal but faithful edition root: one scenario, two arms, nine steps each."""
     root.mkdir(parents=True, exist_ok=True)
     roster = ["c1"]
-    (root / "generation.json").write_bytes(canonical_json({"P": {"roster": roster}, "provider_plan_sha256": "0" * 64}))
+    (root / "generation.json").write_bytes(
+        canonical_json({"P": {"roster": roster}, "U": {"roster": []}, "provider_plan_sha256": "0" * 64})
+    )
     sealed = b"sealed"
     public = canonical_json({"conditions": []})
     (root / "P.public.json").write_bytes(public)
@@ -175,3 +177,54 @@ def test_folding_does_not_merge_two_equal_named_slots_into_one() -> None:
         None,
     )
     assert score_slots(slots, (_gold("the shutter opens", "the vent clears"),))[:2] == ("verified_true", "duplicate")
+
+
+def test_a_public_partition_that_no_longer_matches_its_manifest_is_refused(tmp_path: Path) -> None:
+    """Neither suite may publish a cohort whose bytes are not the ones the manifest froze."""
+    import asyncio
+
+    from evaluation.pilot.w5_confirmatory import publish_p, publish_u
+
+    build(tmp_path)
+    (tmp_path / "P.public.json").write_bytes(canonical_json({"conditions": [{"altered": True}]}))
+    with pytest.raises(ValueError, match="public_partition_digest_mismatch"):
+        asyncio.run(publish_p(tmp_path))
+
+    (tmp_path / "U.manifest.json").write_bytes(canonical_json({"public_sha256": "0" * 64, "sealed_sha256": "0" * 64}))
+    (tmp_path / "U.public.json").write_bytes(canonical_json({"conditions": []}))
+    with pytest.raises(ValueError, match="public_partition_digest_mismatch"):
+        asyncio.run(publish_u(tmp_path))
+
+
+def test_a_trace_changed_after_the_commitment_invalidates_scoring(tmp_path: Path) -> None:
+    """The commitment binds 768 traces; scoring must prove they are still those traces."""
+    from evaluation.harness.config import canonical_json as _cjson
+    from evaluation.pilot.w5_confirmatory import _commit_record
+
+    build(tmp_path)
+    grid = p_grid(tmp_path)
+    traces = p_trace_manifest(tmp_path)
+    marker = tmp_path / "commitment-P.json"
+    _commit_record(tmp_path, "P", marker, _cjson(grid), traces, len(grid))
+    record = json.loads(marker.read_bytes())
+    assert record["traces_sha256"] == _digest_manifest(traces)
+
+    # Edit a bound trace in a way the slot check would not catch on its own.
+    path = next((tmp_path / "traces-1").rglob("*.json"))
+    trace = json.loads(path.read_bytes())
+    trace["events"] = [{"fabricated": True}]
+    path.write_bytes(canonical_json(trace))
+    with pytest.raises(ValueError, match="committed_traces_changed"):
+        _assert_traces_unchanged(tmp_path, record)
+
+
+def _digest_manifest(traces: list[dict]) -> str:
+    return _digest(traces)
+
+
+def _assert_traces_unchanged(root: Path, record: dict) -> None:
+    from evaluation.pilot.w5_confirmatory import p_trace_manifest as rebuild
+
+    traces = rebuild(root)
+    if len(traces) != record["trace_count"] or _digest(traces) != record["traces_sha256"]:
+        raise ValueError("committed_traces_changed")

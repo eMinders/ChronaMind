@@ -428,7 +428,10 @@ async def publish_u(root: Path) -> None:
     gen = generation(root)
     roster = gen["U"]["roster"]
     package = package_of(root, "U")
-    public = PublicUsers.model_validate_json((root / "U.public.json").read_bytes())
+    public_raw = (root / "U.public.json").read_bytes()
+    if digest(public_raw) != read(root / "U.manifest.json")["public_sha256"]:
+        raise ValueError("public_partition_digest_mismatch")
+    public = PublicUsers.model_validate_json(public_raw)
     cells = root / "cells-u"
     cells.mkdir(mode=0o700, exist_ok=True)
     deadline = datetime.now(UTC) + timedelta(hours=long_hours())
@@ -696,6 +699,13 @@ def score(root: Path) -> None:
         raw = gzip.decompress((root / f"predictions-{suite}.json.gz").read_bytes())
         if digest(raw) != record["grid_sha256"]:
             raise ValueError("prediction_digest_mismatch")
+        if suite == "P" and record.get("trace_count"):
+            # The commitment binds the traces the grid rests on. Reading whatever is on disk at scoring
+            # time would let a trace edited after the commitment change the verdict, so the manifest is
+            # rebuilt and compared before the sealed bytes are touched.
+            traces = p_trace_manifest(root)
+            if len(traces) != record["trace_count"] or digest(canonical_json(traces)) != record["traces_sha256"]:
+                raise ValueError("committed_traces_changed")
         edition = EDITION_P if suite == "P" else EDITION_U
         manifest = read(root / f"{suite}.manifest.json")
         package = package_of(root, suite)
