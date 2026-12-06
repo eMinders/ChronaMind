@@ -13,7 +13,7 @@ dependencies = [
   "numpy==2.5.5",
   "scipy==1.18.1",
   "ijson==3.6.0",
-  "regex==2026.11.19",
+  "regex==2026.11.25",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +27,7 @@ baselines = [
   "openai==2.7.1",
 ]
 host = [
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "starlette==1.10.0",
   "uvicorn==0.54.0",
 ]
