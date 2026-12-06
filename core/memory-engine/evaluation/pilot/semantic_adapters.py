@@ -28,12 +28,29 @@ class Proposal(Record):
     coverage: Rate
 
 
+def _canonical(predicate: Predicate) -> tuple[str, str]:
+    """The identity of a predicate for comparison: its wording, folded.
+
+    A model writes naturally, so it returns "The shutter opens" for a relation the generator plants as
+    "the shutter opens". Comparing the raw strings scores that as a false admission, which measures
+    capitalisation rather than whether the engine found the relation. The vocabulary this classifier
+    compares against is canonical, so comparison folds case, whitespace and a trailing full stop and
+    nothing else: two different relations still differ.
+    """
+
+    def fold(text: str) -> str:
+        return " ".join(text.split()).strip().rstrip(".").casefold()
+
+    return fold(predicate.condition), fold(predicate.outcome)
+
+
 def score_slots(slots: tuple[Proposal | None, ...], gold: tuple[Predicate, ...]) -> tuple[Slot, ...]:
     """Classify four explicitly executed slots against a frozen canonical predicate vocabulary."""
     if len(slots) != 4:
         raise ValueError("incomplete_or_overflowing_slots")
     result: list[Slot] = []
-    seen: set[Predicate] = set()
+    seen: set[tuple[str, str]] = set()
+    admitted_gold = {_canonical(predicate) for predicate in gold}
     for slot in slots:
         if slot is None:
             result.append("unused")
@@ -41,11 +58,11 @@ def score_slots(slots: tuple[Proposal | None, ...], gold: tuple[Predicate, ...])
             result.append(slot.tier)
         elif slot.confidence_lower < 0.90 or slot.coverage < 0.60:
             result.append("unqualified")
-        elif slot.predicate in seen:
+        elif _canonical(slot.predicate) in seen:
             result.append("duplicate")
         else:
-            seen.add(slot.predicate)
-            result.append("verified_true" if slot.predicate in gold else "verified_false")
+            seen.add(_canonical(slot.predicate))
+            result.append("verified_true" if _canonical(slot.predicate) in admitted_gold else "verified_false")
     return tuple(result)
 
 
