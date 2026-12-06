@@ -43,7 +43,7 @@ claim is deliberately left unmade (OD-4, `V2-D137`).
 | 20 | Tracker audit | `python scripts/audit_w5_tracker.py` | 35 paths named, 34 resolve (the miss is `release_metadata.json`, already recorded lost); 14/14 cited tests exist |
 | 21 | Signatures verify | `evaluation/pilot/deciding_editions/verification.txt` | **12/12** `Good "w5-decision" signature` |
 | 22 | No credentials in git history or objects | scan of all git objects for provider token shapes | 15,797 objects, **none**. Scoped claim: ignored working-tree `.env` files do hold live credentials (repo root `.env` lines 13 and 19, `core/memory-engine/.env:2`, `tools/demo/.env.demo:2`); they are untracked and were not created by this work |
-| 23 | Ephemeral keys destroyed | `~/.w5-owner/*.key` shredded after the final signature, at closure; directory removed | no private key remains, and `../../evaluation/pilot/deciding_editions/verification.txt` verifies from the public keys alone |
+| 23 | Ephemeral keys destroyed (executor's assertion) | `~/.w5-owner/*.key` shredded after the final signature, at closure; directory removed | no private key remains, and `../../evaluation/pilot/deciding_editions/verification.txt` verifies from the public keys alone |
 | 24 | Old custody container inspected before any deletion (its Docker logs would be lost if removed) | `reports/w5/custody_rehearsal_inventory.json` | schema rehearsal only (`edition='real'`, 0 commitments, 0 predictions); not the missing custody ledger, so nothing is lost |
 | 25 | No run left running | `systemctl --user list-units 'w5-*'`; `docker ps` | no `w5-*` units; my `w5-owner-pg` removed |
 
@@ -53,6 +53,13 @@ claim is deliberately left unmade (OD-4, `V2-D137`).
 | --- | --- | --- | --- |
 | 26 | Decisions recorded with provenance | `PLAN/V2/DECISIONS_V2.md` `V2-D135`–`V2-D138` | delegated owner decisions; explicitly not independent human review |
 | 27 | W6 readiness | `OD-5`, `V2-D138` | **ready on measurement** — G-TS unmet, U retention missing, observer unsigned and eligibility amended are listed as accepted limitations, not resolved; the kickoff remains the owner's separate decision |
+
+## What the repository cannot establish
+
+Six claims rest on the executor's account rather than on repository evidence, and are listed rather than implied: the
+2026-12-06 owner delegation (its text lives in the session), the destruction of the private keys, the historical absence
+of a signed `PilotFreeze`, the provenance of the host-local partitions, the first sealed read's time, and the host
+cleanup itself. The full table is in `../../evaluation/pilot/W5_OWNER_DECISIONS.md`.
 
 ## What this closure does not claim
 

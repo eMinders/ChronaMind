@@ -33,7 +33,16 @@ from typing import Any
 
 # The declared grid of each deciding edition, from its generator rather than from the run output.
 EXPECTED: dict[str, dict[str, Any]] = {
-    "P": {"suite": "P", "edition": "own_P_prospective_v8", "scenarios": 384, "arms": 2, "steps": 9},
+    "P": {
+        "suite": "P",
+        "edition": "own_P_prospective_v8",
+        "scenarios": 384,
+        "arms": 2,
+        "steps": 9,
+        # Named explicitly from the frozen design, so a grid cannot define its own expectations.
+        "arm_names": ("P", "X-freeform"),
+        "step_ids": (0, 1, 2, 3, 4, 5, 6, 7, 8),
+    },
     "U": {"suite": "U", "edition": "own_U_prospective_v2", "users": 24, "regimes": 3, "arms": 7, "slots": 68},
 }
 
@@ -109,6 +118,8 @@ def _p_grid(root: Path, commitment: dict[str, Any], roster: list[str]) -> dict[s
     principals = {str(coord[2]) for coord in shaped}
     arms = {str(coord[4]) for coord in shaped}
     steps = {coord[5] for coord in shaped}
+    expected_arms = set(EXPECTED["P"]["arm_names"])
+    expected_steps = set(EXPECTED["P"]["step_ids"])
     complete = {
         (str(coord[0]), str(coord[1]), str(coord[2]), str(coord[3]), str(coord[4]), coord[5]) for coord in shaped
     } == {
@@ -123,7 +134,9 @@ def _p_grid(root: Path, commitment: dict[str, Any], roster: list[str]) -> dict[s
         and len(coords) == len(rows)
         and len(set(coords)) == len(coords)
         and principals == set(roster)
-        and len(arms) * len(steps) * len(principals) == len(rows)
+        and arms == expected_arms
+        and steps == expected_steps
+        and len(principals) * len(expected_arms) * len(expected_steps) == len(rows)
         and complete
     )
     return {
@@ -131,7 +144,8 @@ def _p_grid(root: Path, commitment: dict[str, Any], roster: list[str]) -> dict[s
         "how": (
             f"recomputed:grid digest {'matches' if digest_ok else 'MISMATCH'}, {len(rows)} rows, "
             f"{len(set(coords))} distinct coordinates, {len(principals)} principals matching the roster, "
-            f"{len(arms)} arms x {len(steps)} steps, complete={complete}"
+            f"arms {sorted(arms)} == {sorted(expected_arms)}, "
+            f"steps {len(steps)} == {len(expected_steps)}, complete={complete}"
         ),
         "scenarios": len(principals),
         "rows": len(rows),
@@ -182,7 +196,7 @@ def _gate(
     coverage_verified = bool(coverage["verified"]) and rows == rows_expected
     # A verdict never borrows credibility: `verified` requires both parts recomputed from retained bytes.
     if integrity_verified and coverage_verified:
-        verdict = "verified"
+        verdict = "partition_and_grid_verified"
     elif integrity_verified:
         verdict = "integrity_verified_coverage_cited"
     else:

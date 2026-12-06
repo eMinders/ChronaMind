@@ -2,7 +2,7 @@
   "attestation": "partition_integrity_and_coverage",
   "commitment_time": "2026-12-06T00:57:51.704406+00:00",
   "coverage": {
-    "how": "recomputed:grid digest matches, 6912 rows, 6912 distinct coordinates, 384 principals matching the roster, 2 arms x 9 steps, complete=True",
+    "how": "recomputed:grid digest matches, 6912 rows, 6912 distinct coordinates, 384 principals matching the roster, arms ['P', 'X-freeform'] == ['P', 'X-freeform'], steps 9 == 9, complete=True",
     "rows": 6912,
     "rows_expected": 6912,
     "rows_match_declared_grid": true,
@@ -33,5 +33,5 @@
   "strict_release_package_reason": "w5_release_package.ReleaseMetadata requires an ACL snapshot, an access ledger, three independent reviewer identities and an independent custodian. This project has one human owner and AI execution roles; those fields are not invented here.",
   "strict_release_package_satisfied": false,
   "suite": "P",
-  "verdict": "verified"
+  "verdict": "partition_and_grid_verified"
 }

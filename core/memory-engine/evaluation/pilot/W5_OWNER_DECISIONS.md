@@ -23,6 +23,23 @@ the deciding editions, and nothing here may be cited as evidence that it did.**
 The delegation covers finishing W5 and leaving the project ready for W6. **It does not start W6**: `APPROVAL.md`
 requires a separate instruction for roadmap implementation, and that rule is respected in OD-5, not worked around.
 
+## What this repository cannot establish
+
+Written down because a reader of the repository alone will otherwise assume more than it can support. These are not
+defects to be repaired; they are the boundary of the medium.
+
+| Claim made in this package | Why the repository cannot establish it |
+| --- | --- |
+| The owner's 2026-12-06 delegation (authority-chain layer 4) | Its text exists in the session, not in the repository. The repo records the executor's account of it; no artefact signed by the owner exists. Layers 1–3 rest on committed instruments. |
+| That the private signing keys no longer exist | The executor asserts it; a transcript it produced is not proof of absence on a host. |
+| That no signed `PilotFreeze` existed at run time | Absence is hard to evidence. It rests on the freeze record covering only P v1/v2 and U v1, plus the executor's account |
+| That the host-local partitions are the ones scored | A digest match shows the file is consistent with the commitment, not that the file is the original |
+| The first sealed read's actual time | No access log was kept; the ordering is enforced by program order and bounded by two timestamps |
+| That the host was cleaned, or that `~/.w5-owner` is gone | Asserted from the executor's own commands; the repo cannot see the host |
+
+Everything else in this package is checkable from files in the repository, and `reports/closure/75-w5-closure.md` names
+the command or artefact for each row.
+
 ## OD-1 — G5 (Suite P, `own_P_prospective_v8`): measurement criterion met
 
 **Decision.** The G5 abstraction-precision *measurement* is met at revision `a272ee6`. This is a decision about the
@@ -141,11 +158,15 @@ done
 
 The transcript of the last verification run is `deciding_editions/verification.txt`.
 
-**Two signing rounds, disclosed.** An independent review found, after the first round, that OD-5 claimed more than W5
-had achieved ("no blocker remains" while G-TS was unmet). The text was corrected, which invalidated the first
-signatures, so a second key set was generated, the corrected text signed, and both key sets destroyed. These signatures
-cover the text as it now stands. Continuity of key material carries no trust here in any case: there is no external
-anchor, and the identities are AI roles rather than people.
+**Three signing rounds, disclosed.** Reviews drove three wording corrections after signatures had been made: the OD-5
+overclaim ("no blocker remains" while G-TS was unmet), the G-TS naming, and the grid/verdict wording. Each correction
+invalidated the previous signatures, so each round used a fresh key set and every earlier set was destroyed. These
+signatures cover the text as it now stands. Continuity of key material carries no trust here in any case: there is no
+external anchor, and the identities are AI roles rather than people.
+
+**What key destruction rests on.** The assertion that the private keys were shredded is the executor's. A transcript
+produced by the same party is a record of a run, not proof that no private key survives — and nothing in a repository
+can prove an absence on a host. Treat it as an assertion with a consistent audit trail, not as a verified fact.
 
 **What a signature here does and does not prove.** It binds these exact bytes to the three keys listed in
 `allowed_signers`. That list is itself committed, so anyone able to write to the repository could replace the keys and

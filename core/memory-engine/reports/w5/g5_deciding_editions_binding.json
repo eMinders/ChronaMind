@@ -2,7 +2,7 @@
   "authority": "project_owner_delegated_autonomous_release (V2-D130, V2-D134)",
   "editions": {
     "P": {
-      "attestation_sha256": "dc0fb42ff7b6cb94dfe332f28f8272634e56b7cc951632c62a7228599187bd05",
+      "attestation_sha256": "db26a42056676f783aa13a2ad88f51b51c970e5d7ff52e5d0919ff9a4f673717",
       "commitment_time": "2026-12-06T00:57:51.704406+00:00",
       "coverage_verified": true,
       "grid_rows": 6912,
@@ -10,7 +10,7 @@
       "limitations": [],
       "path": "evaluation/pilot/deciding_editions/P.split_attestation.json",
       "revision": "a272ee60d0b1aa81e65da60778a236020cee0e97",
-      "verdict": "verified"
+      "verdict": "partition_and_grid_verified"
     },
     "U": {
       "attestation_sha256": "53ca7234f2a256caa11b4533ede0b4f7b48b2e195015c8cd9019e8594b07aeff",
@@ -27,5 +27,5 @@
       "verdict": "cited_only"
     }
   },
-  "generated_utc": "2026-12-06T13:02:38.087919+00:00"
+  "generated_utc": "2026-12-06T13:23:37.941764+00:00"
 }

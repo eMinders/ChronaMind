@@ -60,7 +60,7 @@ python scripts/w5_deciding_editions.py --run-dir ~/.w5-run/p10
 
 | Suite | File | `attestation_sha256` | Verdict |
 | --- | --- | --- | --- |
-| P | `evaluation/pilot/deciding_editions/P.split_attestation.json` | `dc0fb42ff7b6cb94dfe332f28f8272634e56b7cc951632c62a7228599187bd05` | `verified` |
+| P | `evaluation/pilot/deciding_editions/P.split_attestation.json` | `db26a42056676f783aa13a2ad88f51b51c970e5d7ff52e5d0919ff9a4f673717` | `partition_and_grid_verified` |
 | U | `evaluation/pilot/deciding_editions/U.split_attestation.json` | `53ca7234f2a256caa11b4533ede0b4f7b48b2e195015c8cd9019e8594b07aeff` | `cited_only` |
 
 **P v8 — verified from bytes.** The retained public partition hashes to `768c8656…` and the sealed partition to
@@ -69,7 +69,7 @@ partition that was scored is therefore byte-identical to the one bound before it
 available without an independent witness, and still the publisher's own guarantee rather than a witness's. Coverage is
 recomputed from the **committed** grid (`reports/w5/g5_v8_grid.json.gz`, 42 KB): its digest matches `dcdb7ec5…`, it holds
 6,912 rows with 6,912 distinct coordinates, its principals equal the roster in `reports/w5/g5_v8_generation.json.gz`
-(whose own digest matches `be1dcc9f…`), and every principal × 2 arms × 9 steps cell is present. Both archive digests are
+(whose own digest matches `be1dcc9f…`), and every principal × 2 arms × 9 steps cell is present. The expected arms (`P`, `X-freeform`) and steps (`0`–`8`) are named in the script from the frozen design rather than read back out of the grid, so a grid cannot define its own expectations. Both archive digests are
 over the *decompressed* bytes, so a fresh checkout can re-verify them.
 
 **U v2 — cited only, and two defects named.** Its partition bytes are no longer on disk: the retained files carry
