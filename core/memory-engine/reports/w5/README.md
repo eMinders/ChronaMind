@@ -54,7 +54,7 @@ is entitled to know — the relay returns different documents for identical requ
 `temperature: 0`, and it bills ~3,440 prompt tokens per call that the frozen plan does not describe.
 
 The [tracker audit and W6 readiness](w5_tracker_audit_and_w6_readiness.md) verifies the gate matrix's
-claims against the repository (`scripts/audit_w5_tracker.py`): 30 of 31 cited paths resolve, all 14
+claims against the repository (`scripts/audit_w5_tracker.py`): **35 of 36** cited paths resolve, all 14
 cited tests exist, three published numbers re-derive from their evidence, and no premature completion
 phrasing appears. The one unresolved path is the release package the record itself reports as lost.
 W6 is **ready to start** (OD-5). The kickoff itself remains a separate Project Owner decision, which `../../PLAN/V2/APPROVAL.md` requires.
