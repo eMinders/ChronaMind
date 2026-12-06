@@ -196,6 +196,42 @@ async def test_supersession_replaces_the_open_belief(database) -> None:
         assert [row[0] for row in await cursor.fetchall()] == ["v2"]
 
 
+@pytest.mark.parametrize("new_content", ["The user is vegetarian", "The user eats fish"])
+async def test_named_scope_isolates_equal_slots_even_with_identical_content(database, new_content) -> None:
+    await seed(database)
+    async with connect(database) as conn:
+        for version, scope, content in (
+            ("p", "/u/u1/p/work/", "The user is vegetarian"),
+            ("u", "/u/u1/", new_content),
+        ):
+            async with conn.transaction():
+                await apply(conn, database, candidate(version, content).model_copy(update={"scope_path": scope}))
+        async with conn.transaction():
+            changed = candidate("updated", "A new work preference").model_copy(update={"scope_path": "/u/u1/p/work/"})
+            await apply(conn, database, changed, replay_time=LATER)
+        cursor = await conn.execute(
+            "SELECT id, scope_path, reinforcement_count FROM memory_version "
+            "WHERE upper_inf(recorded_range) ORDER BY id"
+        )
+        assert await cursor.fetchall() == [("u", "/u/u1/", 0), ("updated", "/u/u1/p/work/", 0)]
+
+
+async def test_backdated_hold_has_one_consistent_verdict(database) -> None:
+    await seed(database)
+    async with connect(database) as conn:
+        async with conn.transaction():
+            prior = candidate("v1", "Current").model_copy(update={"valid_from": LATER})
+            await apply(conn, database, prior)
+        async with conn.transaction():
+            applied = await apply(conn, database, candidate("v2", "Earlier"), replay_time=LATER)
+        assert applied.decision.decision == "hold"
+        cursor = await conn.execute(
+            "SELECT decision, reason_code FROM memory_conflict WHERE candidate_version_id='v2'"
+        )
+        assert await cursor.fetchall() == [("hold", applied.decision.reason_code)]
+        assert await scalar(conn, "SELECT status FROM memory_version WHERE id='v2'") == "conflict_pending"
+
+
 async def test_rejected_candidate_is_staged_not_believed(database) -> None:
     await seed(database)
     async with connect(database) as conn:

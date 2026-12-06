@@ -1,21 +1,55 @@
 """The wire primitives both protocol clients share (``V2-D94``).
 
-Separated from either client so the two can be imported in any order and neither depends on the other. Everything here
-is protocol-neutral: two dataclasses, one retry predicate, one JSON parse, and the :class:`ModelClient` protocol the
-extractor and the adjudicator are typed against.
+Both clients share the physical POST, retry policy, completion accounting and JSON parser.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
 import httpx
+import structlog
+from tenacity import AsyncRetrying, RetryCallState, retry_if_exception, stop_after_attempt, wait_random_exponential
 
-#: Statuses worth retrying. A 4xx that is not here is a durable refusal: retrying it wastes budget and can double-bill.
-RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+from custom_memory_engine.integrations.attempts import post
+from custom_memory_engine.semantic.contracts import MAX_COOLDOWN_SECONDS, RETRYABLE_STATUS, RetryableModelFailure
+
+logger = structlog.get_logger(__name__)
+_INLINE_SECONDS = 8
+_jitter = wait_random_exponential(multiplier=0.5, max=_INLINE_SECONDS)
+_overload_jitter = wait_random_exponential(multiplier=2, min=2, max=_INLINE_SECONDS)
+
+
+def retry_after_seconds(value: str) -> int:
+    value = value.strip()
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip("0") or "0"
+        if len(digits) > len(str(MAX_COOLDOWN_SECONDS)):
+            return MAX_COOLDOWN_SECONDS + 1
+        return min(int(digits), MAX_COOLDOWN_SECONDS + 1)
+    # RFC 9110 HTTP-date includes two obsolete forms. Require the whole header to parse.
+    for fmt in ("%a, %d %b %Y %H:%M:%S GMT", "%A, %d-%b-%y %H:%M:%S GMT", "%a %b %d %H:%M:%S %Y"):
+        try:
+            date = datetime.strptime(value, fmt).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        seconds = math.ceil((date - datetime.now(UTC)).total_seconds())
+        return min(MAX_COOLDOWN_SECONDS + 1, max(0, seconds))
+    return 0
+
+
+class ProviderStatusError(httpx.HTTPStatusError, RetryableModelFailure):
+    """Transient provider response, also catchable by existing HTTP status handlers."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self.code = f"model_http_{response.status_code}"
+        self.retry_after_seconds = retry_after_seconds(response.headers.get("Retry-After", ""))
+        super().__init__(self.code, request=response.request, response=response)
 
 
 class ModelError(RuntimeError):
@@ -45,9 +79,51 @@ class Completion:
 def retryable(error: BaseException) -> bool:
     if isinstance(error, httpx.TransportError):
         return True
+    if isinstance(error, ProviderStatusError) and error.retry_after_seconds > _INLINE_SECONDS:
+        return False
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code in RETRYABLE_STATUS
     return False
+
+
+def _wait(state: RetryCallState) -> float:
+    assert state.outcome is not None
+    error = state.outcome.exception()
+    if isinstance(error, ProviderStatusError):
+        jitter = _overload_jitter if error.response.status_code in (429, 503) else _jitter
+        return max(error.retry_after_seconds, jitter(state))
+    return _jitter(state)
+
+
+def _before_sleep(state: RetryCallState) -> None:
+    assert state.outcome is not None and state.next_action is not None
+    error = state.outcome.exception()
+    logger.info(
+        "model_request_backoff",
+        code=error.code if isinstance(error, ProviderStatusError) else "model_transport_error",
+        attempt=state.attempt_number,
+        delay_seconds=state.next_action.sleep,
+    )
+
+
+async def post_with_backoff(
+    client: httpx.AsyncClient, route: str, payload: Mapping[str, object], max_attempts: int
+) -> httpx.Response:
+    """Reserve and meter each physical POST. Hand long cooldowns back to the caller immediately."""
+
+    async def request() -> httpx.Response:
+        response = await post(client, route, payload)
+        if response.status_code in RETRYABLE_STATUS:
+            raise ProviderStatusError(response)
+        return response
+
+    return await AsyncRetrying(
+        stop=stop_after_attempt(max_attempts),
+        wait=_wait,
+        before_sleep=_before_sleep,
+        retry=retry_if_exception(retryable),
+        reraise=True,
+    )(request)
 
 
 def parse_json_text(text: str) -> Any:
@@ -86,4 +162,14 @@ class ModelClient(Protocol):
     async def aclose(self) -> None: ...
 
 
-__all__ = ["RETRYABLE_STATUS", "Completion", "ModelClient", "ModelError", "parse_json_text", "retryable"]
+__all__ = [
+    "MAX_COOLDOWN_SECONDS",
+    "RETRYABLE_STATUS",
+    "Completion",
+    "ModelClient",
+    "ModelError",
+    "ProviderStatusError",
+    "parse_json_text",
+    "post_with_backoff",
+    "retryable",
+]

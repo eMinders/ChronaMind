@@ -23,15 +23,12 @@ from typing import Any
 
 import httpx
 import structlog
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_random_exponential
 
-from custom_memory_engine.integrations.attempts import post
 from custom_memory_engine.integrations.wire import (
-    RETRYABLE_STATUS,
     Completion,
     ModelError,
     parse_json_text,
-    retryable,
+    post_with_backoff,
 )
 
 logger = structlog.get_logger(__name__)
@@ -54,6 +51,7 @@ class MessagesClient:
     on_completion: Callable[[Completion], None] | None = None
     capabilities: set[str] = field(default_factory=lambda: {"temperature"})
     _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    require_exact_model: bool = False
 
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -86,33 +84,19 @@ class MessagesClient:
         if "temperature" in self.capabilities:
             payload["temperature"] = self.temperature
         started = time.perf_counter()
-        body: dict[str, Any] = {}
-        adaptations = 0
         while True:
-            async for attempt in AsyncRetrying(
-                stop=stop_after_attempt(self.max_attempts),
-                wait=wait_random_exponential(multiplier=0.5, max=8),
-                retry=retry_if_exception(retryable),
-                reraise=True,
-            ):
-                with attempt:
-                    response = await post(self.client(), "/messages", payload)
-                    if response.status_code in RETRYABLE_STATUS:
-                        response.raise_for_status()
-                    if response.status_code == 400 and adaptations < 2:
-                        if "temperature" in _message(response) and "temperature" in payload:
-                            payload.pop("temperature", None)
-                            self.capabilities.discard("temperature")
-                            adaptations += 1
-                            logger.info("model_parameter_unsupported", model=self.model, parameter="temperature")
-                            break
-                    if response.status_code >= 400:
-                        raise ModelError(f"model_http_{response.status_code}")
-                    body = response.json()
-            else:
-                break
-            if body:
-                break
+            response = await post_with_backoff(self.client(), "/messages", payload, self.max_attempts)
+            if response.status_code == 400 and "temperature" in payload and "temperature" in _message(response):
+                payload.pop("temperature")
+                self.capabilities.discard("temperature")
+                logger.info("model_parameter_unsupported", model=self.model, parameter="temperature")
+                continue
+            if response.status_code >= 400:
+                raise ModelError(f"model_http_{response.status_code}")
+            body = response.json()
+            break
+        if self.require_exact_model and body.get("model") != self.model:
+            raise ModelError("model_identity_unverified")
         completion = _completion(body, self.model, (time.perf_counter() - started) * 1000)
         if self.on_completion is not None:
             self.on_completion(completion)
@@ -120,6 +104,8 @@ class MessagesClient:
 
     async def complete_json(self, messages: Sequence[Mapping[str, str]], *, max_tokens: int = 2048) -> Any:
         completion = await self.complete(messages, max_tokens=max_tokens)
+        if completion.finish_reason == "max_tokens":
+            raise ModelError("model_output_truncated")
         return parse_json_text(completion.text)
 
 

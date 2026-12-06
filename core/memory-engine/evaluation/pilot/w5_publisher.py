@@ -7,12 +7,21 @@ import asyncio
 import json
 import os
 import ssl
-from collections.abc import Iterator, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import replace
+from collections.abc import Callable, Coroutine, Generator, Iterable, Iterator, Mapping, Sequence
+from contextlib import (
+    AbstractContextManager,
+    AsyncExitStack,
+    ExitStack,
+    asynccontextmanager,
+    closing,
+    contextmanager,
+    nullcontext,
+)
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
+from itertools import batched
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -34,6 +43,7 @@ from evaluation.harness.config import canonical_json
 from evaluation.harness.models import Record
 from evaluation.harness.paths import reject_links
 from evaluation.pilot.custody import PartitionBinding, run_publisher
+from evaluation.pilot.w5_external_provider import ExternalMeteredModel, ExternalModelPlan
 from evaluation.pilot.w5_gate_analysis import ARMS, NOISE
 from evaluation.pilot.w5_input_bounds import request_bounds
 from evaluation.pilot.w5_p_provider import MeteredModel, ModelPlan
@@ -45,6 +55,7 @@ from evaluation.pilot.w5_pattern_publisher import (
     Scenario,
     arm_rows,
     discover,
+    freeform_arm_rows,
 )
 from evaluation.pilot.w5_release_package import (
     ArtifactPaths,
@@ -52,7 +63,7 @@ from evaluation.pilot.w5_release_package import (
     ReleaseMetadata,
     verify_release_package,
 )
-from evaluation.pilot.w5_user_publisher import Condition, Key, PublicUsers, run_condition_arm
+from evaluation.pilot.w5_user_publisher import Condition, Key, PublicUsers, UserAdapter, run_condition_arm
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z_][a-z0-9_]{0,62}$")]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -122,17 +133,29 @@ class CommonConfig(Record):
 
 
 class PublisherConfig(CommonConfig):
-    adapter: Literal["u-public-v1"]
+    adapter: UserAdapter
     methods: Methods
     max_provider_calls: Literal[0]
 
 
 class PatternConfig(CommonConfig):
-    adapter: Literal["p-public-v1"]
+    adapter: Literal["p-public-v1", "p-public-v2"]
     method: Method
     probe_predicate: Predicate
     schedule: PatternSchedule
-    model: ModelPlan
+    model: ModelPlan | ExternalModelPlan
+
+    @model_validator(mode="after")
+    def provider_matches_adapter(self) -> Self:
+        # The external envelope names a real model; the local envelope names the pinned TLS server.
+        # Mixing them in either direction would attribute one arm's answers to the wrong provider,
+        # and a local plan behind an external label would send the client-wide bearer header to both
+        # destinations.
+        if isinstance(self.model, ExternalModelPlan) and self.provider == "cme-local-tls-v1":
+            raise ValueError("external_model_requires_external_provider")
+        if isinstance(self.model, ModelPlan) and self.provider.startswith("external-"):
+            raise ValueError("local_model_requires_local_provider")
+        return self
 
     @model_validator(mode="after")
     def authorized_destinations(self) -> Self:
@@ -149,6 +172,8 @@ class PatternConfig(CommonConfig):
         return self
 
     def verified_tokenizer(self, trust: Path) -> Tokenizer:
+        if not isinstance(self.model, ModelPlan):
+            raise ValueError("tokenizer_not_applicable_to_external_provider")
         tokenizer = self.model.tokenizer(trust)
         bounds = request_bounds(
             tokenizer,
@@ -278,6 +303,106 @@ async def public_arm(
         yield ArmRuntime(LimitedEngine(engine, principal, config.max_public_calls_per_arm, runtime), user, agent)
 
 
+def _observer_trace_dir() -> Path | None:
+    raw = os.environ.get("W5_OBSERVER_TRACE_DIR")
+    return Path(raw) if raw else None
+
+
+def _worker_limit() -> int:
+    raw = os.environ.get("W5_PUBLISHER_WORKERS", "1").strip()
+    value = int(raw) if raw else 1
+    return max(1, min(value, 32))
+
+
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+@dataclass(frozen=True)
+class _TraceDirectory:
+    parent_fd: int
+    root: str
+    scope: str
+    fd: int
+
+
+@contextmanager
+def _reserve_observer_trace_dir(package: str, suite: str) -> Iterator[_TraceDirectory | None]:
+    trace_dir = _observer_trace_dir()
+    if trace_dir is None:
+        yield None
+        return
+    path = trace_dir.absolute()
+    if not path.name or ".." in path.parts:
+        raise ValueError("invalid_observer_trace_directory")
+    scope = f"{package}-{suite}"
+    with ExitStack() as stack:
+        try:
+            parent = os.open(path.anchor, _DIRECTORY_FLAGS)
+            stack.callback(os.close, parent)
+            root_parent = parent
+            for index, component in enumerate(path.parts[1:], start=1):
+                try:
+                    os.mkdir(component, 0o700, dir_fd=parent)
+                except FileExistsError:
+                    pass
+                flags = _DIRECTORY_FLAGS
+                # Only an ancestor in a directory controlled by root or this user can be an alias.
+                owner = os.fstat(parent)
+                if index < len(path.parts) - 1 and owner.st_uid in (0, os.geteuid()) and not owner.st_mode & 0o022:
+                    flags &= ~os.O_NOFOLLOW
+                root_parent = parent
+                parent = os.open(component, flags, dir_fd=parent)
+                stack.callback(os.close, parent)
+            try:
+                os.mkdir(scope, 0o700, dir_fd=parent)
+            except FileExistsError:
+                raise ValueError("non_empty_observer_trace_directory") from None
+            fd = os.open(scope, _DIRECTORY_FLAGS, dir_fd=parent)
+            stack.callback(os.close, fd)
+        except OSError:
+            raise ValueError("invalid_observer_trace_directory") from None
+        directory = _TraceDirectory(root_parent, path.name, scope, fd)
+        _check_trace_directory(directory)
+        yield directory
+
+
+def _check_trace_directory(directory: _TraceDirectory) -> None:
+    metadata = os.fstat(directory.fd)
+    if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+        raise ValueError("private_observer_trace_directory_required")
+    try:
+        root = os.open(directory.root, _DIRECTORY_FLAGS, dir_fd=directory.parent_fd)
+        try:
+            current = os.stat(directory.scope, dir_fd=root, follow_symlinks=False)
+        finally:
+            os.close(root)
+    except OSError:
+        raise ValueError("invalid_observer_trace_directory") from None
+    if not os.path.samestat(metadata, current):
+        raise ValueError("invalid_observer_trace_directory")
+
+
+def _write_observer_trace(
+    directory: _TraceDirectory | None,
+    principal: str,
+    payload: dict[str, object],
+    *,
+    edition: str,
+    package_sha256: str,
+) -> None:
+    if directory is None:
+        return
+    _check_trace_directory(directory)
+    data = canonical_json({"edition": edition, "package_sha256": package_sha256, **payload})
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    try:
+        fd = os.open(f"{principal}.json", flags, 0o600, dir_fd=directory.fd)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+    except OSError:
+        raise ValueError("observer_trace_write_failed") from None
+
+
 async def execute(
     config: PublisherConfig,
     database: dict,
@@ -287,19 +412,50 @@ async def execute(
     directory: Path,
     *,
     closes_at: datetime,
+    trace: _TraceDirectory | None = None,
 ) -> list[object]:
     async with public_arm(
         config, database, package, case.cluster, case.noise, arm, case.archive()[0].time, closes_at
     ) as run:
-        return await run_condition_arm(
+        queue_path = directory / (run.user.principal + ".sqlite")
+        rows = await run_condition_arm(
             run.engine,
             run.user,
             run.agent,
             arm,
             case,
             config.methods.model_dump(),
-            directory / (run.user.principal + ".sqlite"),
+            queue_path,
+            adapter=config.adapter,
         )
+        correction_path = queue_path.with_suffix(".correction.json")
+        correction = json.loads(correction_path.read_text(encoding="utf-8")) if correction_path.exists() else None
+        _write_observer_trace(
+            trace,
+            run.user.principal,
+            {
+                "suite": "U",
+                "cluster": case.cluster,
+                "noise": case.noise,
+                "arm": arm,
+                "principal": run.user.principal,
+                "scope": run.user.write_scope,
+                "rows": rows,
+                "correction": correction,
+            },
+            edition=config.edition,
+            package_sha256=package,
+        )
+        return rows
+
+
+def _single_token(token: str | Sequence[str]) -> str:
+    """A frozen local model takes exactly one bearer token; rotation is external-provider only."""
+    if isinstance(token, str):
+        return token
+    if len(token) != 1:
+        raise ValueError("single_provider_token_required")
+    return token[0]
 
 
 async def execute_pattern(
@@ -309,36 +465,109 @@ async def execute_pattern(
     case: Scenario,
     directory: Path,
     closes_at: datetime,
-    tokenizer: Tokenizer,
-    token: str,
+    tokenizer: Tokenizer | None,
+    token: str | Sequence[str],
     tls: ssl.SSLContext | bool,
+    trace: _TraceDirectory | None = None,
+    *,
+    embedding_token: str | Sequence[str] | None = None,
 ) -> list[list[object]]:
     method = CognitionMethod(**config.method.model_dump())
+    external = isinstance(config.model, ExternalModelPlan)
     async with AsyncExitStack() as stack:
         runs = []
-        models = []
+        models: list[MeteredModel | ExternalMeteredModel] = []
+        events_by_arm: list[list[dict[str, object]]] = []
         for arm in P_ARMS:
             client = await stack.enter_async_context(
                 httpx.AsyncClient(
-                    headers={"Authorization": "Bearer " + token},
+                    headers={} if external else {"Authorization": "Bearer " + _single_token(token)},
                     verify=tls,
                     follow_redirects=False,
                     trust_env=False,
-                    timeout=60,
+                    timeout=180,
                 )
             )
             run = await stack.enter_async_context(
                 public_arm(config, database, package, case.cluster, "scenario", arm, case.discovery[0].time, closes_at)
             )
             runs.append(run)
-            model = MeteredModel(config.model, tokenizer, client, directory / (run.user.principal + ".jsonl"))
+            log = directory / (run.user.principal + ".jsonl")
+            if isinstance(config.model, ExternalModelPlan):
+                model: MeteredModel | ExternalMeteredModel = ExternalMeteredModel(
+                    config.model,
+                    client,
+                    log,
+                    token,
+                    embedding_credential=(
+                        embedding_token
+                        if embedding_token is not None
+                        else (os.environ.get("W5_EMBEDDING_TOKEN") or None)
+                    ),
+                )
+            elif tokenizer is not None:
+                model = MeteredModel(config.model, tokenizer, client, log)
+            else:
+                raise ValueError("pinned_tokenizer_required")
             stack.callback(model.log.close)
             models.append(model)
+            events_by_arm.append([])
         slots = await discover(case, runs[0], runs[1], models[0], models[1], method, config.schedule.proposal_groups)
-        return [
-            await arm_rows(run, case, proposals, method, config.probe_predicate, model.record)
-            for run, proposals, model in zip(runs, slots, models, strict=True)
-        ]
+        outputs: list[list[object]] = []
+        for idx, (arm, run, proposals, model, arm_events) in enumerate(
+            zip(P_ARMS, runs, slots, models, events_by_arm, strict=True)
+        ):
+
+            def _record(
+                data: dict,
+                *,
+                _model: MeteredModel | ExternalMeteredModel = model,
+                _arm_events: list[dict[str, object]] = arm_events,
+            ) -> None:
+                _model.record(data)
+                _arm_events.append(data)
+
+            if idx == 1 and config.adapter == "p-public-v2":
+                rows = await freeform_arm_rows(run, case, proposals, method, config.probe_predicate, _record)
+            else:
+                rows = await arm_rows(run, case, proposals, method, config.probe_predicate, _record)
+            _write_observer_trace(
+                trace,
+                run.user.principal,
+                {
+                    "suite": "P",
+                    "adapter": config.adapter,
+                    "cluster": case.cluster,
+                    "noise": "scenario",
+                    "arm": arm,
+                    "principal": run.user.principal,
+                    "scope": run.user.write_scope,
+                    "slots": rows[:4],
+                    "events": arm_events,
+                },
+                edition=config.edition,
+                package_sha256=package,
+            )
+            outputs.append(rows)
+        return outputs
+
+
+def _ordered_results[Unit, Result](
+    units: Iterable[Unit], execute_unit: Callable[[Unit], Coroutine[object, object, Result]]
+) -> Generator[tuple[Unit, Result], None, None]:
+    """Keep one worker window in flight and yield results in signed order."""
+    workers = _worker_limit()
+    with asyncio.Runner() as runner:
+        loop = runner.get_loop()
+        for window in batched(units, workers):
+            tasks = [loop.create_task(execute_unit(unit)) for unit in window]
+            try:
+                for unit, task in zip(window, tasks, strict=True):
+                    yield unit, loop.run_until_complete(task)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
 
 
 def pattern_predictions(
@@ -347,27 +576,38 @@ def pattern_predictions(
     database: dict,
     package: str,
     closes_at: datetime,
-    tokenizer: Tokenizer,
-    token: str,
+    tokenizer: Tokenizer | None,
+    token: str | Sequence[str],
     tls: ssl.SSLContext | bool = True,
     *,
     directory: Path,
+    trace_reservation: AbstractContextManager[_TraceDirectory | None] | None = None,
 ) -> Iterator[dict]:
     public = PublicPatterns.model_validate_json(raw)
     if public.edition != config.edition or tuple(s.cluster for s in public.scenarios) != config.roster:
         raise ValueError("public_roster_mismatch")
+    # A byte is an upper bound on a BPE token, so the same signed bound holds without the
+    # pinned tokenizer: the external envelope's input ceiling is what actually constrains traffic.
+    count = (
+        (lambda text: len(tokenizer.encode(text).ids))
+        if tokenizer is not None
+        else (lambda text: len(text.encode("utf-8")))
+    )
     for case in public.scenarios:
-        config.schedule.validate_case(case, lambda text: len(tokenizer.encode(text).ids))
-    for case in public.scenarios:
-        paired = asyncio.run(
-            execute_pattern(config, database, package, case, directory, closes_at, tokenizer, token, tls)
-        )
-        for arm, rows in zip(P_ARMS, paired, strict=True):
-            for step, decision in zip(range(9), rows, strict=True):
-                yield {
-                    "id": canonical_json(["P", config.edition, case.cluster, "scenario", arm, step]).decode().strip(),
-                    "decision": decision,
-                }
+        config.schedule.validate_case(case, count)
+    with trace_reservation or _reserve_observer_trace_dir(package, "P") as trace:
+
+        async def run(case: Scenario) -> list[list[object]]:
+            return await execute_pattern(
+                config, database, package, case, directory, closes_at, tokenizer, token, tls, trace
+            )
+
+        with closing(_ordered_results(public.scenarios, run)) as results:
+            for case, paired in results:
+                for arm, rows in zip(P_ARMS, paired, strict=True):
+                    for step, decision in zip(range(9), rows, strict=True):
+                        slot = canonical_json(["P", config.edition, case.cluster, "scenario", arm, step])
+                        yield {"id": slot.decode().strip(), "decision": decision}
 
 
 def predictions(
@@ -378,16 +618,23 @@ def predictions(
     closes_at: datetime,
     *,
     directory: Path,
+    trace_reservation: AbstractContextManager[_TraceDirectory | None] | None = None,
 ) -> Iterator[dict]:
     public = PublicUsers.model_validate_json(raw)
     expected = [(u, n) for u in config.roster for n in NOISE]
     if public.edition != config.edition or [(c.cluster, c.noise) for c in public.conditions] != expected:
         raise ValueError("public_roster_mismatch")
-    for case in public.conditions:
-        for arm in ARMS:
-            rows = asyncio.run(execute(config, database, package, case, arm, directory, closes_at=closes_at))
-            for step, decision in zip(range(20, 88), rows, strict=True):
-                yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
+    with trace_reservation or _reserve_observer_trace_dir(package, "U") as trace:
+
+        async def run(unit: tuple[Condition, str]) -> list[object]:
+            case, arm = unit
+            return await execute(config, database, package, case, arm, directory, closes_at=closes_at, trace=trace)
+
+        units = ((case, arm) for case in public.conditions for arm in ARMS)
+        with closing(_ordered_results(units, run)) as results:
+            for (case, arm), rows in results:
+                for step, decision in zip(range(20, 88), rows, strict=True):
+                    yield {"id": slot_id(config.edition, case.cluster, case.noise, arm, step), "decision": decision}
 
 
 def load_config(
@@ -472,7 +719,7 @@ def main(argv: list[str] | None = None) -> int:
             enrollment.sealed_sha256,
         )
         if isinstance(config, PatternConfig):
-            tokenizer = config.verified_tokenizer(root)
+            tokenizer = config.verified_tokenizer(root) if isinstance(config.model, ModelPlan) else None
             token = os.environ["W5_PROVIDER_TOKEN"]
             if not token:
                 raise ValueError("provider_token_required")
@@ -485,7 +732,11 @@ def main(argv: list[str] | None = None) -> int:
                 closes_at=enrollment.closes_at,
                 tokenizer=tokenizer,
                 token=token,
-                tls=ssl.create_default_context(cafile=str(root / "postgres-ca.pem")),
+                tls=(
+                    ssl.create_default_context()
+                    if isinstance(config.model, ExternalModelPlan)
+                    else ssl.create_default_context(cafile=str(root / "postgres-ca.pem"))
+                ),
             )
         else:
             predict = partial(
@@ -499,13 +750,12 @@ def main(argv: list[str] | None = None) -> int:
         phase = "custody_connection"
         with psycopg.connect(**config.custody.connection(os.environ["W5_PUBLISHER_PASSWORD"], root)) as conn:
             phase = "workspace_reservation"
-            directory = reserve_directory(config, binding)
-            phase = "claim_or_publication"
-            digest = run_publisher(
-                conn,
-                binding,
-                partial(predict, directory=directory),
-            )
+            with _reserve_observer_trace_dir(binding.package_sha256, binding.suite) as trace:
+                directory = reserve_directory(config, binding)
+                phase = "claim_or_publication"
+                digest = run_publisher(
+                    conn, binding, partial(predict, directory=directory, trace_reservation=nullcontext(trace))
+                )
         print(json.dumps({"suite": binding.suite, "edition": binding.edition, "prediction_sha256": digest}))
     except Exception as exc:
         # Validation messages and database detail can contain the visible utterance.
@@ -517,6 +767,10 @@ def main(argv: list[str] | None = None) -> int:
             and exc.args
             and exc.args[0]
             in (
+                "invalid_observer_trace_directory",
+                "private_observer_trace_directory_required",
+                "non_empty_observer_trace_directory",
+                "observer_trace_write_failed",
                 "arm_budget_or_principal_violation",
                 "execution_window_expired",
                 "public_roster_mismatch",

@@ -68,6 +68,42 @@ def propose_facet(observations: Sequence[Observation], *, scope: str, slot: str)
     )
 
 
+def propose_durable_facet(
+    observations: Sequence[Observation | None], *, scope: str, slot: str
+) -> FacetProposal | None:
+    """Filter the last three chronological opportunities for a persistent categorical choice.
+
+    The three-observation window is the smallest that can distinguish A-B-A from
+    A-B-B with a strict grounded majority. In this version the latent choice persists
+    with probability .90, and an action matches it with probability .85. Alternatives
+    are equiprobable. These are fixed modeling assumptions, independent of the user.
+    A posterior below .90 abstains. This score never replaces the engine's bound.
+    """
+    if slot not in SLOTS:
+        raise ValueError("unsupported_facet_slot")
+    window = observations[-3:]
+    if any(item is not None and item.scope != scope for item in window):
+        raise ValueError("source_identity_or_scope_invalid")
+    grounded = [item for item in window if item is not None and item.slot == slot]
+    if len(grounded) != len(window) or len({item.source_id for item in grounded}) != len(window):
+        return None
+    candidate = propose_facet(grounded, scope=scope, slot=slot)
+    if candidate is None or grounded[-1].value is None:
+        return None
+    _, values = SLOTS[slot]
+    alternatives = len(values) - 1
+    posterior = dict.fromkeys(values, 1 / len(values))
+    for item in grounded:
+        weights = {}
+        for value, previous in posterior.items():
+            prior = 0.90 * previous + 0.10 * (1 - previous) / alternatives
+            likelihood = 1.0 if item.value is None else (0.85 if value == item.value else 0.15 / alternatives)
+            weights[value] = prior * likelihood
+        total = sum(weights.values())
+        posterior = {value: weight / total for value, weight in weights.items()}
+    return candidate if posterior[candidate.predicate.value] >= 0.90 else None
+
+
 class PublicEngine(Protocol):
     async def call(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> object: ...
 

@@ -74,6 +74,43 @@ def test_client_for_builds_the_client_the_protocol_implies() -> None:
     assert isinstance(anthropic, MessagesClient)
 
 
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+@pytest.mark.parametrize("identity", ["requested", "different", None])
+@pytest.mark.parametrize("truncated", [False, True])
+async def test_pinned_structured_completion_requires_identity_and_complete_output(
+    protocol, identity, truncated
+) -> None:
+    if protocol == "openai":
+        body = {
+            "choices": [{"message": {"content": '{"ok":true}'}, "finish_reason": "length" if truncated else "stop"}]
+        }
+        impl = ChatClient
+    else:
+        body = {
+            "content": [{"type": "text", "text": '{"ok":true}'}],
+            "stop_reason": "max_tokens" if truncated else "end_turn",
+        }
+        impl = MessagesClient
+    if identity is not None:
+        body["model"] = identity
+    client = impl(
+        "http://fixture",
+        "fixture",
+        "requested",
+        require_exact_model=True,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=body)),
+    )
+    try:
+        if identity != "requested" or truncated:
+            expected = "model_identity_unverified" if identity != "requested" else "model_output_truncated"
+            with pytest.raises(ModelError, match=f"^{expected}$"):
+                await client.complete_json([])
+        else:
+            assert await client.complete_json([]) == {"ok": True}
+    finally:
+        await client.aclose()
+
+
 def test_a_key_never_appears_in_a_repr() -> None:
     """A dataclass repr lands in tracebacks and logs; the key must not be in it."""
     secret = "sk-very-secret-value-0123456789"  # pragma: allowlist secret (a fixture string, not a credential)

@@ -93,11 +93,12 @@ class ArmAudit(Record):
     # Scheduled probes run on a public target even when the arm admits nothing.
     scenario_controls: tuple[Receipt, ...] = ()
     slots: tuple[SlotAudit, ...] = ()
+    freeform_admissions: tuple[Receipt, ...] = ()
     correction: tuple[Receipt, ...] = ()
 
 
 class ExecutionAudit(Record):
-    version: Literal[1]
+    version: Literal[1, 2]
     suite: Literal["P", "U"]
     edition: Name
     package_sha256: Digest
@@ -160,6 +161,7 @@ class ScenarioChecks:
 
 class Observations:
     def __init__(self, audit: ExecutionAudit):
+        self.version = audit.version
         self.arms = {(a.cluster, a.noise, a.arm): a for a in audit.arms}
         if len(self.arms) != len(audit.arms) or len({a.principal for a in audit.arms}) != len(audit.arms):
             raise ValueError("duplicate_observation_or_principal")
@@ -201,7 +203,23 @@ class Observations:
             for i, (p, status) in enumerate(zip(slots, score_slots(slots, ()), strict=True))
             if p is not None and status in ("verified_false", "duplicate")
         }
-        if arm.correction or sorted(s.slot for s in arm.slots) != sorted(qualified):
+        if self.version == 2 and arm.arm == "X-freeform":
+            if arm.correction or arm.slots:
+                raise ValueError("qualified_slot_evidence_mismatch")
+            if not arm.scenario_controls:
+                raise ValueError("missing_scenario_probe_evidence")
+            probes = self.controls(arm, arm.scenario_controls, arm.scenario_controls[0].target)
+            if sorted(r.cycle for r in arm.freeform_admissions) != sorted(qualified):
+                raise ValueError("qualified_slot_evidence_mismatch")
+            for r in arm.freeform_admissions:
+                p = qualified[r.cycle]
+                if (
+                    self.effect(arm, r, r.target, "freeform_admit", r.cycle) != "admitted"
+                    or r.target.predicate != p.predicate
+                ):
+                    raise ValueError("invalid_freeform_admission")
+            return ScenarioChecks(probes, {})
+        if arm.freeform_admissions or arm.correction or sorted(s.slot for s in arm.slots) != sorted(qualified):
             raise ValueError("qualified_slot_evidence_mismatch")
         if not arm.scenario_controls:
             raise ValueError("missing_scenario_probe_evidence")
@@ -226,7 +244,7 @@ class Observations:
         return ScenarioChecks(probes, by_slot)
 
     def correction(self, arm: ArmAudit) -> tuple[bool, tuple[bool, ...], bool]:
-        if arm.slots or arm.scenario_controls:
+        if arm.slots or arm.scenario_controls or arm.freeform_admissions:
             raise ValueError("unexpected_verification_receipts")
         if not arm.correction and arm.arm in ("X-static", "X-nomodel", "X-asserted-only"):
             return False, (False,) * 7, False

@@ -1,6 +1,8 @@
 """This file contains the LangGraph Agent/workflow and interactions with the LLM."""
 
 import asyncio
+import hashlib
+import json
 from typing import (
     AsyncGenerator,
     Optional,
@@ -13,6 +15,7 @@ from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
+    RemoveMessage,
     ToolMessage,
     convert_to_openai_messages,
 )
@@ -62,6 +65,51 @@ from app.utils import (
 )
 
 PostgresConnPool = AsyncConnectionPool[AsyncConnection[DictRow]]
+
+
+def _turn_input(state: StateSnapshot, messages: list[Message], relevant_memory: str) -> Command | dict | None:
+    incoming = dump_messages(messages)
+    submission = hashlib.sha256(json.dumps(incoming, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if state.interrupts:
+        return Command(resume=messages[-1].content, update={"submission_digest": submission})
+    turn = {
+        "messages": incoming,
+        "long_term_memory": relevant_memory or "No relevant memory found.",
+        "submission_digest": submission,
+    }
+    if not any(task.error for task in state.tasks):
+        return turn
+
+    history = state.values["messages"]
+    previous_digest = state.values.get("submission_digest")
+    if previous_digest == submission:
+        return None  # Resume the failed node with any completed tool results intact.
+    if previous_digest is None:
+        # Older checkpoints have only the transcript. Human answers appear as tool results.
+        end = len(history)
+        while end:
+            last = history[end - 1]
+            if isinstance(last, ToolMessage) and last.name == "ask_human":
+                if len(messages) == 1 and messages[0].role == "user" and messages[0].content == last.content:
+                    return None
+                break
+            if not (isinstance(last, ToolMessage) or (isinstance(last, AIMessage) and last.tool_calls)):
+                break
+            end -= 1
+        if end >= len(messages):
+            previous = convert_to_openai_messages(history[end - len(messages) : end])
+            if previous == incoming:
+                return None
+
+    if state.next == ("tool_call",):
+        # The new prompt supersedes the failed tool call. Retain any visible assistant text,
+        # but do not leave an unanswered tool request in the next provider conversation.
+        pending = history[-1]
+        replacement = (
+            AIMessage(content=pending.content, id=pending.id) if pending.content else RemoveMessage(id=pending.id)
+        )
+        turn["messages"].insert(0, replacement)
+    return turn
 
 
 class LangGraphAgent:
@@ -322,18 +370,7 @@ class LangGraphAgent:
                     memory_engine.search(user_id, messages[-1].content),
                 )
 
-                if state.next:
-                    logger.info("resuming_interrupted_graph", session_id=session_id, next_nodes=state.next)
-                    response = await graph.ainvoke(
-                        Command(resume=messages[-1].content),
-                        config=config,
-                    )
-                else:
-                    relevant_memory = relevant_memory or "No relevant memory found."
-                    response = await graph.ainvoke(
-                        input={"messages": dump_messages(messages), "long_term_memory": relevant_memory},
-                        config=config,
-                    )
+                response = await graph.ainvoke(_turn_input(state, messages, relevant_memory), config=config)
 
                 # Check if the graph was interrupted during this invocation
                 state = await graph.aget_state(config)
@@ -415,12 +452,7 @@ class LangGraphAgent:
                     memory_engine.search(user_id, messages[-1].content),
                 )
 
-                if state.next:
-                    logger.info("resuming_interrupted_graph_stream", session_id=session_id, next_nodes=state.next)
-                    graph_input = Command(resume=messages[-1].content)
-                else:
-                    relevant_memory = relevant_memory or "No relevant memory found."
-                    graph_input = {"messages": dump_messages(messages), "long_term_memory": relevant_memory}
+                graph_input = _turn_input(state, messages, relevant_memory)
 
                 async for token, _ in graph.astream(
                     graph_input,

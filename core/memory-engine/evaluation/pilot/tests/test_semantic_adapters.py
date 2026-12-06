@@ -86,6 +86,62 @@ def test_all_three_tasks_contribute_to_exposure_and_scheduled_denominators() -> 
     assert row.offered_category_counts == {"beverages": 19}
 
 
+@pytest.mark.parametrize(
+    ("changes", "revisions", "latency", "checkpoints"),
+    [
+        # +20 lands exactly on the final snapshot. The recovery crosses the warmup boundary.
+        ((19,), (22,), (3, 1, 0), ((0, 1, 0), (1, 1, 0), (1, 1, 0))),
+        # A single post-warmup interaction spans three decision slots.
+        ((20,), (21,), (1, 1, 0), ((1, 1, 0), (1, 1, 0), (0, 0, 1))),
+        # A revision at the adjacent change belongs to that change. Compare UM3 with current truth.
+        ((20, 21), (21,), (0, 1, 1), ((0, 2, 0), (0, 2, 0), (0, 0, 2))),
+        # Last visible change with no revision and no remaining interaction checkpoints.
+        ((39,), (), (0, 0, 1), ((0, 0, 1), (0, 0, 1), (0, 0, 1))),
+    ],
+)
+def test_complete_interaction_clock(changes, revisions, latency, checkpoints) -> None:
+    trace, gold = study()
+    slots = (*range(20), *range(20, 80, 3))
+
+    def snapshots(switches):
+        return tuple(
+            PreferenceSnapshot(
+                time_point=slot, preferences={"drink": ("water", "tea")[sum(s <= t for s in switches) % 2]}
+            )
+            for t, slot in enumerate(slots)
+        )
+
+    truth = GroundTruth(snapshots=snapshots(changes), change_points={"drink": tuple(slots[t] for t in changes)})
+    trace = trace.model_copy(update={"snapshots": snapshots(revisions)})
+    gold = gold.model_copy(update={"interaction_clock": "interaction_v2", "preferences": truth})
+    _, metrics = score_user_trace(trace, gold)
+    for result, expected in zip((metrics["UM2"], *metrics["UM3"].values()), (latency, *checkpoints), strict=True):
+        assert (result["numerator"], result["denominator"], result["missing"]) == expected
+
+
+def test_interaction_clock_refuses_change_at_a_recommendation_slot() -> None:
+    trace, gold = study()
+    snapshots = tuple(
+        PreferenceSnapshot(time_point=t, preferences={"drink": "water"}) for t in (*range(20), *range(20, 80, 3))
+    )
+    truth = GroundTruth(snapshots=snapshots, change_points={"drink": (21,)})
+    with pytest.raises(ValueError, match="invalid_interaction_change_points"):
+        score_user_trace(
+            trace.model_copy(update={"snapshots": snapshots}),
+            gold.model_copy(update={"interaction_clock": "interaction_v2", "preferences": truth}),
+        )
+
+
+def test_clock_version_controls_sparse_input_and_horizon() -> None:
+    trace, gold = study()
+    # Old sealed inputs omitted the version. Slot 79 (+5) was in the legacy horizon of 87.
+    legacy = Gold.model_validate_json(gold.model_dump_json(exclude={"interaction_clock"}))
+    _, metrics = score_user_trace(trace, legacy)
+    assert metrics["UM3"]["5"] == dict(numerator=1, denominator=1, missing=0, value=1)
+    with pytest.raises(ValueError, match="incomplete_interaction_clock"):
+        score_user_trace(trace, legacy.model_copy(update={"interaction_clock": "interaction_v2"}))
+
+
 def test_fallbacks_and_budget_must_be_frozen_and_chronological() -> None:
     trace, gold = study()
     late_personalization = trace.model_copy(

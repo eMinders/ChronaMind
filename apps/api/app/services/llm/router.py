@@ -21,6 +21,7 @@ from pydantic import SecretStr
 
 from app.core.config import settings
 from app.core.logging import logger
+from app.services.llm.stream_completion import check_chat_completion
 
 # Optional provider imports (graceful degradation if SDKs are not installed)
 try:
@@ -550,12 +551,14 @@ class DynamicLLMRouter:
                     kwargs.setdefault("timeout", kwargs.pop(alias))
         if "timeout" not in kwargs and "request_timeout" not in kwargs:
             kwargs["timeout"] = settings.LLM_REQUEST_TIMEOUT
-        return adapter.get_chat_model(
+        chat_model = adapter.get_chat_model(
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
             **kwargs,
         )
+        check_chat_completion(chat_model)
+        return chat_model
 
 
 # Singleton instance exported for use across the application

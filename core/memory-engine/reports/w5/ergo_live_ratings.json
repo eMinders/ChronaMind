@@ -1,0 +1,35 @@
+[
+  {
+    "arm": "extract-v4",
+    "stream": "feedback",
+    "turn": 2,
+    "handle": "aaefa3438ee5",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The spoken walkthrough applies to this review alone, so the empty extraction is correct."
+  },
+  {
+    "arm": "extract-v3",
+    "stream": "notifications",
+    "turn": 1,
+    "handle": "3ecbe68316ed",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The sole claim accurately records the speaker\u2019s standing preference for email for project notices."
+  },
+  {
+    "arm": "extract-v4",
+    "stream": "notifications",
+    "turn": 1,
+    "handle": "0adb83bec1ad",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The sole claim accurately records the speaker\u2019s standing preference for email for project notices."
+  }
+]

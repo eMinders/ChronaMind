@@ -13,6 +13,25 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, field_validator, mode
 
 from custom_memory_engine.security.audit_guard import content_free_details
 
+ALLOCATION_EXISTS = sql.SQL(
+    "SELECT EXISTS (SELECT 1 FROM {audit} WHERE user_id = %s "
+    "AND event_type = 'clock_allocated' AND details->>'transaction_id' = %s)"
+)
+
+PRIOR_CLOCKS = sql.SQL(
+    "SELECT pg_catalog.max(instant) FILTER (WHERE pg_catalog.isfinite(instant)), "
+    "COALESCE(pg_catalog.bool_or(instant = 'infinity'::timestamptz), false) "
+    "FROM ("
+    "SELECT event_at AS instant FROM {audit} "
+    "WHERE user_id = %s AND event_type = 'clock_allocated' "
+    "UNION ALL SELECT pg_catalog.lower(recorded_range) FROM {memory} "
+    "WHERE user_id = %s AND recorded_range IS NOT NULL "
+    "UNION ALL SELECT pg_catalog.upper(recorded_range) FROM {memory} "
+    "WHERE user_id = %s AND recorded_range IS NOT NULL "
+    "AND pg_catalog.isfinite(pg_catalog.upper(recorded_range))"
+    ") AS prior_clocks"
+)
+
 
 class ClockError(InvalidParameterValue):
     """Static validation code and SQLSTATE 22023, without private input values."""
@@ -119,10 +138,7 @@ async def allocate_clock(
             transaction_id = current[1]
 
             await cursor.execute(
-                sql.SQL(
-                    "SELECT EXISTS (SELECT 1 FROM {audit} WHERE user_id = %s "
-                    "AND event_type = 'clock_allocated' AND details->>'transaction_id' = %s)"
-                ).format(audit=sql.Identifier(schema_name, "audit_event")),
+                ALLOCATION_EXISTS.format(audit=sql.Identifier(schema_name, "audit_event")),
                 (user_id, transaction_id),
             )
             allocated = await cursor.fetchone()
@@ -135,19 +151,7 @@ async def allocate_clock(
             # lower/event bound cannot be advanced by a finite clock. Infinite
             # upper endpoints mean an open-ended belief, not a commit instant.
             await cursor.execute(
-                sql.SQL(
-                    "SELECT pg_catalog.max(instant) FILTER (WHERE pg_catalog.isfinite(instant)), "
-                    "COALESCE(pg_catalog.bool_or(instant = 'infinity'::timestamptz), false) "
-                    "FROM ("
-                    "SELECT event_at AS instant FROM {audit} "
-                    "WHERE user_id = %s AND event_type = 'clock_allocated' "
-                    "UNION ALL SELECT pg_catalog.lower(recorded_range) FROM {memory} "
-                    "WHERE user_id = %s AND recorded_range IS NOT NULL "
-                    "UNION ALL SELECT pg_catalog.upper(recorded_range) FROM {memory} "
-                    "WHERE user_id = %s AND recorded_range IS NOT NULL "
-                    "AND pg_catalog.isfinite(pg_catalog.upper(recorded_range))"
-                    ") AS prior_clocks"
-                ).format(
+                PRIOR_CLOCKS.format(
                     audit=sql.Identifier(schema_name, "audit_event"),
                     memory=sql.Identifier(schema_name, "memory_version"),
                 ),

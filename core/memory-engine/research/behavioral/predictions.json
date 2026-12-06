@@ -1,0 +1,232 @@
+{
+  "predictions": {
+    "u-public-v3": {
+      "stable": [
+        null,
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        "blue"
+      ],
+      "isolated-noise": [
+        null,
+        "blue",
+        null,
+        "blue",
+        "blue",
+        "blue",
+        "blue"
+      ],
+      "double-noise": [
+        null,
+        "blue",
+        null,
+        "amber",
+        null,
+        "blue",
+        "blue"
+      ],
+      "lasting-change": [
+        null,
+        "blue",
+        null,
+        "amber",
+        "amber",
+        "amber",
+        "amber"
+      ],
+      "late-change": [
+        null,
+        "green",
+        "green",
+        "green",
+        "green",
+        null,
+        "amber"
+      ],
+      "return": [
+        null,
+        null,
+        "green",
+        "green",
+        null,
+        "blue",
+        "blue"
+      ],
+      "missing": [
+        null,
+        "amber",
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "gap-at-change": [
+        null,
+        "green",
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "alternating": [
+        null,
+        null,
+        "blue",
+        "amber",
+        "blue",
+        "amber",
+        "blue"
+      ],
+      "ambiguous-blue": [
+        null,
+        "amber",
+        null,
+        null,
+        "blue",
+        "blue",
+        "blue"
+      ],
+      "ambiguous-green": [
+        null,
+        "amber",
+        null,
+        null,
+        "green",
+        "green",
+        "green"
+      ],
+      "terminal-change": [
+        null,
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        null
+      ]
+    },
+    "v3-fast-suffix-v1": {
+      "stable": [
+        null,
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        "blue"
+      ],
+      "isolated-noise": [
+        null,
+        "blue",
+        null,
+        null,
+        "blue",
+        "blue",
+        "blue"
+      ],
+      "double-noise": [
+        null,
+        "blue",
+        null,
+        "amber",
+        null,
+        "blue",
+        "blue"
+      ],
+      "lasting-change": [
+        null,
+        "blue",
+        null,
+        "amber",
+        "amber",
+        "amber",
+        "amber"
+      ],
+      "late-change": [
+        null,
+        "green",
+        "green",
+        "green",
+        "green",
+        null,
+        "amber"
+      ],
+      "return": [
+        null,
+        null,
+        "green",
+        "green",
+        null,
+        "blue",
+        "blue"
+      ],
+      "missing": [
+        null,
+        "amber",
+        null,
+        null,
+        "amber",
+        null,
+        null
+      ],
+      "gap-at-change": [
+        null,
+        "green",
+        null,
+        null,
+        null,
+        "amber",
+        null
+      ],
+      "alternating": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "ambiguous-blue": [
+        null,
+        "amber",
+        null,
+        null,
+        null,
+        "blue",
+        "blue"
+      ],
+      "ambiguous-green": [
+        null,
+        "amber",
+        null,
+        null,
+        "green",
+        "green",
+        "green"
+      ],
+      "terminal-change": [
+        null,
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        "blue",
+        null
+      ]
+    }
+  },
+  "public_calls": {
+    "register_method": 1,
+    "ingest_episode": 168,
+    "get": 393,
+    "infer": 93,
+    "query": 93
+  },
+  "rejections": {}
+}

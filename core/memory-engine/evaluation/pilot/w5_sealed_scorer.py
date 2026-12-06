@@ -30,7 +30,9 @@ class ScenarioLabel(Record):
     cluster: str
     register_id: str = Field(alias="register")
     noise: str
-    gold: tuple[Predicate, ...]
+    # This generator plants exactly one predicate per scenario. An empty gold set would let a scenario
+    # be scored as "no admissions to judge" instead of as a miss, so the shape is required.
+    gold: tuple[Predicate, ...] = Field(min_length=1)
 
 
 class EnrolledLabels(Record):

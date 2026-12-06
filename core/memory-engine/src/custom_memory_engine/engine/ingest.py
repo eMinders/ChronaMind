@@ -94,6 +94,53 @@ class AppliedCandidate:
     existing_version_id: str | None = None
 
 
+async def _alias_target_available(
+    connection: AsyncConnection,
+    candidate: CandidateVersionInput,
+    version_id: str,
+    event_time: datetime,
+    belief_time: datetime,
+    schema_name: str,
+    required_slot: str | None,
+) -> bool:
+    """Recheck and lock the judged belief while the writer owns the tenant clock."""
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT old.id FROM {mv} old WHERE old.id = %s AND old.user_id = %s AND old.scope_path = %s "
+                "AND old.subject_key = 'self' AND old.kind = 'claim' AND old.predicate_key = 'statement' "
+                "AND old.single_valued AND old.cardinality_hint = 'single' "
+                "AND old.semantic_slot = COALESCE(%s::text, old.semantic_slot) "
+                "AND old.um_facet = 'preference' AND old.assertion_mode = 'asserted' AND old.lifecycle = 'asserted' "
+                "AND old.status = 'active' AND upper_inf(old.recorded_range) AND old.recorded_range @> %s "
+                "AND old.event_range @> %s AND lower(old.event_range) <= %s "
+                "AND EXISTS (SELECT 1 FROM {ev} e JOIN {turn} t ON t.id = e.turn_id AND t.user_id = e.user_id "
+                "WHERE e.version_id = old.id AND e.source_type = 'turn' AND t.role = 'user') "
+                "AND NOT EXISTS (SELECT 1 FROM {mv} dst WHERE dst.user_id = old.user_id AND dst.id <> old.id "
+                "AND dst.scope_path = old.scope_path AND dst.subject_key = old.subject_key AND dst.single_valued "
+                "AND COALESCE(dst.semantic_slot, dst.predicate_key) = %s AND dst.status IN ('active', 'archived') "
+                "AND upper_inf(dst.recorded_range) AND dst.event_range && tstzrange(%s, %s, '[)')) FOR UPDATE OF old"
+            ).format(
+                mv=sql.Identifier(schema_name, "memory_version"),
+                ev=sql.Identifier(schema_name, "memory_evidence"),
+                turn=sql.Identifier(schema_name, "turn"),
+            ),
+            (
+                version_id,
+                candidate.user_id,
+                candidate.scope_path,
+                required_slot,
+                belief_time,
+                event_time,
+                candidate.valid_from,
+                candidate.semantic_slot,
+                candidate.valid_from,
+                candidate.valid_until,
+            ),
+        )
+        return await cursor.fetchone() is not None
+
+
 async def _verify_context(connection: AsyncConnection, user_id: str) -> None:
     if not isinstance(user_id, str) or not user_id.strip():
         raise IngestError("ingest_user_id_required")
@@ -184,6 +231,9 @@ async def apply_candidate(
     decided_by: str = "validation-gate",
     embedding: Sequence[float] | None = None,
     embedding_model: str | None = None,
+    adjudicated_alias: tuple[Literal["update", "correction", "duplicate"], str, datetime] | None = None,
+    contextual_initial: bool = False,
+    contextual_target: bool = False,
 ) -> AppliedCandidate:
     """Gate one extracted candidate and apply the verdict transactionally.
 
@@ -212,13 +262,29 @@ async def apply_candidate(
 
     relation: ConflictRelation | None = None
     existing_version_id: str | None = None
-    if "conflict" in gate_enabled and candidate.single_valued:
+    if adjudicated_alias is not None:
+        relation, existing_version_id, uttered_at = adjudicated_alias
+        if not await _alias_target_available(
+            connection,
+            candidate,
+            existing_version_id,
+            uttered_at,
+            tick.instant,
+            schema_name,
+            candidate.semantic_slot if contextual_target else None,
+        ):
+            relation, existing_version_id = "uncertain", None
+    elif contextual_initial:
+        # The contextual writer checked the full destination range under this tenant clock.
+        relation = "unrelated"
+    elif "conflict" in gate_enabled and candidate.single_valued:
         found, existing_version_id = await existing_relation(
             connection,
             user_id=candidate.user_id,
             subject_key=candidate.subject_key,
             predicate_key=candidate.predicate_key,
             candidate_content=candidate.content,
+            scope_path=candidate.scope_path,
             semantic_slot=candidate.semantic_slot,
             valid_from=candidate.valid_from,
             schema_name=schema_name,
@@ -290,6 +356,7 @@ async def apply_candidate(
                 subject_key=target.subject_key,
                 predicate_key=target.predicate_key,
                 candidate_content=target.content,
+                scope_path=target.scope_path,
                 semantic_slot=target.semantic_slot,
                 schema_name=schema_name,
             )
@@ -301,7 +368,14 @@ async def apply_candidate(
                 clock_tick=tick,
                 ablation=ablation,
                 allow_a2b=allow_a2b,
+                alias_version_id=existing_version_id if adjudicated_alias is not None else None,
+                existing_scope=target.scope_path,
+                decided_by=decided_by,
             )
+            if outcome.held_in_conflict_pending:
+                # R2 already persisted the hold and its evidence. A second verdict would contradict the audit.
+                held = GateDecision("hold", "valid_from_precedes_active", decision.checked, "conflict_pending")
+                return AppliedCandidate(held, supersession=outcome, existing_version_id=recorded_existing)
             await store_embedding(target.version_id)
             await _record(connection, schema_name, target, decision, recorded_existing, decided_by)
             logger.info(

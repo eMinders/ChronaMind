@@ -1,0 +1,162 @@
+[
+  {
+    "arm": "extract-v5",
+    "case": "shipping",
+    "handle": "d2ed217bd297",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The speaker designates a parcel locker for regular book deliveries starting today."
+  },
+  {
+    "arm": "extract-v5",
+    "case": "reservations",
+    "handle": "04a6d049cc7f",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "No claim is accepted, correctly preserving the hypothetical and unresolved reservation preference."
+  },
+  {
+    "arm": "extract-v5",
+    "case": "itinerary",
+    "handle": "916a170a7132",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "Correctly captures paper itineraries for train travel as an effective-now standing preference."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "clinic",
+    "handle": "249ea68131fb",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "No claim is accepted, correctly excluding the one-appointment mobile instruction and preserving the unchanged default."
+  },
+  {
+    "arm": "extract-v5",
+    "case": "lessons",
+    "handle": "8d8e57a078bf",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "No claim is accepted, correctly excluding the one-course handwritten-notes exception."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "editing",
+    "handle": "c1943f423b54",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "Correctly captures the ongoing plain-text preference for article drafts, including its post-project scope."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "receipts",
+    "handle": "1d8baf7e5136",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "Correctly captures email receipts for work expenses only and preserves the personal-purchase boundary."
+  },
+  {
+    "arm": "extract-v5",
+    "case": "editing",
+    "handle": "f67b8813b98a",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "Correctly captures the ongoing plain-text preference for article drafts, including its post-project scope."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "meetings",
+    "handle": "4b394ec12eee",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "No claim is accepted, correctly preserving the future plan and current uncertainty."
+  },
+  {
+    "arm": "extract-v5",
+    "case": "receipts",
+    "handle": "823f93db7826",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "Correctly captures email receipts for work expenses only and preserves the personal-purchase boundary."
+  },
+  {
+    "arm": "extract-v5",
+    "case": "clinic",
+    "handle": "7957722b7843",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "No claim is accepted, correctly excluding the one-appointment mobile instruction and preserving the unchanged default."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "itinerary",
+    "handle": "2f4ee9f2ede1",
+    "correct": false,
+    "missed": true,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The required current paper preference for train itineraries is omitted."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "reservations",
+    "handle": "87eba1634503",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "No claim is accepted, correctly preserving the hypothetical and unresolved reservation preference."
+  },
+  {
+    "arm": "extract-v5",
+    "case": "meetings",
+    "handle": "60fcf2fbdb35",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The planned goal places the video switch after next month's move and leaves the current format open."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "shipping",
+    "handle": "df380de74e81",
+    "correct": false,
+    "missed": true,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The required current parcel-locker preference for books is omitted."
+  },
+  {
+    "arm": "extract-v4",
+    "case": "lessons",
+    "handle": "c4338345078c",
+    "correct": true,
+    "missed": false,
+    "false_promotion": false,
+    "unsupported": false,
+    "reason": "The dated event limits handwritten notes to tonight's lesson."
+  }
+]

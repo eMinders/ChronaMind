@@ -126,3 +126,29 @@ def test_a_blockquoted_correction_skips_its_quoted_name() -> None:
     problems, checked = check_evidence.check_text(record, "record.md", KNOWN)
     assert problems == []
     assert checked == 1  # the quoted name is excused and so is not counted as checked
+
+
+def test_a_compressed_evidence_archive_is_checked(tmp_path) -> None:
+    """A record that cites an archive is citing it for a reader to open, so a missing one is a missing citation."""
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "present.json.gz").write_bytes(b"\x1f\x8b")
+    record = tmp_path / "record.md"
+    record.write_text("evidence", encoding="utf-8")
+    problems, checked = check_evidence.check_text(
+        "Evidence: `reports/present.json.gz` and `reports/absent.json.gz`.", str(record), set()
+    )
+    assert checked == 2
+    assert [p.reference for p in problems] == ["reports/absent.json.gz"]
+
+
+def test_a_relative_citation_resolves_against_the_record_that_makes_it(tmp_path, monkeypatch) -> None:
+    """On GitHub a record cites `../X.md`; from the engine root the same file is `X.md`. Both are correct."""
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "record.md").write_text("cites `../target.md`", encoding="utf-8")
+    (tmp_path / "target.md").write_text("target", encoding="utf-8")
+    monkeypatch.setattr(check_evidence, "PATH_ROOTS", (tmp_path / "engine-root",))
+    problems, checked = check_evidence.check_text(
+        "cites `../target.md`", str(tmp_path / "reports" / "record.md"), set()
+    )
+    assert checked == 1
+    assert problems == []

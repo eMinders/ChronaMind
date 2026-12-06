@@ -193,6 +193,13 @@ class Settings:
         # it, so an unrecognized value can never switch on the risky direction.
         self.MEMORY_SLOT_CLASSIFIER = os.getenv("MEMORY_SLOT_CLASSIFIER", "llm").strip().lower()
         self.MEMORY_SLOT_CLASSIFIER_MODEL = os.getenv("MEMORY_SLOT_CLASSIFIER_MODEL", "").strip()
+        # Opt-in only: route the classifier's temporal result through the engine's public assertion gate.
+        self.MEMORY_SLOT_TEMPORAL_ROUTING = os.getenv("MEMORY_SLOT_TEMPORAL_ROUTING", "off").strip().lower() == "on"
+        # Opt-in only: the same structured classifier may capture explicit speaker-wide feedback and caption defaults.
+        self.MEMORY_SLOT_PREFERENCE_CAPTURE = (
+            os.getenv("MEMORY_SLOT_PREFERENCE_CAPTURE", "off").strip().lower() == "on"
+        )
+        self.MEMORY_SLOT_PREFERENCE_PROFILE = os.getenv("MEMORY_SLOT_PREFERENCE_PROFILE", "literal-v1").strip().lower()
         self.LONG_TERM_MEMORY_COLLECTION_NAME = os.getenv("LONG_TERM_MEMORY_COLLECTION_NAME", "longterm_memory")
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")

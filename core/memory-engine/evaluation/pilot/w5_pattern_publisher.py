@@ -236,16 +236,28 @@ class Proposals:
         self.model = model
         self.group_limit = group_limit
         self.calls: list[tuple[tuple[str, ...], Predicate | None]] = []
+        # The engine discards an attempt on any provider failure and reports only "abstained", which
+        # cannot tell a spent provider budget from an answer the edition cannot use. Keeping the last
+        # cause here lets the cell record which one it was, without the engine logging source content.
+        self.failure: str | None = None
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
         if len(self.calls) >= self.group_limit:
             raise ValueError("proposal_slot_overflow")
-        p = await self.model.propose(passages)
+        try:
+            p = await self.model.propose(passages)
+        except Exception as error:
+            self.failure = f"propose:{type(error).__name__}:{error}"[:120]
+            raise
         self.calls.append((passages, p))
         return p
 
     async def score(self, predicate: Predicate, passage: str) -> Score:
-        return await self.model.score(predicate, passage)
+        try:
+            return await self.model.score(predicate, passage)
+        except Exception as error:
+            self.failure = f"score:{type(error).__name__}:{error}"[:120]
+            raise
 
 
 async def discover(
@@ -271,7 +283,10 @@ async def discover(
         provider=proposals,
     )
     if generated.abstained:
-        raise ValueError("incomplete_primary_generation")
+        # The engine keeps the check that discarded the attempt; the provider wrapper keeps the call
+        # that failed inside it. Neither carries source content, and together they classify the loss.
+        cause = proposals.failure or generated.reason or "unattributed"
+        raise ValueError(f"incomplete_primary_generation:{cause}")
     eligible = tuple(c.predicate for c in generated.candidates)
     groups = dict.fromkeys(g.artifact_ids for g in generated.recall)
     left = []
@@ -512,12 +527,19 @@ async def trial_rows(
                 operation="observed_verification",
                 slot=slot,
                 artifact=target,
+                predicate=dict(condition=p.context, outcome=p.outcome, scope="scenario"),
                 accepted=accepted,
+                holm_passed=bool(accepted and normal.lifetime and normal.dependence),
                 confidence_lower=decision["confidence_lower"],
                 coverage=decision["coverage"],
                 history=normal.history,
                 completed_blocks=normal.blocks[0],
                 failed_blocks=normal.blocks[1],
+                discovery_ids=support,
+                held_out_ids=[ids[e.key] for e in case.observed.held],
+                negative_control_ids=[ids[e.key] for e in case.observed.controls],
+                discovery_end=int(case.support[-1].time.timestamp()),
+                held_out_start=int(case.observed.timeline()[0].time.timestamp()),
             )
         )
         if slot < 4:
@@ -562,9 +584,11 @@ async def trial_rows(
                 operation="control_results",
                 slot=slot,
                 target=target,
+                predicate=dict(condition=p.context, outcome=p.outcome, scope="scenario"),
                 challenge_ids=[ids[e.key] for e in case.alternate.challenges()],
                 challenge_results=challenges,
                 alternate_verified=flipped,
+                flip_passed=accepted and not flipped and any(challenges),
                 retired=retired,
                 majority=normal.majority,
                 permutation=normal.permutation,
@@ -601,6 +625,61 @@ async def arm_rows(
     if len(scenario_checks) != 1:
         raise ValueError("incomplete_scenario_probe")
     flags = [all(values) for values in zip(*scenario_checks, *admissions, strict=True)]
+    rows.extend(flags[:4])
+    rows.append(
+        dict(
+            zip(
+                (
+                    "recovery_or_retirement",
+                    "base_rate_null_passed",
+                    "block_permuted_null_passed",
+                    "negative_control_passed",
+                    "lifetime_passed",
+                    "dependence_passed",
+                ),
+                flags[4:],
+                strict=True,
+            )
+        )
+    )
+    return rows
+
+
+async def freeform_arm_rows(
+    run: ArmRuntime,
+    case: Scenario,
+    slots: Sequence[ProposalSlot],
+    method: Method,
+    probe_predicate: Predicate,
+    audit: AuditWriter,
+) -> list[object]:
+    """Emit C-015 unverified free-form proposals while still running the scheduled scenario probe."""
+    if len(slots) > 4:
+        raise ValueError("proposal_slot_overflow")
+    rows: list[object] = [None] * 4
+    for slot, (p, _eligible) in enumerate(slots):
+        if p is None:
+            continue
+        predicate = dict(condition=p.context, outcome=p.outcome, scope="scenario")
+        rows[slot] = dict(
+            predicate=predicate,
+            tier="verified",
+            confidence_lower=1.0,
+            coverage=1.0,
+        )
+        audit(
+            dict(
+                operation="freeform_admit",
+                slot=slot,
+                artifact=f"freeform-{run.user.principal}-slot-{slot}",
+                predicate=predicate,
+                effect="admitted",
+            )
+        )
+    _, scenario_checks = await trial_rows(run, case.probe, [(probe_predicate, True)], method, probe=True, audit=audit)
+    if len(scenario_checks) != 1:
+        raise ValueError("incomplete_scenario_probe")
+    flags = list(scenario_checks[0])
     rows.extend(flags[:4])
     rows.append(
         dict(

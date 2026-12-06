@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -18,16 +19,20 @@ from custom_memory_engine.engine.ingest import TurnInput
 from custom_memory_engine.queue.contracts import Job
 from custom_memory_engine.security.scoping import tenant_scope
 from custom_memory_engine.semantic import judgements
+from custom_memory_engine.semantic.contextual import load_current_preference_offers
 from custom_memory_engine.semantic.contracts import (
+    MAX_COOLDOWN_SECONDS,
+    RETRYABLE_STATUS,
     Embedder,
     ExtractionRequest,
     ExtractionResult,
     RelationAdjudicator,
+    RetryableModelFailure,
     StructuredExtractor,
 )
 from custom_memory_engine.semantic.entities import EntityAdjudicator
 from custom_memory_engine.semantic.ingestor import apply_extraction
-from custom_memory_engine.semantic.slow_lane import claim_one, complete_one, recover_stale
+from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, complete_one, recover_stale
 
 logger = structlog.get_logger(__name__)
 
@@ -49,6 +54,8 @@ class WorkerSettings:
     entity_adjudicator: EntityAdjudicator | None = None
     #: Seconds between polls when nothing is due. Also the recovery cadence: an idle cycle returns expired leases.
     idle_poll: float = 5.0
+    include_current_self_preferences: bool = False
+    contextual_preference_extraction: bool = False
 
 
 class _Rollback(Exception):  # noqa: N818 - a control-flow signal, not an error
@@ -139,6 +146,39 @@ async def _fail(
     return f"{result.status}:{job.id}"
 
 
+def _model_failure(code: int | str) -> JobFailure:
+    """Only known diagnostic codes can reach queue logs, even for an injected extractor."""
+    if isinstance(code, str) and (match := re.fullmatch(r"model_http_([45][0-9]{2})", code)):
+        return JobFailure(code, terminal=int(match[1]) not in RETRYABLE_STATUS)
+    if code == "model_identity_unverified":
+        return JobFailure("model_identity_unverified", terminal=True)
+    if code in (
+        "model_output_not_json",
+        "model_output_not_an_object",
+        "model_output_missing_claims",
+        "model_output_truncated",
+    ):
+        return JobFailure(str(code))
+    return JobFailure("extraction_model_error")
+
+
+async def _episode_scope(connection: AsyncConnection, turn: TurnInput, schema: str) -> str:
+    """Extraction jobs name a turn. Its fast-lane episode identifies the scope where claims belong."""
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT DISTINCT m.scope_path FROM {mv} m JOIN {ev} e "
+                "ON e.user_id=m.user_id AND e.version_id=m.id WHERE m.user_id=%s AND e.turn_id=%s "
+                "AND m.kind='episode' AND e.source_type='turn' LIMIT 2"
+            ).format(mv=sql.Identifier(schema, "memory_version"), ev=sql.Identifier(schema, "memory_evidence")),
+            (turn.user_id, turn.turn_id),
+        )
+        scopes = await cursor.fetchall()
+    if len(scopes) > 1:
+        raise JobFailure("ambiguous_episode_scope", terminal=True)
+    return str(scopes[0][0]) if scopes else f"/u/{turn.user_id}/"
+
+
 async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings) -> str:
     """``semantic_extraction``: read the turn, call every model with no transaction open, then write."""
     if job.turn_id is None:
@@ -146,9 +186,29 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
     scope = f"/u/{user_id}/"
     try:
         turn, epoch = await _load_turn(connection, settings, user_id, job.turn_id)
+        offers = ()
+        if settings.contextual_preference_extraction and turn.role == "user":
+            async with tenant_scope(connection, user_id, role=settings.role):
+                await require_current_deletion_epoch(connection, user_id, epoch, schema_name=settings.schema)
+                scope = await _episode_scope(connection, turn, settings.schema)
+                offers = await load_current_preference_offers(
+                    connection,
+                    user_id=user_id,
+                    scope_path=scope,
+                    event_at=turn.occurred_at,
+                    schema_name=settings.schema,
+                )
         extraction: ExtractionResult = await settings.extractor.extract(
-            ExtractionRequest(text=turn.content, occurred_at=turn.occurred_at.isoformat(), scope_path=scope)
+            ExtractionRequest(
+                text=turn.content,
+                occurred_at=turn.occurred_at.isoformat(),
+                scope_path=scope,
+                preference_offers=offers,
+            )
         )
+
+        if "model_error" in extraction.diagnostics:
+            raise _model_failure(extraction.diagnostics["model_error"])
 
         async def dry_run(
             embedder: Embedder | None, relations: RelationAdjudicator | None, entities: EntityAdjudicator | None
@@ -166,6 +226,9 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
                         adjudicator=relations,
                         entity_adjudicator=entities,
                         schema_name=settings.schema,
+                        include_current_self_preferences=settings.include_current_self_preferences,
+                        preference_offers=offers,
+                        contextual_preference_extraction=settings.contextual_preference_extraction,
                     )
                     raise _Rollback
             except _Rollback:
@@ -178,6 +241,13 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             adjudicator=settings.adjudicator,
             entity_adjudicator=settings.entity_adjudicator,
         )
+    except RetryableModelFailure as error:
+        failure = JobFailure(
+            error.code,
+            retry_after_seconds=error.retry_after_seconds,
+            terminal=error.retry_after_seconds > MAX_COOLDOWN_SECONDS,
+        )
+        return await _fail(connection, user_id, job, settings, failure)
     except Exception as error:  # noqa: BLE001 - a failed job is data, recorded with backoff
         return await _fail(connection, user_id, job, settings, error)
 
@@ -199,6 +269,9 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             entity_adjudicator=sheet.replay_entities() if settings.entity_adjudicator is not None else None,
             schema_name=settings.schema,
             clock_tick=tick,
+            include_current_self_preferences=settings.include_current_self_preferences,
+            preference_offers=offers,
+            contextual_preference_extraction=settings.contextual_preference_extraction,
         )
 
     result = await complete_one(connection, user_id, job, write, schema_name=settings.schema, role=settings.role)
@@ -285,8 +358,8 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
     The adapters are constructed here, from ``integrations``, so the loop above stays provider-free; this is the same
     split ``host.service.settings_from_environment`` makes.
     """
-    from custom_memory_engine.integrations.onnx_embedder import OnnxEmbedder
-    from custom_memory_engine.integrations.onnx_embedder import assets_from_environment as embedding_assets
+    from custom_memory_engine.api.entry import EntryError
+    from custom_memory_engine.host.service import embedder_from_environment
     from custom_memory_engine.integrations.openai_compatible import (
         OpenAiCompatibleAdjudicator,
         OpenAiCompatibleEntityAdjudicator,
@@ -312,19 +385,42 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
     entity_model = environment.get("CME_ENTITY_ADJUDICATOR_MODEL", "").strip() or adjudicator_model
 
     def client(model: str) -> object:
-        return client_for(base_url=base_url, api_key=api_key, model=model, protocol=protocol)
+        return client_for(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            protocol=protocol,
+            require_exact_model=environment.get("CME_LLM_REQUIRE_EXACT_MODEL", "0") == "1",
+        )
 
-    assets = embedding_assets(dict(environment))
+    try:
+        embedder = embedder_from_environment(environment)
+    except EntryError as error:
+        raise ValueError(error.detail or error.code) from None
     adjudicating = environment.get("CME_ADJUDICATE", "1").strip() not in {"0", "false", "no"}
+    preference_recall = environment.get("CME_SELF_PREFERENCE_RECALL", "0").strip().lower() in {"1", "true", "yes"}
+    contextual_preferences = environment.get("CME_CONTEXTUAL_PREFERENCE_EXTRACTION", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    prompt_version = environment.get("CME_EXTRACTOR_PROMPT_VERSION", "extract-v3")
+    if contextual_preferences:
+        prompt_version = "extract-v6-contextual-preference"
     return WorkerSettings(
         role=required("CME_RUNTIME_ROLE"),
         users=users,
         schema=environment.get("CME_SCHEMA", "cme_engine"),
-        extractor=OpenAiCompatibleExtractor(client(extractor_model)),  # type: ignore[arg-type]
-        embedder=OnnxEmbedder(assets) if assets is not None else None,
+        extractor=OpenAiCompatibleExtractor(
+            client(extractor_model),  # type: ignore[arg-type]
+            prompt_version=prompt_version,
+        ),
+        embedder=embedder,
         adjudicator=OpenAiCompatibleAdjudicator(client(adjudicator_model)) if adjudicating else None,  # type: ignore[arg-type]
         entity_adjudicator=(
             OpenAiCompatibleEntityAdjudicator(client(entity_model)) if adjudicating else None  # type: ignore[arg-type]
         ),
+        include_current_self_preferences=preference_recall and adjudicating,
+        contextual_preference_extraction=prompt_version == "extract-v6-contextual-preference",
         idle_poll=float(environment.get("CME_WORKER_IDLE_POLL", "5")),
     )

@@ -1,0 +1,23 @@
+{
+  "catalog_embedding_identifier_count": 0,
+  "catalog_http": 200,
+  "catalog_lists_requested_model": true,
+  "catalog_pricing": {
+    "completion": "0.0000003",
+    "prompt": "0.00000006"
+  },
+  "catalog_size": 24,
+  "elapsed_ms": 161.61,
+  "eligible_enrollment": false,
+  "embedding_http": 404,
+  "finite_vector_dimensions": null,
+  "independent_statement_provided": false,
+  "observed_utc": "2026-12-04T14:29:03.224192+00:00",
+  "post_count": 1,
+  "protocol": "a82de1d",
+  "receipt_sha256": "f8284012014728595d6a5e08dce3722c1ddfc020781c0abe27db5d7520ea15d5",
+  "requested_model": "gpt-6-luna",
+  "returned_model": null,
+  "returned_model_sha256": null,
+  "usage": {}
+}
