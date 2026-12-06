@@ -6,6 +6,21 @@ The [research specialist](../../../../.claude/agents/chronamind-research.md) mai
 
 The [confirmatory v3 record](confirmatory_v3.md) reports what a repeat of both suites on real providers actually established, and what it did not. Suite U passed its 11-condition G5b conjunction again on a fresh 24-user cohort with a change schedule drawing four of 39 transitions per user, committed over 34,272 rows before the sealed read, with no failed cell and no external provider call. Suite P produced no verdict: its 384-scenario edition needed 19 physical requests and 153 seconds per scenario against a 10 requests/minute key, so 7,296 requests inside an 11.24 hour pacing floor and a 16.32 hour measured wall time exceeded the runner's own 10 hour window, which admits 235 scenarios. A four-credential replacement rotates one spacing clock per key: its first attempt, v4, stopped after three of nineteen cells failed when a 429 rotated across all four credentials, because `Retry-After` shortened the backoff and the run sat at 97% of each key's allowance. The v5 edition puts a floor under the backoff and paces at 60% of the measured ceiling. That edition reached 188 of 384 scenarios before Gemini's free-tier limit of 1,000 embedding requests per day was exhausted, and it resumes when the quota resets. G5 stays unproven until an edition commits, scores and clears the conjunction, including zero false admissions. The same record closes A-014 and documents real Gemini Embedding 2 retrieval at the engine's own `halfvec(1024)` width.
 
+## Confirmatory edition v8 — G5 met
+
+The [v8 record](confirmatory_v8.md) reports the edition that decides G5: 384 scenarios published from one
+revision (`a272ee6`), a commitment over 6,912 prediction rows and 768 bound traces taken before the
+sealed read, and **all twelve conjunctive conditions true** (`undefined = []`, `adverse = []`).
+`paired_precision +0.5235` (95% CI `[0.5018, 0.5447]`, 328+/0−/41 ties, F3 Holm `S9 = 5.0e-5`) and
+`candidate_far 0/384` with ratio upper `0.048667 <= 0.05`. The FAR margin is thin by construction: one
+false admission gives `0.070775` and fails, which is why the cohort is sized at 384 rather than 353.
+
+The [v7 record](confirmatory_v7.md) is kept because it is the edition that scored **adverse** and because
+it names the defect that caused it: 14 scenarios were flagged as false admissions and every one admitted
+the gold relation with a capital letter. The classifier compared raw strings, so it measured sentence
+case. The comparison now folds case, whitespace and a trailing full stop only; because that fix was
+motivated by seeing v7's result, it is judged by a fresh prospective edition and v7 stands as adverse.
+
 ## Confirmatory edition v6
 
 The [v6 record](confirmatory_v6.md) reports a clean Suite P edition published from one frozen revision
