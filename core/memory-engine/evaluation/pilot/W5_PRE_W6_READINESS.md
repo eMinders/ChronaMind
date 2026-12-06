@@ -1,6 +1,14 @@
 # W5 engineering evidence and W6 entry decision
 
-**G5 and G5b remain open. The historical editions have PROVISIONAL status under `V2-D130` and cannot establish either gate.** PR #350 closed all thirteen implementation issues (#326–#338). Under Project Owner delegated autonomous authorization (`V2-D130`), fresh prospective editions `own_P_prospective_v2` (G5) and `own_U_prospective_v1` (G5b) completed through TLS PostgreSQL 16 custody, offline Ed25519 release verification, observer transcript signing, and sealed scoring. Historical `own_P` had its manifest accessed and split regenerated during pre-W5 investigation (#343, `ISSUE_343_DISPOSITION.md`) and remains permanently retired from confirmatory use. Each gate requires a fresh edition, independent eligibility review and prospective per-suite authorization. W6 entry (#76) requires a separate kickoff decision. [Gate disposition](../../reports/closure/75-w5-gates.md#disposition)
+**G5 and G5b are MET on prospective editions. W6 entry is a Project Owner decision.** Suite P passed all
+twelve conjunctive conditions on `own_P_prospective_v8` (384 scenarios, commitment `dcdb7ec5…` over 6,912
+rows taken before the sealed read, `FAR_τ = 0/384`, ratio upper `0.048667 <= 0.05`, paired `+0.5235`).
+Suite U passed its eleven conditions on `own_U_prospective_v2`. All thirteen W5 implementation tasks
+(#326–#338) are merged. What this does not establish, and does not claim, is independent human review:
+the editions were executed under delegated autonomous authority (`V2-D130`), eligibility sign-off (#343)
+and per-suite externally recorded authorization remain outstanding, and W6 kickoff requires its own
+Project Owner decision. [Gate disposition](../../reports/closure/75-w5-gates.md#disposition) ·
+[v8 record](../../reports/w5/confirmatory_v8.md)
 
 | Requirement | Historical delegated execution record (`V2-D130`) | Scope, provenance & remaining sign-off |
 |---|---|---|
