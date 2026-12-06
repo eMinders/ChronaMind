@@ -3987,7 +3987,17 @@ a rejected package with a true record.
 
 ### V2-D138 — W6 readiness recorded; the kickoff decision stays with the owner (#75)
 
-**Decision.** The project is **ready** to start W6: no W5 measurement or documentation blocker remains. Both W5 measurement gates are met on prospective editions at single revisions, with
+**Decision.** The project is **ready** to start W6 **on measurement**, and the two protocol deviations below are
+accepted as recorded limitations rather than resolved. "Ready" means no further W5 *measurement* work is outstanding;
+it does not mean every W5 requirement was met. Concretely, W5 closes with: gate G-TS never satisfied for either deciding
+edition and not retrofittable (`V2-D136`); U v2's required pre-commitment bytes absent (`V2-D134` retention defect);
+an unsigned observer audit; and eligibility by owner amendment rather than independent sign-off (`V2-D135`). Those are
+blockers to a *released confirmatory verdict*, not to W6 beginning on the measurement it needs.
+
+**What W6 must therefore not do.** (1) Treat W5's result as independently released or independently custodied. (2) If
+W6's own design depends on gate G-TS or on independent custody, run that gate **before** its own confirmatory
+measurement rather than inheriting the gap — a gate cannot be satisfied retrospectively, as this closure establishes at
+cost. (3) Cite G5b without the preservation defect attached. Both W5 measurement gates are met on prospective editions at single revisions, with
 commitments written before the sealed reads, verdicts re-derived independently of the scorer's implementation, and
 every limitation recorded. **This record does not start W6**: `APPROVAL.md` requires roadmap implementation to be
 authorised in a separate instruction, and the owner's 2026-12-06 delegation covers W5 completion and W6 readiness, not

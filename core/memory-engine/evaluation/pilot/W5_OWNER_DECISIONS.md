@@ -106,8 +106,12 @@ of the pre-commitment bytes. None of that can be retrofitted onto these editions
 
 ## OD-5 — W6: readiness **GO**; kickoff **not** started
 
-**Decision.** The project is ready to start W6: no W5 measurement or documentation blocker remains, and the readiness
-finding W6 needs is recorded here.
+**Decision.** The project is ready to start W6 **on measurement**. That is a narrower claim than "nothing is wrong":
+W5 closes with G-TS unsatisfied and not retrofittable, U v2's required retained bytes absent, an unsigned observer
+audit, and eligibility amended rather than independently signed. Each is a blocker to a *released* verdict; none blocks
+W6 beginning on the measurement. W6 must not treat W5 as independently released, and if its own design needs G-TS or
+independent custody it must run that gate before its own confirmatory measurement, because this closure shows a gate
+cannot be repaired after the fact.
 
 **What this decision does not do.** It does not start W6. `APPROVAL.md` requires roadmap implementation to be
 authorised "in a separate instruction", and `reports/closure/75-w5-gates.md` says W6 kickoff is its own owner
