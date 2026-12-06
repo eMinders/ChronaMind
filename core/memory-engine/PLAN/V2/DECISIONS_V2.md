@@ -3960,11 +3960,11 @@ written before its sealed partition was read: `own_P_prospective_v8` at `a272ee6
 
 **Two findings the bindings produced, both recorded rather than smoothed:**
 
-1. **P v8's split gate is verified from bytes.** Both retained partitions re-hash today to the digests committed at
+1. **P v8's partitions and grid verify from bytes.** Both retained partitions re-hash today to the digests committed at
    `2026-12-06T00:57:51Z`, four seconds before scoring completed. The sealed partition scored is therefore
    byte-identical to the one the commitment bound before it was opened — the strongest evidence form this project can
    produce without an independent witness.
-2. **U v2's split gate is `cited_only`, and two defects are named.** Its partition bytes were deleted in the cleanup
+2. **U v2's attestation is `cited_only`, and two defects are named.** Its partition bytes were deleted in the cleanup
    that removed earlier run directories; the retained files belong to a later, never-scored generation. Separately,
    `p10` regenerated an edition under the *same name* `own_U_prospective_v2` with different bytes
    (`95eb07da…`), which was never scored — the digest, not the name, is the only safe identifier. The scored result

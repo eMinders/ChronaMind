@@ -6,7 +6,7 @@ question any more; the one thing this record cannot supply is independent review
 
 | Gate | Status | Where |
 | --- | --- | --- |
-| G5 abstraction precision | **MET** — 12/12 conditions, `FAR_τ = 0/384`, ratio upper `0.048667 <= 0.05`; owner decision OD-1 | `reports/w5/confirmatory_v8.md`, `evaluation/pilot/W5_OWNER_DECISIONS.md` |
+| G5 abstraction precision | **MET** — 12/12 conditions, `FAR_τ` **0 false of 369 verified admissions** (incidence 0 affected of 384), ratio upper `0.048667 <= 0.05`; owner decision OD-1 | `reports/w5/confirmatory_v8.md`, `evaluation/pilot/W5_OWNER_DECISIONS.md` |
 | G5b personalization utility | **MET** — 11/11 conditions, 504/504 cells — **`cited_only`: U v2's partition bytes are gone, so its split cannot be re-hashed** | `reports/w5/confirmatory_v3.md`, OD-2 |
 | Provenance of the actor | **Delegated AI execution** (`V2-D130`) | not independent human review; recorded as such everywhere it is claimed |
 | Eligibility sign-off (#343) | **Amended, not met** — independent sign-off did not occur | `V2-D135`, OD-3 |
@@ -55,8 +55,8 @@ re-running the tool gets these results, not the first pass.
 
 ## What W6 actually needs, and what it can start on
 
-W6 (#76) depends on G5 and G5b. Both pass on prospective editions, and **the owner's W6 entry decision is now
-recorded as OD-5** under the single-owner governance model (`V2-D135`, `V2-D138`). The eligibility question is
+W6 (#76) depends on G5 and G5b. Both pass on prospective editions, and **the owner's W6 readiness finding is now
+recorded as OD-5** (which expressly does not start W6) under the single-owner governance model (`V2-D135`, `V2-D138`). The eligibility question is
 resolved by owner determination on AI-performed review, recorded as non-independent (`OD-3`); it no longer waits on
 a reviewer the project does not have. No
 engineering or measurement work is outstanding for entry.
@@ -72,13 +72,16 @@ What W6 can do meanwhile without pre-empting its gate:
 
 What W6 must not do: report a frontier or an ablation table as if it rested on a scored G5.
 
-## The one external requirement
+## The provider requirement — resolved, and how
 
-A completion provider that admits concurrent requests. Measured, the only available endpoint serves
-~3–5 accepted calls per minute and refuses the rest immediately, so a 384-scenario edition needs 30–45
-hours of provider time (`reports/w5/g5_v6_provider_capacity.json.gz`). Every defect this wave could fix
-in code has been fixed; the remaining obstacle is capacity, and capacity is not something a
-repository can grant itself.
+The blocker this tracker recorded was capacity: a single key served ~3-5 accepted calls per minute and refused the
+rest, so a 384-scenario edition needed 30-45 hours (`reports/w5/g5_v6_provider_capacity.json.gz`). It was resolved
+by provisioning, not by code: **ten independent chat keys and three embedding keys from separate projects**, measured
+at **139 accepted calls per minute with zero refusals** against 5.1/min and 58% refusals on one key. The v8 edition
+published in roughly 70 minutes.
+
+That answer depends on credentials held outside the repository. A future edition without them inherits the old
+bottleneck, and no part of this repository can grant itself capacity.
 
 ## Honest limits of this audit
 
