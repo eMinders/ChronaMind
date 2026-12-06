@@ -76,3 +76,15 @@ what the publisher produced; custody is one local container. The repository's ow
 machinery (this session, independent model) found that program order enforces commitment before the
 sealed read while the filesystem does not keep the publisher away from the sealed partition, so the
 claim is about what the code does, not about what an untrusted process could not have done.
+
+## Evidence, now committed
+
+This edition's score record and prediction grid were host-only when the report was written. They are now committed so the
+adverse verdict can be checked without the host: `g5_v7_p_scores.json.gz` (score record, 17 keys) and
+`g5_v7_grid.json.gz` (6,912 rows). Its **partitions** remain host-local and are not committed, so the split cannot be
+re-hashed here — the same limitation recorded for `own_U_prospective_v2`, and a reason this report is evidence of an
+adverse result rather than a reproducible edition.
+
+The verdict is unchanged and must not be recomputed: `candidate_far` failed with 14 affected of 384. The comparator fix
+that followed was motivated by seeing this result, which is exactly why this edition is judged by the fresh prospective
+`own_P_prospective_v8` instead of being re-scored.
