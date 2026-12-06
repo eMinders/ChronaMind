@@ -24,7 +24,7 @@ cannot resolve.
 
 | Check | Result |
 | --- | --- |
-| Artifact paths named in the gate matrix | 31 named, 30 resolve |
+| Artifact paths named in the gate matrix | 35 named, 34 resolve |
 | Test identifiers named in the gate matrix | 14 named, 14 exist |
 | G5 v2 decision, re-derived from `reports/w5/g5_prospective_report.json` | `status = "success"` — matches the matrix |
 | G5 IID rehearsal authorization, re-derived from `g5_iid_rehearsal_n512.json` | `release_authorized = false`, `evidence_scope = development_engineering_rehearsal` — matches |
@@ -46,9 +46,9 @@ re-running the tool gets these results, not the first pass.
 
 | Gate | Status | What is missing |
 | --- | --- | --- |
-| G5 abstraction precision | **MET** | Nothing missing: 384/384 cells, commitment over 6,912 rows before the sealed read, 12/12 conditions, zero false admissions (`reports/w5/confirmatory_v8.md`). |
+| G5 abstraction precision | **Measured and met; release evidence incomplete** | 384/384 cells, commitment over 6,912 rows before the sealed read, 12/12 conditions, zero false admissions (`reports/w5/confirmatory_v8.md`). **No signed freeze, G-TS split-gate binding or per-suite authorization exists for this edition**: `W5_PROSPECTIVE_FREEZE.md` covers P v1/v2 and U v1 only. |
 | G5b personalization utility | **MET** | Nothing measured. What remains is provenance: independent eligibility review and per-suite authorization, not evidence. Latest: `status = "success"`, 11/11 conditions, 504/504 cells, commitment taken before the sealed read (`reports/w5/confirmatory_v3.md`). |
-| G-TS (J5 split integrity, `PilotFreeze`) | Passed for the enrolled editions | Nothing new for W6. |
+| G-TS (J5 split integrity, `PilotFreeze`) | Passed for the enrolled editions (P v1/v2, U v1) | **No edition-specific signed record exists for P v8 or U v2.** The freeze table binds revisions `9e1f5c2`, `c38aba0` and their `split_gate_sha256` values; the deciding editions are not in it. |
 | Custody, release verification, one-shot claims | Passing for the enrolled editions | The original signed observer transcripts and release packages remain unrecoverable; recorded, not repaired. |
 | Provenance of the actor | **Delegated AI execution** (`V2-D130`) | Not independent human review, and the record says so in the same words every time it is claimed. |
 
@@ -82,5 +82,5 @@ repository can grant itself.
 It verifies that the tracker's citations resolve, that its tests exist, and that three published
 numbers re-derive from their evidence. It does not re-derive the statistics themselves, does not
 re-verify the archived signatures (the material is unrecoverable, as recorded), and does not replace
-independent review of the methodology. A clean audit is a statement about internal consistency, not
-about whether the gates are met — G5 is not.
+independent review of the methodology. A clean audit is a statement about internal consistency, not about whether the gates are met. G5's
+statistical conjunction **is** met (`confirmatory_v8.md`); its edition-specific release evidence is not.

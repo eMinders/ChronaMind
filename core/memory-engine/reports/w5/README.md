@@ -13,7 +13,13 @@ revision (`a272ee6`), a commitment over 6,912 prediction rows and 768 bound trac
 sealed read, and **all twelve conjunctive conditions true** (`undefined = []`, `adverse = []`).
 `paired_precision +0.5235` (95% CI `[0.5018, 0.5447]`, 328+/0−/41 ties, F3 Holm `S9 = 5.0e-5`) and
 `candidate_far 0/384` with ratio upper `0.048667 <= 0.05`. The FAR margin is thin by construction: one
-false admission gives `0.070775` and fails, which is why the cohort is sized at 384 rather than 353.
+false admission gives `0.070775` and fails, and the bound first clears `0.05` at 353 scenarios, so 384
+carries only a small margin.
+
+What this does **not** carry: a signed freeze, G-TS split-gate binding or per-suite authorization for v8
+(`W5_PROSPECTIVE_FREEZE.md` covers P v1/v2 and U v1), and the v8 observer audit is unsigned
+(`observer_allowed_signers_sha256 = 0000…0000`). Those are external release requirements, not
+measurements.
 
 The [v7 record](confirmatory_v7.md) is kept because it is the edition that scored **adverse** and because
 it names the defect that caused it: 14 scenarios were flagged as false admissions and every one admitted
@@ -40,7 +46,7 @@ The [tracker audit and W6 readiness](w5_tracker_audit_and_w6_readiness.md) verif
 claims against the repository (`scripts/audit_w5_tracker.py`): 30 of 31 cited paths resolve, all 14
 cited tests exist, three published numbers re-derive from their evidence, and no premature completion
 phrasing appears. The one unresolved path is the release package the record itself reports as lost.
-W6 entry remains blocked on G5.
+W6 entry is ready on measurement; its release records and authorization remain outstanding.
 
 ## Adaptive preference follow-up
 
