@@ -3918,3 +3918,79 @@ across three noise regimes and seven arms on real PostgreSQL. The reduction from
 forced by the provider's 10 requests per minute, measured, with a limit increase pending review that may
 not be assumed; the report states the power actually obtained. No condition, threshold or denominator
 changes. [Preregistered design](../../evaluation/pilot/W5_CONFIRMATORY_V3.md)
+
+### V2-D135 — Single-owner governance: owner decisions on AI-performed review, recorded as non-independent (#75, #343)
+
+**Context.** Every prior W5 decision assumed a set of roles — methodology owner, supervisor, project lead, independent
+reviewer — that would sign eligibility and release. On 2026-12-06 the Project Owner confirmed the project's actual
+constitution: **one human**, who is simultaneously the owner, the implementer, the reviewer and the releaser. None of
+those other roles exists and none will. The owner delegated owner-level decision-making for W5 closure to the
+executing agent (`V2-D130`, `V2-D134`, and the session delegation recorded in
+[`W5_OWNER_DECISIONS.md`](../../evaluation/pilot/W5_OWNER_DECISIONS.md)).
+
+**Decision.** Owner decisions made under that delegation are recorded as **delegated owner decisions supported by
+AI-performed review**, and are never described as independent human review. Concretely:
+
+1. The requirement for independent methodology-owner and supervisor eligibility sign-off is **amended**, not met.
+   Independent sign-off did not occur and will not occur: the project has one human. Under the amendment rule in
+   `APPROVAL.md`, this record changes the *release condition for internal W5 closure* to an owner determination on
+   AI-performed review, recorded as non-independent. It does not claim the original criterion was satisfied, and it
+   does not make `V2-D130`'s "PROVISIONAL until independent eligibility sign-off" language false: on the original
+   criterion these editions remain unreleased. A future owner who acquires real reviewers can satisfy the original
+   criterion; nothing here forecloses it.
+2. **#343's eligibility question is answered.** Its concern was access to the historical `own_P` manifest. Historical
+   `own_P` remains permanently quarantined and was not used for the deciding editions, which draw fresh non-historical
+   vocabulary from disjoint seeds. The quarantine is what makes the deciding editions eligible, and it is unaffected
+   by who reviews them.
+3. Cryptographic signing uses explicitly named AI identities (`ai-delegated-project-owner`,
+   `ai-delegated-methodology-reviewer`, `ai-delegated-evidence-auditor`), so a signature cannot later be mistaken for
+   a person's. The private keys were destroyed after signing; the public keys and the verification command are
+   committed in `evaluation/pilot/deciding_editions/`.
+4. **This is a governance choice with a cost, stated once:** W5's result is non-independent evidence. A release
+   decision that requires independent custody cannot consume it. That cost is accepted deliberately rather than
+   concealed by inventing reviewers.
+
+### V2-D136 — The deciding editions: retrospective partition attestations, and gate G-TS *not* satisfied (#75)
+
+**Decision.** The W5 exit gates are decided on two editions, each published at a single revision with its commitment
+written before its sealed partition was read: `own_P_prospective_v8` at `a272ee6` (G5) and `own_U_prospective_v2` at
+`a0c7f0d` (G5b). Their edition-specific freeze and G-TS split-gate bindings are
+[`W5_DECIDING_EDITIONS.md`](../../evaluation/pilot/W5_DECIDING_EDITIONS.md), computed by
+`scripts/w5_deciding_editions.py` rather than transcribed.
+
+**Two findings the bindings produced, both recorded rather than smoothed:**
+
+1. **P v8's split gate is verified from bytes.** Both retained partitions re-hash today to the digests committed at
+   `2026-12-06T00:57:51Z`, four seconds before scoring completed. The sealed partition scored is therefore
+   byte-identical to the one the commitment bound before it was opened — the strongest evidence form this project can
+   produce without an independent witness.
+2. **U v2's split gate is `cited_only`, and two defects are named.** Its partition bytes were deleted in the cleanup
+   that removed earlier run directories; the retained files belong to a later, never-scored generation. Separately,
+   `p10` regenerated an edition under the *same name* `own_U_prospective_v2` with different bytes
+   (`95eb07da…`), which was never scored — the digest, not the name, is the only safe identifier. The scored result
+   and commitment survive in `reports/w5/confirmatory_v3_u.json.gz`; the bytes that would let a reader re-hash them do
+   not, and every citation of G5b says so.
+
+### V2-D137 — Observer and custody disposition for the deciding editions (#75)
+
+**Decision.** For `own_P_prospective_v8` the observer audit is **unsigned** (`observer_allowed_signers_sha256 =
+0000…0000`) and the runner invoked `_score` directly rather than the signed custody entry point; custody was one
+local container on one host controlled by the same party that published and scored, with no ACL separation and no
+access ledger. The owner **accepts this record as non-independent evidence for W5 closure** and declines to satisfy
+`w5_release_package.ReleaseMetadata`, whose schema requires three independent reviewer trust paths, an independent
+custodian, an ACL snapshot and an access ledger with `unresolved_gaps: 0`. Those fields are not populated with
+plausible values, and the gate records carry `strict_release_package_satisfied: false`.
+
+**Why not fabricate them.** A mechanically valid package signed by three invented identities would pass the verifier
+and mean nothing; the verifier checks that the identities are distinct, not that they are people. The honest state is
+a rejected package with a true record.
+
+### V2-D138 — W6 readiness recorded; the kickoff decision stays with the owner (#75)
+
+**Decision.** The project is **ready** to start W6: no W5 measurement or documentation blocker remains. Both W5 measurement gates are met on prospective editions at single revisions, with
+commitments written before the sealed reads, verdicts re-derived independently of the scorer's implementation, and
+every limitation recorded. **This record does not start W6**: `APPROVAL.md` requires roadmap implementation to be
+authorised in a separate instruction, and the owner's 2026-12-06 delegation covers W5 completion and W6 readiness, not
+the kickoff. W6 inherits W5's evidence as **non-independent**, and if its design needs independent custody that must be
+provisioned before the measurement it protects, not retrofitted afterwards. No frozen threshold,
+cohort size, seed, prompt, schedule or gate arithmetic changes as part of this closure.

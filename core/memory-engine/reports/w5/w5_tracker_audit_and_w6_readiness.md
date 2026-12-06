@@ -6,7 +6,7 @@ question any more; the one thing this record cannot supply is independent review
 
 | Gate | Status | Where |
 | --- | --- | --- |
-| G5 abstraction precision | **MET** — 12/12 conditions, `FAR_τ = 0/384`, ratio upper `0.048667 <= 0.05` | `reports/w5/confirmatory_v8.md` |
+| G5 abstraction precision | **MET** — 12/12 conditions, `FAR_τ = 0/384`, ratio upper `0.048667 <= 0.05`; owner decision OD-1 | `reports/w5/confirmatory_v8.md`, `evaluation/pilot/W5_OWNER_DECISIONS.md` |
 | G5b personalization utility | **MET** — 11/11 conditions, 504/504 cells | `reports/w5/confirmatory_v3.md` |
 | Provenance of the actor | **Delegated AI execution** (`V2-D130`) | not independent human review; recorded as such everywhere it is claimed |
 | Eligibility sign-off (#343), per-suite authorization | **Outstanding, external** | no measurement can produce them |
@@ -46,16 +46,18 @@ re-running the tool gets these results, not the first pass.
 
 | Gate | Status | What is missing |
 | --- | --- | --- |
-| G5 abstraction precision | **Measured and met; release evidence incomplete** | 384/384 cells, commitment over 6,912 rows before the sealed read, 12/12 conditions, zero false admissions (`reports/w5/confirmatory_v8.md`). **No signed freeze, G-TS split-gate binding or per-suite authorization exists for this edition**: `W5_PROSPECTIVE_FREEZE.md` covers P v1/v2 and U v1 only. |
+| G5 abstraction precision | **MET under OD-1** | 384/384 cells, commitment over 6,912 rows before the sealed read, 12/12 conditions, zero false admissions. Edition-specific freeze and G-TS binding now exist (`evaluation/pilot/W5_DECIDING_EDITIONS.md`, `../../evaluation/pilot/deciding_editions/P.split_attestation.json`, verdict **verified**: both partitions re-hash to the committed digests). Per-suite owner authorization recorded as OD-1. |
 | G5b personalization utility | **MET** | Nothing measured. What remains is provenance: independent eligibility review and per-suite authorization, not evidence. Latest: `status = "success"`, 11/11 conditions, 504/504 cells, commitment taken before the sealed read (`reports/w5/confirmatory_v3.md`). |
-| G-TS (J5 split integrity, `PilotFreeze`) | Passed for the enrolled editions (P v1/v2, U v1) | **No edition-specific signed record exists for P v8 or U v2.** The freeze table binds revisions `9e1f5c2`, `c38aba0` and their `split_gate_sha256` values; the deciding editions are not in it. |
+| G-TS (J5 split integrity, `PilotFreeze`) | **P v8 verified from bytes; U v2 `cited_only`** | P v8: public `768c8656…` and sealed `1630b61a…` both re-hash to the values committed at `00:57:51Z`, before the sealed read; 384 distinct clusters; 6,912 rows. U v2: partitions deleted in cleanup and a same-name later generation (`95eb07da…`) never scored, so integrity is recorded by its commitment and not re-verifiable — stated wherever G5b is cited. |
 | Custody, release verification, one-shot claims | Passing for the enrolled editions | The original signed observer transcripts and release packages remain unrecoverable; recorded, not repaired. |
 | Provenance of the actor | **Delegated AI execution** (`V2-D130`) | Not independent human review, and the record says so in the same words every time it is claimed. |
 
 ## What W6 actually needs, and what it can start on
 
-W6 (#76) depends on G5 and G5b. Both pass on prospective editions. **What remains is a recorded Project
-Owner decision on W6 entry**, plus the independent eligibility review that no measurement can supply. No
+W6 (#76) depends on G5 and G5b. Both pass on prospective editions, and **the owner's W6 entry decision is now
+recorded as OD-5** under the single-owner governance model (`V2-D135`, `V2-D138`). The eligibility question is
+resolved by owner determination on AI-performed review, recorded as non-independent (`OD-3`); it no longer waits on
+a reviewer the project does not have. No
 engineering or measurement work is outstanding for entry.
 
 What W6 can do meanwhile without pre-empting its gate:

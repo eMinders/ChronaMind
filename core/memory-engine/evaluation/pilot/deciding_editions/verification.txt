@@ -1,0 +1,16 @@
+W5 deciding-edition attestation signatures — verification transcript
+namespace: w5-decision (deliberately NOT chronamind-w5-release)
+generated: 2026-12-06T12:54:58Z
+
+W5_OWNER_DECISIONS.md [ai-delegated-project-owner]: Good "w5-decision" signature for ai-delegated-project-owner with ED25519 key SHA256:6seSn+Mp6d/tbHBBqVH8dlRLoFjOkvtDEyMHN6W42ow
+W5_OWNER_DECISIONS.md [ai-delegated-methodology-reviewer]: Good "w5-decision" signature for ai-delegated-methodology-reviewer with ED25519 key SHA256:m25rMRlc0Jgn7UTVfsa8zG5m6XwkMpC50Hs6bd7SA2g
+W5_OWNER_DECISIONS.md [ai-delegated-evidence-auditor]: Good "w5-decision" signature for ai-delegated-evidence-auditor with ED25519 key SHA256:a9fJymG4+RBLGEZBHKwrmbRlQHPi6g883duaKyO4Zec
+W5_DECIDING_EDITIONS.md [ai-delegated-project-owner]: Good "w5-decision" signature for ai-delegated-project-owner with ED25519 key SHA256:6seSn+Mp6d/tbHBBqVH8dlRLoFjOkvtDEyMHN6W42ow
+W5_DECIDING_EDITIONS.md [ai-delegated-methodology-reviewer]: Good "w5-decision" signature for ai-delegated-methodology-reviewer with ED25519 key SHA256:m25rMRlc0Jgn7UTVfsa8zG5m6XwkMpC50Hs6bd7SA2g
+W5_DECIDING_EDITIONS.md [ai-delegated-evidence-auditor]: Good "w5-decision" signature for ai-delegated-evidence-auditor with ED25519 key SHA256:a9fJymG4+RBLGEZBHKwrmbRlQHPi6g883duaKyO4Zec
+deciding_editions/P.split_attestation.json [ai-delegated-project-owner]: Good "w5-decision" signature for ai-delegated-project-owner with ED25519 key SHA256:6seSn+Mp6d/tbHBBqVH8dlRLoFjOkvtDEyMHN6W42ow
+deciding_editions/P.split_attestation.json [ai-delegated-methodology-reviewer]: Good "w5-decision" signature for ai-delegated-methodology-reviewer with ED25519 key SHA256:m25rMRlc0Jgn7UTVfsa8zG5m6XwkMpC50Hs6bd7SA2g
+deciding_editions/P.split_attestation.json [ai-delegated-evidence-auditor]: Good "w5-decision" signature for ai-delegated-evidence-auditor with ED25519 key SHA256:a9fJymG4+RBLGEZBHKwrmbRlQHPi6g883duaKyO4Zec
+deciding_editions/U.split_attestation.json [ai-delegated-project-owner]: Good "w5-decision" signature for ai-delegated-project-owner with ED25519 key SHA256:6seSn+Mp6d/tbHBBqVH8dlRLoFjOkvtDEyMHN6W42ow
+deciding_editions/U.split_attestation.json [ai-delegated-methodology-reviewer]: Good "w5-decision" signature for ai-delegated-methodology-reviewer with ED25519 key SHA256:m25rMRlc0Jgn7UTVfsa8zG5m6XwkMpC50Hs6bd7SA2g
+deciding_editions/U.split_attestation.json [ai-delegated-evidence-auditor]: Good "w5-decision" signature for ai-delegated-evidence-auditor with ED25519 key SHA256:a9fJymG4+RBLGEZBHKwrmbRlQHPi6g883duaKyO4Zec

@@ -1,0 +1,31 @@
+{
+  "authority": "project_owner_delegated_autonomous_release (V2-D130, V2-D134)",
+  "editions": {
+    "P": {
+      "attestation_sha256": "1f3af834623b0b64f9834357c01bbbf99c958a900ab0c9964c49160d88d163d3",
+      "commitment_time": "2026-12-06T00:57:51.704406+00:00",
+      "coverage_verified": true,
+      "grid_rows": 6912,
+      "integrity_verified": true,
+      "limitations": [],
+      "path": "evaluation/pilot/deciding_editions/P.split_attestation.json",
+      "revision": "a272ee60d0b1aa81e65da60778a236020cee0e97",
+      "verdict": "verified"
+    },
+    "U": {
+      "attestation_sha256": "53ca7234f2a256caa11b4533ede0b4f7b48b2e195015c8cd9019e8594b07aeff",
+      "commitment_time": "2026-12-04T19:41:05.002663+00:00",
+      "coverage_verified": true,
+      "grid_rows": 34272,
+      "integrity_verified": false,
+      "limitations": [
+        "public partition: cited:retained_sha256(U.public.json)=95eb07da1606bc9bf146766c4118710e7ee6995baec59e7b3f98fa07dfcb67db belongs to a different edition",
+        "sealed partition: cited:retained_sha256(U.sealed.json)=f57d09a294a0bcb9d15b3aa8cef53c768edc0306ab952bbcb0927cfa38bc3cea belongs to a different edition"
+      ],
+      "path": "evaluation/pilot/deciding_editions/U.split_attestation.json",
+      "revision": "a0c7f0d48710d36dfe3030d836fe1c1a9a87becf",
+      "verdict": "cited_only"
+    }
+  },
+  "generated_utc": "2026-12-06T12:53:43.705993+00:00"
+}

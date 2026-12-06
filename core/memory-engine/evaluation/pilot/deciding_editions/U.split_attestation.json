@@ -1,0 +1,40 @@
+{
+  "attestation": "partition_integrity_and_coverage",
+  "commitment_time": "2026-12-04T19:41:05.002663+00:00",
+  "coverage": {
+    "how": "recomputed:archive cells 504/504 predicted, 0 failed, 11/11 conditions true, 34272 rows = 504 x 68",
+    "rows": 34272,
+    "rows_expected": 34272,
+    "rows_match_declared_grid": true,
+    "verified": true
+  },
+  "edition": "own_U_prospective_v2",
+  "gts_gate_satisfied": false,
+  "gts_unsatisfied_reason": "V2-D42 defines G-TS as J5 + coverage + a signed PilotFreeze at a git tag + a one-shot claim, required before G5 runs. No signed PilotFreeze exists for this edition, and a signature written after scoring cannot establish a pre-run gate.",
+  "integrity": {
+    "partitions_distinct": true,
+    "public": {
+      "how": "cited:retained_sha256(U.public.json)=95eb07da1606bc9bf146766c4118710e7ee6995baec59e7b3f98fa07dfcb67db belongs to a different edition",
+      "matches": null,
+      "verified": false
+    },
+    "sealed": {
+      "how": "cited:retained_sha256(U.sealed.json)=f57d09a294a0bcb9d15b3aa8cef53c768edc0306ab952bbcb0927cfa38bc3cea belongs to a different edition",
+      "matches": null,
+      "verified": false
+    },
+    "verified": false
+  },
+  "is_gate_g_ts": false,
+  "limitations": [
+    "public partition: cited:retained_sha256(U.public.json)=95eb07da1606bc9bf146766c4118710e7ee6995baec59e7b3f98fa07dfcb67db belongs to a different edition",
+    "sealed partition: cited:retained_sha256(U.sealed.json)=f57d09a294a0bcb9d15b3aa8cef53c768edc0306ab952bbcb0927cfa38bc3cea belongs to a different edition"
+  ],
+  "public_sha256": "67b3faa5ffd4b04bb9e596b0f065a9d74e04ac31cf08b051a43510c140598ad0",
+  "revision": "a0c7f0d48710d36dfe3030d836fe1c1a9a87becf",
+  "sealed_sha256": "f7a1605b721a3820679f47a479d5b7bb4ea0c7652d9dc3f7a1348a5dba7edf01",
+  "strict_release_package_reason": "w5_release_package.ReleaseMetadata requires an ACL snapshot, an access ledger, three independent reviewer identities and an independent custodian. This project has one human owner and AI execution roles; those fields are not invented here.",
+  "strict_release_package_satisfied": false,
+  "suite": "U",
+  "verdict": "cited_only"
+}
