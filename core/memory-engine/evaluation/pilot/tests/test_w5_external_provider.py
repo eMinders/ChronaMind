@@ -521,6 +521,36 @@ def test_credential_count_must_match_the_signed_plan(tmp_path: Path) -> None:
         model(tmp_path, _answers(1), credentials=("key-a",), chat_credential_count=3)
 
 
+def test_ten_credentials_rotate_and_each_keeps_its_own_clock(tmp_path: Path) -> None:
+    import asyncio
+    import time
+
+    # Ten keys is the measured shape of the current provider: independent buckets, about two concurrent
+    # requests each. The plan has to admit the count or the launch cannot use the capacity it has.
+    keys = tuple(f"key-{index:02d}" for index in range(10))
+    recorder = _answers(20)
+    instance = model(
+        tmp_path,
+        recorder,
+        credentials=keys,
+        chat_credential_count=10,
+        min_interval_seconds=Decimal("0.05"),
+        budget=ExternalProviderBudget(calls=40, input_tokens=65_536, output_tokens=4_096, cost_usd=Decimal("1")),
+    )
+
+    async def burst() -> float:
+        started = time.monotonic()
+        for _ in range(20):
+            await instance.ask("score", "score", {})
+        return time.monotonic() - started
+
+    elapsed = asyncio.run(burst())
+    assert _bearers(recorder) == ["Bearer " + key for key in keys * 2]
+    assert elapsed < 1.5, "ten buckets must not be serialised behind one clock"
+    totals = reconcile_ledger([tmp_path / "ledger.jsonl"])
+    assert totals["chat_credentials_used"] == 10
+
+
 def test_a_rate_limited_key_hands_the_retry_to_another_key(tmp_path: Path) -> None:
     import asyncio
 

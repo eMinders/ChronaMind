@@ -87,6 +87,10 @@ def _control_receipts(
     challenge_ids: list[str] = list(control_event["challenge_ids"])
     if len(challenges) != 3 or len(challenge_ids) != 3:
         raise ValueError("incomplete_control_event")
+    if len(set(challenge_ids)) != 3:
+        # Three entries that reuse one challenge ID are not three independent challenges, and the
+        # scorer only asks for non-empty IDs, so distinctness has to be enforced here.
+        raise ValueError("duplicate_challenge_id")
     outcomes = (
         challenges[0],
         challenges[1],
