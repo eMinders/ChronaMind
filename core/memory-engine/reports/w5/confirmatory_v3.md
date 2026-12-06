@@ -27,7 +27,7 @@ condition the frozen decision rule tests came back true, and no metric was undef
 
 | Condition | Observed result |
 | --- | --- |
-| S14, personalized forms against `X-nomodel` | `P-10` gained **47.36** points (95% user-bootstrap interval 45.83–48.75), 24/24 users positive, exact sign-flip `p = 1.0e-5`, Holm-adjusted `p = 6.0e-5`. |
+| S14, personalized forms against `X-nomodel` | `P-10` gained **47.36** points (95% user-bootstrap interval 45.83–48.75), 24/24 users positive, Monte Carlo sign-flip `p = 1.0e-5` (the permutation floor, `1/(100000+1)`; with 24 nonzero clusters the sampler is used rather than exact enumeration, whose two-sided value would be `2/2^24 = 1.19e-07`), Holm-adjusted `p = 6.0e-5`. |
 | S14, personalized forms against `X-static` | **48.26** points (44.72–51.74), 24/24 positive, Holm-adjusted `p = 6.0e-5`. |
 | S15, accepted recommendations | **87.50** points (79.17–95.83), 24/24 positive, Holm-adjusted `p = 6.0e-5`. |
 | S15, correct precedent support | **100.00** points (100–100), 24/24 positive, Holm-adjusted `p = 6.0e-5`. |

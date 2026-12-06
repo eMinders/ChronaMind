@@ -74,7 +74,9 @@ class ExternalModelPlan(Record):
     # this run's aggregate chat rate at ``count`` times the provider's per-key allowance, and
     # never above it. One key is the default and describes every earlier edition.
     min_interval_seconds: Decimal = Field(gt=0, le=120)
-    chat_credential_count: int = Field(default=1, ge=1, le=8)
+    # Ten is the measured shape of the current provider: each key is an independent bucket that admits
+    # about two concurrent requests, so the aggregate is the count times what one key allows.
+    chat_credential_count: int = Field(default=1, ge=1, le=16)
     # The embedding provider meters its own quota, so it rotates on its own count. One key is the
     # default and describes every earlier edition; both counts are bound into the signed plan, so a
     # launch cannot quietly run with fewer keys than the edition assumed.
