@@ -13,7 +13,7 @@ result, so it is judged here on a fresh prospective cohort rather than by re-sco
 | Field | Value |
 | --- | --- |
 | Edition | `own_P_prospective_v8` |
-| Scenarios | 384 — the smallest count at which `far_limit(0, N, N)` clears 0.05, first true at 353 |
+| Scenarios | 384 — the frozen cohort size. The bound first clears 0.05 at **353** (0.049964 at 353, 0.050107 at 352, all scenarios admitting and zero affected), so 384 carries only a small margin |
 | Publishing revision | `a272ee6` — every cell of the cohort was published from it |
 | Commitment time | 2026-12-06T00:57:51Z, before the sealed read |
 | Generation | `be1dcc9f…` · public `768c8656…` · sealed `1630b61a…` · package `dd490080…` |
@@ -31,7 +31,7 @@ result, so it is judged here on a fresh prospective cohort rather than by re-sco
 | refutation_1, refutation_2, refutation_3 | pass |
 | flip, recovery, base_rate_null, block_permuted_null | pass |
 | negative_control, lifetime, dependence | pass |
-| **paired_precision** | **pass** — `P − X-freeform = +0.5235` (95% bootstrap CI `[0.5018, 0.5447]`), 328 positive / 0 negative / 41 ties over 369 paired scenarios; sign-flip `p = 5.0e-5`; F3 Holm `S9 = 5.0e-5` (`S10–S13 = 1.0` as preregistered) |
+| **paired_precision** | **pass** — `P − X-freeform = +0.5235` (95% bootstrap CI `[0.5018, 0.5447]`), 328 positive / 0 negative / 41 ties over 369 paired scenarios; raw sign-flip `p = 9.9999e-06` (zero extreme draws in 100,000 permutations); F3 Holm-adjusted `S9 = 4.99995e-05` (`S10–S13 = 1.0` as preregistered) |
 | **candidate_far** | **pass** — `0` affected of 384 with 369 admitting; incidence `0.0` (upper `0.009560`), ratio upper **`0.048667 <= 0.05`** |
 
 `status = "success"`, `statistical_success = true`, `release_authorized = false`,
@@ -62,9 +62,20 @@ passing in v7, including the paired contrast.
 
 ## Provenance boundary
 
-Delegated autonomous execution under `V2-D130`, not independent human review. The publisher retains the
-traces; the observer signs what the publisher produced rather than capturing independently; custody is
-one local container on one host. An independent review of this machinery ran in the same session and
+Delegated autonomous execution under `V2-D130`, not independent human review. Two limits are specific to
+this edition and must not be read past:
+
+- **The observer was not signed for v8.** The retained audit carries
+  `observer_allowed_signers_sha256 = 0000…0000`, and the runner invoked `_score` directly rather than the
+  signed custody entry point. The audit therefore establishes which bytes the scorer read; it does not
+  carry an independent signature over them.
+- **The trace digests were recorded but not re-checked when v8 scored.** The commitment bound 768 trace
+  digests, and the comparison that refuses a changed trace was added afterwards (`2a0a119`). No evidence
+  suggests the traces changed — re-scoring the committed cohort under the final scorer reproduces every
+  number and passes that check — but the recorded verdict did not itself verify them at scoring time.
+
+The publisher retains the traces rather than an independent party capturing them, and custody was one
+local container on one host. An independent review of this machinery ran in the same session and
 found that program order enforces commitment-before-sealed-read while the filesystem does not keep the
 publisher away from the sealed partition, that the commitment previously did not bind the traces its grid
 rests on (fixed here), that the commit path had a check-then-write race (fixed here), and that a short
