@@ -60,24 +60,33 @@ python scripts/w5_deciding_editions.py --run-dir ~/.w5-run/p10
 
 | Suite | File | `attestation_sha256` | Verdict |
 | --- | --- | --- | --- |
-| P | `evaluation/pilot/deciding_editions/P.split_attestation.json` | `1f3af834623b0b64f9834357c01bbbf99c958a900ab0c9964c49160d88d163d3` | `verified` |
+| P | `evaluation/pilot/deciding_editions/P.split_attestation.json` | `dc0fb42ff7b6cb94dfe332f28f8272634e56b7cc951632c62a7228599187bd05` | `verified` |
 | U | `evaluation/pilot/deciding_editions/U.split_attestation.json` | `53ca7234f2a256caa11b4533ede0b4f7b48b2e195015c8cd9019e8594b07aeff` | `cited_only` |
 
 **P v8 — verified from bytes.** The retained public partition hashes to `768c8656…` and the sealed partition to
 `1630b61a…`; both equal the values committed at `00:57:51Z`, four seconds before scoring completed. The sealed
 partition that was scored is therefore byte-identical to the one bound before it was opened — the strongest evidence
-available without an independent witness, and still the publisher's own guarantee rather than a witness's. The
-public partition names 384 scenarios with 384 distinct clusters matching the preserved roster — a check that fails on an
-empty list or a missing roster entry, rather than counting names. The 6,912-row grid is the commitment's count; the grid
-file itself was never retained, so it is not recounted.
+available without an independent witness, and still the publisher's own guarantee rather than a witness's. Coverage is
+recomputed from the **committed** grid (`reports/w5/g5_v8_grid.json.gz`, 42 KB): its digest matches `dcdb7ec5…`, it holds
+6,912 rows with 6,912 distinct coordinates, its principals equal the roster in `reports/w5/g5_v8_generation.json.gz`
+(whose own digest matches `be1dcc9f…`), and every principal × 2 arms × 9 steps cell is present. Both archive digests are
+over the *decompressed* bytes, so a fresh checkout can re-verify them.
 
-**U v2 — cited only, and two defects named.** Its partition bytes are gone: the retained files carry `95eb07da…` /
-`f57d09a2…`, which belong to a later generation. Separately, `p10` regenerated an edition under the **same name**
+**U v2 — cited only, and two defects named.** Its partition bytes are no longer on disk: the retained files carry
+`95eb07da…` / `f57d09a2…`, which belong to a later generation. This record does **not** establish when or how the
+deciding edition's bytes were removed — only that they are absent, so its split cannot be re-hashed. Separately, `p10` regenerated an edition under the **same name**
 `own_U_prospective_v2` with different bytes, never scored — the digest, not the name, is the only safe identifier. The
 scored result, commitment, 504/504/0 cell counts, 11/11 condition flags and the 34,272 = 504 × 68 row arithmetic are
-recomputed from `reports/w5/confirmatory_v3_u.json.gz` and verified; the partition bytes that would let a reader re-hash
-the split itself do not survive. `V2-D134` requires retained pre-commitment bytes; **U v2 does not meet that
+recomputed from `reports/w5/confirmatory_v3_u.json.gz` and verified; the partition bytes, the raw grid and the per-user
+scores that would let a reader replay the detailed contrasts do not survive. `V2-D134` requires retained pre-commitment bytes; **U v2 does not meet that
 requirement**, and this record says so rather than treating the surviving archive as equivalent.
+
+## Reproducibility boundary
+
+A fresh checkout can re-verify: the generation and grid digests (both committed), the row and coordinate counts, the
+roster, the commitment times, and the U archive aggregates. It **cannot** re-verify the partitions (host-local) or the
+768 P traces (14 MB, host-local, retained at `~/.w5-run/p10/traces-*`), and it cannot re-verify U's split at all. The
+state of the host at closure is therefore part of the evidence, and this record is the list of what depends on it.
 
 ## What this record does not satisfy
 

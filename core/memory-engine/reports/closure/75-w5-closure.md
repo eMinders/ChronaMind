@@ -16,11 +16,11 @@ claim is deliberately left unmade (OD-4, `V2-D137`).
 | 3 | G5 significance | same archive, `paired_precision.sign_flip` | raw `p = 9.9999e-06` (Monte Carlo, 0/100,000 extreme), Holm `S9 = 4.99995e-05`, `S10–S13 = 1.0` |
 | 4 | False admission rate | same archive, `candidate_far` | **0 false of 369 verified admissions**; incidence **0 affected of 384**; ratio upper `0.048667 <= 0.05` |
 | 5 | One revision per edition | `reports/w5/g5_v8_commitment.json` | `revision = a272ee6…`, 384/384 cells, 6,912 rows |
-| 6 | Commitment precedes the sealed read | `g5_v8_commitment.json` time `00:57:51Z` vs `g5_v8_summary.json.gz` `scored_utc 00:57:55Z` | commitment 4 s earlier |
+| 6 | Commitment precedes the sealed read | `g5_v8_commitment.json` time `00:57:51Z`, `g5_v8_summary.json.gz` `scored_utc 00:57:55Z`, and the scorer's program order (`w5_confirmatory.py` requires the commitment before opening the sealed file) | commitment 4 s before scoring completed; the first sealed read is bounded by those two timestamps and enforced by program order, not by an independent access log |
 | 7 | Partitions unchanged since commitment | `scripts/w5_deciding_editions.py --run-dir ~/.w5-run/p10` | public `768c8656…` and sealed `1630b61a…` **both re-hash** to the committed digests |
 | 8 | G5b conjunction | `reports/w5/confirmatory_v3_u.json.gz`, `decisions.suites.U` | **11/11 true**, `undefined = []`, `adverse = []` |
 | 9 | G5b coverage | same archive, `cells.U` | 504 expected / 504 observed / 504 predicted / 0 failed; 34,272 rows = 504 × 68 |
-| 10 | G5b commitment precedes the sealed read | `commitments.U.time 19:41:05Z` vs `scored_utc 19:41:15Z` | 10 s earlier |
+| 10 | G5b commitment precedes the sealed read | `commitments.U.time 19:41:05Z` vs `scored_utc 19:41:15Z`, same program-order guarantee | 10 s before scoring completed; bounded and enforced, no access log |
 | 11 | Verdicts independent of the scorer implementation | Clopper–Pearson by bisection on the binomial tail | reproduces `0.009560` and `0.048667` exactly; one affected scenario gives `0.070775` and fails |
 | 12 | Committed cohort re-scores identically under the final scorer | re-score of a copy of `own_P_prospective_v8` | decision, estimate, `candidate_far`, `F3`, slot counts and all digests byte-identical |
 
@@ -42,9 +42,9 @@ claim is deliberately left unmade (OD-4, `V2-D137`).
 | 19 | Evidence references resolve | `python scripts/check_evidence.py $(find reports -name "*.md")` | 139 references, **0 unresolved** |
 | 20 | Tracker audit | `python scripts/audit_w5_tracker.py` | 35 paths named, 34 resolve (the miss is `release_metadata.json`, already recorded lost); 14/14 cited tests exist |
 | 21 | Signatures verify | `evaluation/pilot/deciding_editions/verification.txt` | **12/12** `Good "w5-decision" signature` |
-| 22 | No credentials in the repository | scan of all git objects for provider token shapes | 15,797 objects, **none** |
-| 23 | Ephemeral keys destroyed | `~/.w5-owner/*.key` shredded after signing; directory removed | no private key remains outside the signature files |
-| 24 | Old custody container inspected before any deletion | `reports/w5/custody_rehearsal_inventory.json` | schema rehearsal only (`edition='real'`, 0 commitments, 0 predictions); not the missing custody ledger, so nothing is lost |
+| 22 | No credentials in git history or objects | scan of all git objects for provider token shapes | 15,797 objects, **none**. Scoped claim: ignored working-tree `.env` files do hold live credentials (repo root `.env` lines 13 and 19, `core/memory-engine/.env:2`, `tools/demo/.env.demo:2`); they are untracked and were not created by this work |
+| 23 | Ephemeral keys destroyed | `~/.w5-owner/*.key` shredded after the final signature, at closure; directory removed | no private key remains, and `../../evaluation/pilot/deciding_editions/verification.txt` verifies from the public keys alone |
+| 24 | Old custody container inspected before any deletion (its Docker logs would be lost if removed) | `reports/w5/custody_rehearsal_inventory.json` | schema rehearsal only (`edition='real'`, 0 commitments, 0 predictions); not the missing custody ledger, so nothing is lost |
 | 25 | No run left running | `systemctl --user list-units 'w5-*'`; `docker ps` | no `w5-*` units; my `w5-owner-pg` removed |
 
 ## Governance

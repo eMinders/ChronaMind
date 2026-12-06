@@ -78,27 +78,68 @@ def _partition_state(run_dir: Path | None, name: str, committed: str) -> dict[st
     return {"verified": True, "how": f"recomputed:sha256({name})", "matches": True}
 
 
-def _public_coverage(run_dir: Path | None, name: str, scenarios: int, roster: list[str]) -> dict[str, Any]:
-    """Every roster entry appears exactly once in the public partition — and refuse to pass on an empty list."""
-    if run_dir is None or not (run_dir / name).is_file():
-        return {"verified": False, "how": "cited:public_partition_not_retained"}
-    public = json.loads(run_dir.joinpath(name).read_text())
-    rows = public.get("scenarios")
-    if not isinstance(rows, list) or not rows:
-        return {"verified": False, "how": "cited:public_partition_has_no_scenario_list"}
-    clusters = [row["cluster"] for row in rows if isinstance(row, dict) and "cluster" in row]
-    if len(clusters) != len(rows):
-        return {"verified": False, "how": "cited:scenario_without_cluster", "scenarios": len(rows)}
-    ok = len(rows) == scenarios and len(set(clusters)) == scenarios and set(clusters) == set(roster)
+def _decompressed_sha256(path: Path) -> str:
+    return hashlib.sha256(gzip.decompress(path.read_bytes())).hexdigest()
+
+
+def _p_generation(root: Path, commitment: dict[str, Any]) -> dict[str, Any]:
+    """The generation archive must hash to the commitment's generation digest, and its roster must be whole."""
+    path = root / "reports/w5/g5_v8_generation.json.gz"
+    observed = _decompressed_sha256(path)
+    ok = observed == commitment["generation_sha256"]
+    payload = json.loads(gzip.decompress(path.read_bytes()))
+    roster = [str(item) for item in payload["P"]["roster"]]
     return {
         "verified": ok,
-        "how": f"recomputed:{len(rows)} scenarios, {len(set(clusters))} distinct clusters, roster of {len(roster)}",
-        "scenarios": len(rows),
+        "roster": roster,
+        "sha256": observed,
+        "how": f"recomputed:generation digest {observed[:16]}…",
     }
 
 
-def _u_archive_facts(root: Path) -> dict[str, Any]:
-    """The facts Suite U's scoring archive still lets a reader check directly."""
+def _p_grid(root: Path, commitment: dict[str, Any], roster: list[str]) -> dict[str, Any]:
+    """Verify the retained grid: digest, row count, no duplicate cells, and every roster x arm x step present."""
+    path = root / "reports/w5/g5_v8_grid.json.gz"
+    observed = _decompressed_sha256(path)
+    digest_ok = observed == commitment["grid_sha256"]
+    rows = json.loads(gzip.decompress(path.read_bytes()))
+    # `id` is a JSON-encoded coordinate string, not a list.
+    coords = [tuple(json.loads(row["id"])) for row in rows if isinstance(row, dict) and "id" in row]
+    shaped = [coord for coord in coords if len(coord) == 6]
+    principals = {str(coord[2]) for coord in shaped}
+    arms = {str(coord[4]) for coord in shaped}
+    steps = {coord[5] for coord in shaped}
+    complete = {
+        (str(coord[0]), str(coord[1]), str(coord[2]), str(coord[3]), str(coord[4]), coord[5]) for coord in shaped
+    } == {
+        (str(coord[0]), str(coord[1]), str(coord[2]), str(coord[3]), str(arm), step)
+        for coord in shaped
+        for arm in arms
+        for step in steps
+    }
+    ok = (
+        digest_ok
+        and len(rows) == commitment["rows"]
+        and len(coords) == len(rows)
+        and len(set(coords)) == len(coords)
+        and principals == set(roster)
+        and len(arms) * len(steps) * len(principals) == len(rows)
+        and complete
+    )
+    return {
+        "verified": ok,
+        "how": (
+            f"recomputed:grid digest {'matches' if digest_ok else 'MISMATCH'}, {len(rows)} rows, "
+            f"{len(set(coords))} distinct coordinates, {len(principals)} principals matching the roster, "
+            f"{len(arms)} arms x {len(steps)} steps, complete={complete}"
+        ),
+        "scenarios": len(principals),
+        "rows": len(rows),
+    }
+
+
+def _u_facts(root: Path) -> dict[str, Any]:
+    """The facts Suite U's scoring archive still lets a reader check directly — read once."""
     archive = root / "reports/w5/confirmatory_v3_u.json.gz"
     payload = json.loads(gzip.decompress(archive.read_bytes()))
     cells = payload["cells"]["U"]
@@ -114,20 +155,11 @@ def _u_archive_facts(root: Path) -> dict[str, Any]:
     return {
         "verified": ok,
         "how": (
-            f"recomputed:archive cells {cells['observed']}/{cells['expected']} predicted, "
-            f"{cells['failed']} failed, {sum(1 for v in conditions.values() if v)}/11 conditions true, "
-            f"{rows} rows = 504 x 68"
+            f"recomputed:archive cells {cells['observed']}/{cells['expected']} predicted, {cells['failed']} failed, "
+            f"{sum(1 for v in conditions.values() if v)}/11 conditions true, {rows} rows = 504 x 68"
         ),
         "scenarios": cells["observed"],
-        "conditions_true": sum(1 for value in conditions.values() if value),
     }
-
-
-def _p_roster(root: Path) -> list[str]:
-    generation = root / "reports/w5/g5_v8_generation.json.gz"
-    payload = json.loads(gzip.decompress(generation.read_bytes()))
-    roster = payload["P"]["roster"]
-    return [str(item) for item in roster]
 
 
 def _gate(
@@ -223,6 +255,9 @@ def main(argv: list[str] | None = None) -> None:
     u_public = _partition_state(args.run_dir, "U.public.json", u["public_sha256"])
     u_sealed = _partition_state(args.run_dir, "U.sealed.json", u["sealed_sha256"])
 
+    generation = _p_generation(root, p)
+    grid = _p_grid(root, p, generation["roster"])
+
     gates = {
         "P": _gate(
             suite="P",
@@ -230,7 +265,7 @@ def main(argv: list[str] | None = None) -> None:
             commitment=p,
             public=p_public,
             sealed=p_sealed,
-            coverage=_public_coverage(args.run_dir, "P.public.json", EXPECTED["P"]["scenarios"], _p_roster(root)),
+            coverage=grid,
             rows=p["rows"],
             rows_expected=p_grid,
             coverage_cited="commitment grid = 384 scenarios x 2 arms x 9 steps",
@@ -241,7 +276,7 @@ def main(argv: list[str] | None = None) -> None:
             commitment=u,
             public=u_public,
             sealed=u_sealed,
-            coverage=_u_archive_facts(root),
+            coverage=_u_facts(root),
             rows=u["rows"],
             rows_expected=u_grid,
             coverage_cited="commitment grid = 24 users x 3 regimes x 7 arms x 68 slots, scored 504/504 cells",

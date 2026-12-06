@@ -55,8 +55,8 @@ under the final hardened scorer, which also re-checks the trace manifest.
 `2026-12-04T19:41:05Z`; scoring completed ten seconds later. The condition flags and cell counts come from the machine
 summary; the effect estimates and intervals are stated in `reports/w5/confirmatory_v3.md`.
 
-**The defect.** `V2-D134` requires retained pre-commitment bytes. For U v2 they were deleted in the cleanup that
-removed earlier run directories, and the files that remain belong to a later, never-scored generation. The commitment
+**The defect.** `V2-D134` requires retained pre-commitment bytes. For U v2 they are absent: the files that remain
+belong to a later, never-scored generation, and this record does not establish when or how the deciding bytes went. The commitment
 and the 504/504 result survive; the bytes that would let a reader re-hash them do not. G5b is therefore decided on the
 run's own committed record, and **every citation of it must carry that qualification**. This is recorded as a defect of
 this closure, not as a resolved item.
@@ -122,8 +122,8 @@ re-scored: its comparator fix was motivated by seeing its result, so only the fr
 
 Four records are signed with SSH Ed25519 signatures in namespace `w5-decision` by three delegated AI identities. The
 namespace is deliberately **not** the release package's `chronamind-w5-release`: these are advisory records, and a
-release-package signature is a different claim. Public keys: `deciding_editions/allowed_signers`. Private keys were
-destroyed after signing. Verify with:
+release-package signature is a different claim. Public keys: `deciding_editions/allowed_signers`. The private keys were
+destroyed after the final signature (the key directory is removed at closure). Verify with:
 
 ```bash
 cd evaluation/pilot && for f in W5_OWNER_DECISIONS.md W5_DECIDING_EDITIONS.md \
@@ -136,3 +136,9 @@ done
 ```
 
 The transcript of the last verification run is `deciding_editions/verification.txt`.
+
+**What a signature here does and does not prove.** It binds these exact bytes to the three keys listed in
+`allowed_signers`. That list is itself committed, so anyone able to write to the repository could replace the keys and
+the signatures together: there is **no independently pinned trust anchor**, and no external party has attested these
+records. The signatures establish internal integrity, not authorship by a person or by an uninterested reviewer. The
+namespace is deliberately distinct from the release package's, so these cannot be mistaken for release attestations.

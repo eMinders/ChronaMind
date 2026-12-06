@@ -2,7 +2,7 @@
   "attestation": "partition_integrity_and_coverage",
   "commitment_time": "2026-12-06T00:57:51.704406+00:00",
   "coverage": {
-    "how": "recomputed:384 scenarios, 384 distinct clusters, roster of 384",
+    "how": "recomputed:grid digest matches, 6912 rows, 6912 distinct coordinates, 384 principals matching the roster, 2 arms x 9 steps, complete=True",
     "rows": 6912,
     "rows_expected": 6912,
     "rows_match_declared_grid": true,

@@ -1,6 +1,7 @@
 W5 deciding-edition attestation signatures — verification transcript
 namespace: w5-decision (deliberately NOT chronamind-w5-release)
-generated: 2026-12-06T12:54:58Z
+generated: 2026-12-06T13:04:41Z
+private keys: destroyed before this verification ran; only public keys were used
 
 W5_OWNER_DECISIONS.md [ai-delegated-project-owner]: Good "w5-decision" signature for ai-delegated-project-owner with ED25519 key SHA256:6seSn+Mp6d/tbHBBqVH8dlRLoFjOkvtDEyMHN6W42ow
 W5_OWNER_DECISIONS.md [ai-delegated-methodology-reviewer]: Good "w5-decision" signature for ai-delegated-methodology-reviewer with ED25519 key SHA256:m25rMRlc0Jgn7UTVfsa8zG5m6XwkMpC50Hs6bd7SA2g
