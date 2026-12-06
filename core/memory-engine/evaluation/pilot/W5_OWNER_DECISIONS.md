@@ -141,6 +141,12 @@ done
 
 The transcript of the last verification run is `deciding_editions/verification.txt`.
 
+**Two signing rounds, disclosed.** An independent review found, after the first round, that OD-5 claimed more than W5
+had achieved ("no blocker remains" while G-TS was unmet). The text was corrected, which invalidated the first
+signatures, so a second key set was generated, the corrected text signed, and both key sets destroyed. These signatures
+cover the text as it now stands. Continuity of key material carries no trust here in any case: there is no external
+anchor, and the identities are AI roles rather than people.
+
 **What a signature here does and does not prove.** It binds these exact bytes to the three keys listed in
 `allowed_signers`. That list is itself committed, so anyone able to write to the repository could replace the keys and
 the signatures together: there is **no independently pinned trust anchor**, and no external party has attested these

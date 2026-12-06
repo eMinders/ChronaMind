@@ -52,7 +52,7 @@ claim is deliberately left unmade (OD-4, `V2-D137`).
 | # | Criterion | What proves it | Result |
 | --- | --- | --- | --- |
 | 26 | Decisions recorded with provenance | `PLAN/V2/DECISIONS_V2.md` `V2-D135`–`V2-D138` | delegated owner decisions; explicitly not independent human review |
-| 27 | W6 readiness | `OD-5`, `V2-D138` | **ready**; the kickoff remains the owner's separate decision, as `../../PLAN/V2/APPROVAL.md` requires |
+| 27 | W6 readiness | `OD-5`, `V2-D138` | **ready on measurement** — G-TS unmet, U retention missing, observer unsigned and eligibility amended are listed as accepted limitations, not resolved; the kickoff remains the owner's separate decision |
 
 ## What this closure does not claim
 
