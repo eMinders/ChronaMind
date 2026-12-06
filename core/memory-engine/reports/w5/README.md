@@ -16,10 +16,21 @@ sealed read, and **all twelve conjunctive conditions true** (`undefined = []`, `
 false admission gives `0.070775` and fails, and the bound first clears `0.05` at 353 scenarios, so 384
 carries only a small margin.
 
-What this does **not** carry: a signed freeze, G-TS split-gate binding or per-suite authorization for v8
-(`W5_PROSPECTIVE_FREEZE.md` covers P v1/v2 and U v1), and the v8 observer audit is unsigned
-(`observer_allowed_signers_sha256 = 0000…0000`). Those are external release requirements, not
-measurements.
+What this does **not** carry — and the closure now records it as an owner decision rather than an open question:
+
+- **Gate G-TS is not satisfied** for either deciding edition and cannot be satisfied retroactively: `V2-D42` requires a
+  signed `PilotFreeze` at a git tag *before* the run. What exists instead is a retrospective partition-integrity and
+  coverage attestation ([`deciding_editions/`](../../evaluation/pilot/deciding_editions/)) that carries
+  `gts_gate_satisfied: false`. For G5b it is `cited_only`: U v2's partition bytes were deleted in cleanup, and a
+  same-name later generation (`95eb07da…`) was never scored — the digest, not the name, identifies the edition.
+- **The observer is unsigned** for v8 (`observer_allowed_signers_sha256 = 0000…0000`, runner called `_score` directly).
+- **Independent eligibility sign-off did not occur.** Under `V2-D135` the owner amended that criterion for internal
+  closure and records the evidence as **non-independent**; the strict `w5_release_package` path stays unsatisfied and
+  unclaimed.
+
+The owner decisions that resolve these are in [`W5_OWNER_DECISIONS.md`](../../evaluation/pilot/W5_OWNER_DECISIONS.md)
+(OD-1 G5, OD-2 G5b, OD-3 eligibility/#343, OD-4 custody, OD-5 W6 readiness), signed with three AI-delegated identities
+whose public keys and verification transcript are committed.
 
 The [v7 record](confirmatory_v7.md) is kept because it is the edition that scored **adverse** and because
 it names the defect that caused it: 14 scenarios were flagged as false admissions and every one admitted
@@ -46,7 +57,7 @@ The [tracker audit and W6 readiness](w5_tracker_audit_and_w6_readiness.md) verif
 claims against the repository (`scripts/audit_w5_tracker.py`): 30 of 31 cited paths resolve, all 14
 cited tests exist, three published numbers re-derive from their evidence, and no premature completion
 phrasing appears. The one unresolved path is the release package the record itself reports as lost.
-W6 entry is ready on measurement; its release records and authorization remain outstanding.
+W6 is **ready to start** (OD-5). The kickoff itself remains a separate Project Owner decision, which `../../PLAN/V2/APPROVAL.md` requires.
 
 ## Adaptive preference follow-up
 

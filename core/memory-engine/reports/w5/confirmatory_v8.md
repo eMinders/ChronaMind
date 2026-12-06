@@ -14,7 +14,7 @@ result, so it is judged here on a fresh prospective cohort rather than by re-sco
 | --- | --- |
 | Edition | `own_P_prospective_v8` |
 | Scenarios | 384 — the frozen cohort size. The bound first clears 0.05 at **353** (0.049964 at 353, 0.050107 at 352, all scenarios admitting and zero affected), so 384 carries only a small margin |
-| Publishing revision | `a272ee6` — every cell of the cohort was published from it |
+| Publishing revision | `a272ee6` — the revision the commitment was taken at, and the only revision of the evaluation and source trees between publication and scoring |
 | Commitment time | 2026-12-06T00:57:51Z, before the sealed read |
 | Generation | `be1dcc9f…` · public `768c8656…` · sealed `1630b61a…` · package `dd490080…` |
 | Prediction grid | `dcdb7ec5…` over **6,912 rows** (384 scenarios × 2 arms × 9 steps) |
@@ -49,7 +49,10 @@ The bound was recomputed without the scorer: Clopper–Pearson by bisection on t
 then the same four-slot ratio construction. It reproduces `incidence upper = 0.009560` and
 `ratio upper = 0.048667`. The counts are internally consistent (`estimate = 0/369`, `incidence = 0/384`),
 and `git diff --stat a272ee6..<commitment revision> -- core/memory-engine/evaluation core/memory-engine/src`
-is empty: every cell of this cohort was published and scored from one code revision.
+is empty, which shows the two revisions named here are the same tree; it does **not** by itself show which
+revision each individual publisher process was running, because the per-cell records carry no revision. The claim of
+one revision therefore rests on the commitment naming `a272ee6` as `HEAD` at commitment time, plus this empty diff, plus
+the absence of any later edit to the evaluation or source trees before scoring — not on per-cell provenance.
 
 ## What made the difference from v7
 

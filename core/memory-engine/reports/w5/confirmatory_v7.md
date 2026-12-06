@@ -26,7 +26,7 @@ instead of re-scoring this one.
 | refutation_1, refutation_2, refutation_3 | pass |
 | flip, recovery, base_rate_null, block_permuted_null | pass |
 | negative_control, lifetime, dependence | pass |
-| paired_precision | **pass** — `+0.4822` (95% CI `[0.4554, 0.5087]`), 307 positive / 3 negative / 56 ties over 366 paired scenarios, sign-flip `p = 5.0e-5`, F3 Holm `S9 = 5.0e-5` |
+| paired_precision | **pass** — `+0.4822` (95% CI `[0.4554, 0.5087]`), 307 positive / 3 negative / 56 ties over 366 paired scenarios, raw sign-flip `p = 9.9999e-06` (Monte Carlo, 100,000 permutations, zero extreme draws), F3 Holm `S9 = 4.99995e-05` |
 | candidate_far | **fail** — 14 of 384 scenarios affected, incidence `0.036458`, incidence upper `0.060415`, ratio upper **`0.277956`** against the pre-declared ceiling `0.05` |
 
 `status = "adverse"`, `undefined = []`, `statistical_success = false`, `release_authorized = false`.
