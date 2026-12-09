@@ -51,13 +51,13 @@ WORDS = (
     "laptop python rust reading hiking cycling swimming painting chess photography"
 ).split()
 
-# E-002 (#51, PLAN/V2/BASELINE.md §5): frozen cme-v1.0.0 comparison figures at 2000 candidates.
-E002_BASELINE_FILE = "reports/benchmarks/retrieval_2000.json"
-E002_BASELINE_TAG = "cme-v1.0.0"
-E002_DENSE_P50_MS = 26.99
-E002_FUSED_P95_MS = 29.84
-E002_STRICTER_2X_LIMIT_MS = round(E002_DENSE_P50_MS * 2.0, 2)  # 53.98 ms
-E002_FUSED_2X_LIMIT_MS = round(E002_FUSED_P95_MS * 2.0, 2)  # 59.68 ms
+# Baseline comparison figures at 2000 candidates (`reports/benchmarks/retrieval_2000.json`).
+RETRIEVAL_BASELINE_FILE = "reports/benchmarks/retrieval_2000.json"
+RETRIEVAL_BASELINE_TAG = "cme-v1.0.0"
+BASELINE_DENSE_P50_MS = 26.99
+BASELINE_FUSED_P95_MS = 29.84
+BASELINE_STRICTER_2X_LIMIT_MS = round(BASELINE_DENSE_P50_MS * 2.0, 2)  # 53.98 ms
+BASELINE_FUSED_2X_LIMIT_MS = round(BASELINE_FUSED_P95_MS * 2.0, 2)  # 59.68 ms
 
 
 def embedding(rng: random.Random) -> list[float]:
@@ -163,7 +163,7 @@ async def timed(coro_factory: Callable[[], Awaitable[object]], iterations: int) 
 def verify_frozen_baseline() -> None:
     """Fail loudly if the E-002 figures above drift from the frozen ``retrieval_2000.json`` they are copied from."""
     frozen = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-    if frozen["dense"]["p50_ms"] != E002_DENSE_P50_MS or frozen["fused"]["p95_ms"] != E002_FUSED_P95_MS:
+    if frozen["dense"]["p50_ms"] != BASELINE_DENSE_P50_MS or frozen["fused"]["p95_ms"] != BASELINE_FUSED_P95_MS:
         raise RuntimeError("e002_baseline_mismatch")
 
 
@@ -380,16 +380,16 @@ async def main() -> int:
             results["staged_retrieval"] = staged
             results["g3_comparison"] = {
                 "basis": {
-                    "baseline_file": E002_BASELINE_FILE,
-                    "baseline_tag": E002_BASELINE_TAG,
+                    "baseline_file": RETRIEVAL_BASELINE_FILE,
+                    "baseline_tag": RETRIEVAL_BASELINE_TAG,
                     "dataset": (
                         f"rows_per_user={args.rows}, users={args.users}, "
                         f"limit={args.limit}, iterations={args.iterations}"
                     ),
-                    "frozen_dense_p50_ms": E002_DENSE_P50_MS,
-                    "frozen_fused_p95_ms": E002_FUSED_P95_MS,
-                    "stricter_2x_limit_ms": E002_STRICTER_2X_LIMIT_MS,
-                    "fused_2x_limit_ms": E002_FUSED_2X_LIMIT_MS,
+                    "frozen_dense_p50_ms": BASELINE_DENSE_P50_MS,
+                    "frozen_fused_p95_ms": BASELINE_FUSED_P95_MS,
+                    "stricter_2x_limit_ms": BASELINE_STRICTER_2X_LIMIT_MS,
+                    "fused_2x_limit_ms": BASELINE_FUSED_2X_LIMIT_MS,
                 },
                 "measured": {
                     "same_host_v1_fused_p95_ms": fused_p95,
@@ -398,13 +398,13 @@ async def main() -> int:
                 },
                 "verdict": {
                     "v1_fused_vs_stricter_2x": (
-                        "within_2x" if fused_p95 <= E002_STRICTER_2X_LIMIT_MS else "documented_regression"
+                        "within_2x" if fused_p95 <= BASELINE_STRICTER_2X_LIMIT_MS else "documented_regression"
                     ),
                     "v2_staged_vs_stricter_2x": (
-                        "within_2x" if staged_p95 <= E002_STRICTER_2X_LIMIT_MS else "documented_regression"
+                        "within_2x" if staged_p95 <= BASELINE_STRICTER_2X_LIMIT_MS else "documented_regression"
                     ),
                     "v2_staged_vs_fused_2x": (
-                        "within_2x" if staged_p95 <= E002_FUSED_2X_LIMIT_MS else "documented_regression"
+                        "within_2x" if staged_p95 <= BASELINE_FUSED_2X_LIMIT_MS else "documented_regression"
                     ),
                 },
             }

@@ -1,13 +1,11 @@
 # Four-Channel Contract
 
-**Task:** `MA-013` · **Status: frozen (r9, `V2-D48`).** Every proposal in section 5 is decided; a change needs a
-new `V2-Dnn`. Specification plus an executable reference model; the database
-implementation belongs to `E-017`, the fuzz to `E-035`. **References:** `ARCHITECTURE_V2.md` sections 2.2, 2.3,
-7, 9.1-9.3, `V2-D24`, `V2-D28`, `INVARIANT_LEDGER.md` (`I1′`, `I14`), `THREAT_MODEL.md` (T-10).
+**Status:** Canonical & enforced (`V2-D48`). Specification plus executable reference model (`tests/test_channel_membership_model.py`),
+database assembly (`src/custom_memory_engine/engine/channels.py`), and fuzz gates (`tests/test_channel_integrity.py`,
+`tests/test_channel_integrity_budget.py`, `tests/integration/test_change_channel_integrity_db.py`). **References:** `ARCHITECTURE_V2.md` §§2.2, 2.3,
+7, 9.1–9.3, `V2-D24`, `V2-D28`, `INVARIANT_LEDGER.md` (`I1′`, `I14`), `THREAT_MODEL.md` (`T-10`).
 
-The original draft listed three channels and never said where a **contradiction** goes, or whether a
-**verified abstraction** is a fact or a hypothesis. This document freezes the contract that `E-017` is
-written against: which channel an artifact belongs to, and what a rendered item must carry.
+This document defines which channel an artifact belongs to and what a rendered item must carry.
 
 ## 1. Membership is a pure function
 
@@ -127,22 +125,22 @@ Without (5) an expired preference would still render as a verified fact.
 
 ### 2.4 Candidates and rejected writes are not artifacts
 
-The admission flow in section 2.2 ends in `rejected, with reason code`, and v1 stores `candidate`,
+The admission flow in section 2.2 ends in `rejected, with reason code`, and v1 stored `candidate`,
 `conflict_pending` and `rejected` rows. The closed lifecycle table has no such values. They are gate
 decisions, not artifacts, and have no channel. How v1 staging rows are migrated is decided by `V2-D38` (`candidate`
-and `rejected` → `retired` with a reason code; `MIGRATION_RISK.md` D2).
+and `rejected` → `retired` with a reason code).
+
+### 2.5 `procedures` is about eligibility; matching is retrieval
+
+A procedure belongs to `procedures` when it is grounded and settled. Whether its `preconditions` match the
+current task is the retrieval planner's filter (`engine/planning.py`), not part of membership, so that the function stays
+independent of the query.
 
 ### 2.6 Episodes
 
 An `observed` episode is a fact: it is a record of what a declared source said, with provenance (section 9.1
 puts `observed` in `facts`). Episodes are never `asserted`, since nothing about them is adjudicated, and an `inferred`
 episode (a reconstructed event) is a hypothesis like any inference.
-
-### 2.5 `procedures` is about eligibility; matching is retrieval
-
-A procedure belongs to `procedures` when it is grounded and settled. Whether its `preconditions` match the
-current task is the retrieval planner's filter (`E-031`), not part of membership, so that the function stays
-independent of the query.
 
 ## 3. What a rendered item must carry
 
@@ -203,10 +201,9 @@ def test_P8_provenance_to_unreadable_scope_is_opaque(corpus, q, sel):    # T-10,
 def test_P9_deleting_a_source_never_promotes_to_facts(corpus, d):         # monotone: facts only shrink
 ```
 
-## 5. Decisions (`V2-D48`, r9)
+## 5. Decisions (`V2-D48`)
 
-All six proposals were accepted under Project Owner authority (`APPROVAL.md` Amendment 2), each because the
-alternative weakened `I1′`, `I14` or Tier B's inability to adjudicate.
+All six channel-contract decisions below were adopted because each alternative weakened `I1′`, `I14`, or Tier B's inability to adjudicate.
 
 | ID | Decision | Basis | Verification |
 |---|---|---|---|

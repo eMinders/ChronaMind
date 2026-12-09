@@ -1,4 +1,4 @@
-"""Cascaded entity resolution: deterministic shortlist first, a model only for the borderline rest (``V2-D90``).
+"""Cascaded entity resolution: deterministic shortlist first, a model only for the borderline rest.
 
 ChronaMind stores entities as **opaque, principal-scoped ids** (migration 10, ``subject_entity_id`` in 19): a claim can
 name an entity only through a composite foreign key that proves the entity exists, belongs to the same principal and
@@ -8,14 +8,14 @@ to them have to be matched before the typed link can be written.
 
 This module does that matching in the cascade Graphiti demonstrated is the right cost curve:
 
-=====================  ============================================  =========  ==========================
-stage                  what it decides                               cost       coverage in practice
-=====================  ============================================  =========  ==========================
-``exact``              normalized label equality                     0 queries  the majority of mentions
-``trigram``            ``pg_trgm`` similarity over labels           one query  spelling and transliteration
-``vector``             cosine over the entity's embedding, if any    one query  paraphrase and cross-lingual
-``adjudicate``         an injected model, for what is left          1 batched  "my boss" -> "Ahmed"
-=====================  ============================================  =========  ==========================
+===================== ============================================ ========= ==========================
+stage what it decides cost coverage in practice
+===================== ============================================ ========= ==========================
+``exact`` normalized label equality 0 queries the majority of mentions
+``trigram`` ``pg_trgm`` similarity over labels one query spelling and transliteration
+``vector`` cosine over the entity's embedding, if any one query paraphrase and cross-lingual
+``adjudicate`` an injected model, for what is left 1 batched "my boss" -> "Ahmed"
+===================== ============================================ ========= ==========================
 
 The cascade matters because the alternative -- one model call per mention -- is what makes Graphiti's and Cognee's
 write paths slow and expensive. Everything that can be decided deterministically is decided before a model is asked,
@@ -34,6 +34,7 @@ bugs come from.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
@@ -53,7 +54,7 @@ from custom_memory_engine.engine.hybrid import trgm_schema
 #: ``pg_trgm`` similarity above which a label is a *candidate* worth adjudicating. Below it, no relation.
 TRIGRAM_FLOOR = 0.45
 #: Cosine similarity above which an entity embedding is a *candidate*. **Measured, and deliberately high**
-#: (`V2-D101`, `reports/entity_resolution/README.md`): a cross-script or transliterated mention sits at 0.50-0.79
+#: (`reports/entity_resolution/README.md`): a cross-script or transliterated mention sits at 0.50-0.79
 #: against its entity and 0.35-0.49 against the rest, so 0.75 keeps the strongest cross-script proposals while
 #: filtering the merely-similar. The floor is not a merge threshold — see :func:`resolve_mention` — because two
 #: *different* entities of the same shape are nearly identical in embedding space ("Munich office" scores 0.769 against
@@ -64,12 +65,16 @@ AMBIGUITY_MARGIN = 0.02
 #: How many candidates each stage may produce.
 CANDIDATE_LIMIT = 5
 
+#: Width of ``entity.embedding_1024`` (migration 26). Non-1024-dim embedders skip the entity vector stage cleanly.
+ENTITY_EMBEDDING_DIMENSIONS = 1024
+#: Sentinel returned by an ``EntityAdjudicator`` to confirm that none of the candidates match and a new entity
+#: should be created (distinct from ``None``, which indicates abstention or ambiguity).
+NEW_ENTITY = "__new_entity__"
+
 type MatchStage = Literal["exact", "trigram", "vector", "adjudicated", "unresolved", "created"]
 
-#: Stripped from a label before comparison. Disposing of an Arabic definite article or an English possessive changes
-#: no meaning in a *label*, and leaving them in means "Ahmed's" never matches "Ahmed". Nothing else is folded, and in
-#: particular diacritics are kept: ``أحمد`` and ``احمد`` are different spellings, and an entity resolver that merges
-#: them without evidence will eventually merge two people.
+#: English possessive suffixes stripped before exact label comparison. Diacritics are kept so distinct
+#: spellings are decided by adjudication rather than silently merged.
 _POSSESSIVE = ("'s", "’s")
 
 
@@ -118,7 +123,7 @@ class EntityAdjudicator(Protocol):
     about, or ``None``. ``None`` is a valid and common answer: "my boss" with three bosses in the scope is genuinely
     undecidable from the mention alone, and a wrong attach is worse than no attach.
 
-    Asynchronous because the real implementation is a model call (``V2-D106``). An answer that is not one of the
+    Asynchronous because the real implementation is a model call. An answer that is not one of the
     offered ids is treated as an abstention by :func:`resolve_mention`, never as an attach: a model that invents an id
     must not be able to point a claim at an entity the deterministic stages did not propose.
     """
@@ -151,6 +156,7 @@ async def resolve_mention(
     embedding: Sequence[float] | None = None,
     embedding_model: str | None = None,
     adjudicator: EntityAdjudicator | None = None,
+    context: str | None = None,
     schema_name: str = "cme_engine",
 ) -> ResolutionOutcome:
     """Resolve one mention inside the caller's scope, cheapest stage first.
@@ -206,7 +212,7 @@ async def resolve_mention(
         candidate.entity_id for candidate in candidates[1:] if abs(candidate.score - best.score) <= AMBIGUITY_MARGIN
     )
     proposed = (best.entity_id, *rivals)
-    # A vector proposal is never a merge on its own (`V2-D101`): the bi-encoder scored "Munich office" 0.769 against
+    # A vector proposal is never a merge on its own: the bi-encoder scored "Munich office" 0.769 against
     # "Berlin office", so a cosine above the floor is a reason to *ask*, not an identity. Without an adjudicator the
     # mention stays unresolved — not created (a second row beside one the resolver already found is a duplicate
     # identity), and not attached (a guess).
@@ -219,14 +225,32 @@ async def resolve_mention(
     # With an adjudicator, every proposal is confirmed: the deterministic stages propose, and a merge the engine
     # performs should be one it was allowed to perform. An abstention is `unresolved`, for the reason above.
     offered = [(item.entity_id, item.label) for item in candidates]
-    chosen = await adjudicator.choose(label, offered)
+    chosen = await _invoke_entity_adjudicator(adjudicator, label, offered, context=context)
+    if chosen == NEW_ENTITY:
+        return ResolutionOutcome(label, "created", mention_stage="created")
     if chosen is None or chosen not in {entity_id for entity_id, _ in offered}:
-        # An id the resolver did not offer is an abstention, never an attach (`V2-D106`): a model must not be able to
-        # name an entity the scoped stages did not find, even one that exists in this scope.
         return ResolutionOutcome(label, "unresolved", None, proposed)
     chosen_candidate = next(item for item in candidates if item.entity_id == chosen)
     adjudicated_stage: ResolutionStage = "vector" if chosen_candidate.stage == "vector" else "trigram"
     return ResolutionOutcome(label, "adjudicated", chosen, mention_stage=adjudicated_stage)
+
+
+async def _invoke_entity_adjudicator(
+    adjudicator: EntityAdjudicator,
+    mention: str,
+    offered: Sequence[tuple[str, str]],
+    *,
+    context: str | None,
+) -> str | None:
+    """Invoke ``adjudicator.choose``, passing ``context`` when the implementation accepts it."""
+    if context is not None:
+        try:
+            params = inspect.signature(adjudicator.choose).parameters
+            if "context" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                return await adjudicator.choose(mention, offered, context=context)  # type: ignore[call-arg]
+        except (TypeError, ValueError):
+            pass
+    return await adjudicator.choose(mention, offered)
 
 
 async def _vector_candidates(
@@ -246,7 +270,7 @@ async def _vector_candidates(
     """
     from custom_memory_engine.engine.hybrid import vector_literal
 
-    if not embedding:
+    if not embedding or len(embedding) != ENTITY_EMBEDDING_DIMENSIONS:
         return ()
     if embedding_model is not None and (not isinstance(embedding_model, str) or not embedding_model.strip()):
         raise ResolutionError("embedding_model_required")
@@ -283,15 +307,7 @@ async def _similar_candidates(
     normalized: str,
     schema_name: str,
 ) -> tuple[EntityCandidate, ...]:
-    """The trigram stage: one indexed query over ``canonical_name``.
-
-    **The vector stage is gone, and that is a correction rather than a simplification.** The earlier version queried
-    ``entity.label`` and ``entity.embedding``; the table has ``canonical_name`` and no embedding column at all
-    (migration 10: entities are short labels, and a vector per name was never built). The resolver had only ever
-    run against a fake table, so nothing caught it. Restoring the vector stage needs a migration that adds the
-    column; until then the honest cascade is exact, alias, trigram, adjudicator, and a mention two spelling edits
-    away is *unresolved* rather than silently created twice.
-    """
+    """The trigram stage: one indexed query over ``canonical_name`` using ``pg_trgm`` similarity."""
     schema = await trgm_schema(connection)
     if schema is None:
         # No `pg_trgm`: the trigram stage cannot run, so the cascade degrades to exact + alias + adjudicator.
@@ -350,7 +366,7 @@ async def create_entity(
         # model without its vector is a claim about nothing.
         raise ResolutionError("embedding_and_model_must_be_paired")
     async with connection.transaction():
-        if embedding is not None:
+        if embedding is not None and len(embedding) == ENTITY_EMBEDDING_DIMENSIONS:
             from custom_memory_engine.engine.hybrid import vector_literal
 
             async with connection.cursor() as cursor:
@@ -398,6 +414,8 @@ async def create_entity(
 __all__ = [
     "AMBIGUITY_MARGIN",
     "CANDIDATE_LIMIT",
+    "ENTITY_EMBEDDING_DIMENSIONS",
+    "NEW_ENTITY",
     "TRIGRAM_FLOOR",
     "VECTOR_FLOOR",
     "EntityAdjudicator",

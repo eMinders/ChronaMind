@@ -1,4 +1,4 @@
-"""Scheduled per-tenant maintenance orchestration (``#255``, ``A-014``, ``V2-D119``).
+"""Scheduled per-tenant maintenance orchestration.
 
 Periodic maintenance executes ``expire`` and ``purge_working`` across configured tenants under ``CME_RUNTIME_ROLE``
 and enqueues ``rebuild_index`` work for ``cme-worker`` to drain (``closure_hash`` per tenant, ``fts``/``vector`` once
@@ -26,7 +26,7 @@ from custom_memory_engine.engine.index_maintenance import LOGICAL_INDEXES, Logic
 from custom_memory_engine.engine.purge import PurgeReceipt
 from custom_memory_engine.model.axes import FACETS
 from custom_memory_engine.profile import (
-    V2_D14_EXPIRY_DAYS,
+    DEFAULT_FACET_EXPIRY_DAYS,
     ExpiryPolicy,
     Profile,
     RenderConventions,
@@ -43,10 +43,10 @@ DEFAULT_INDEXES: tuple[LogicalIndex, ...] = ("fts", "vector", "closure_hash")
 
 
 def default_maintenance_profile() -> Profile:
-    """Generic non-forked maintenance profile carrying the ``V2-D14`` expiry policy."""
+    """Default maintenance profile carrying standard abstraction expiry windows."""
     return Profile(
         name="maintenance-default",
-        description="Default maintenance profile carrying V2-D14 abstraction expiry windows.",
+        description="Default maintenance profile carrying standard abstraction expiry windows.",
         kinds=("episode", "claim", "procedure", "abstraction"),
         operators=("consolidation",),
         retention=RetentionPolicy(
@@ -64,7 +64,7 @@ def default_maintenance_profile() -> Profile:
             channel_budget_share={"facts": 0.5, "hypotheses": 0.2, "procedures": 0.2, "conflicts": 0.1},
         ),
         facets=FACETS,
-        abstraction_expiry=ExpiryPolicy(days_by_facet=dict(V2_D14_EXPIRY_DAYS), status="decided"),
+        abstraction_expiry=ExpiryPolicy(days_by_facet=dict(DEFAULT_FACET_EXPIRY_DAYS), status="decided"),
     )
 
 
@@ -85,7 +85,7 @@ class MaintenanceSettings:
     def __post_init__(self) -> None:
         if not isinstance(self.role, str) or not self.role.strip():
             raise ValueError("cme_runtime_role_required")
-        if not self.users or any(not isinstance(u, str) or not u.strip() for u in self.users):
+        if any(not isinstance(u, str) or not u.strip() for u in self.users):
             raise ValueError("cme_worker_users_required")
         if not isinstance(self.schema, str) or not self.schema.strip():
             raise ValueError("cme_schema_invalid")
@@ -148,9 +148,13 @@ def settings_from_environment(environment: Mapping[str, str]) -> MaintenanceSett
             raise ValueError(f"{name.lower()}_required")
         return value
 
-    users = tuple(item.strip() for item in environment.get("CME_WORKER_USERS", "").split(",") if item.strip())
-    if not users:
-        raise ValueError("cme_worker_users_required")
+    raw_users = environment.get("CME_WORKER_USERS", "").strip()
+    if raw_users == "*":
+        users: tuple[str, ...] = ()
+    else:
+        users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
+        if not users:
+            raise ValueError("cme_worker_users_required")
 
     raw_interval = environment.get("CME_MAINTENANCE_INTERVAL_SECONDS", "86400").strip() or "86400"
     try:
@@ -230,19 +234,30 @@ def _indexes_for_tenant(indexes: tuple[LogicalIndex, ...], *, is_first: bool) ->
     return tuple(selected)
 
 
+async def _target_users(connection: AsyncConnection, settings: MaintenanceSettings) -> tuple[str, ...]:
+    """Return configured users, or dynamically discover all tenants from ``app_user`` when ``users`` is empty."""
+    if settings.users:
+        return settings.users
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL("SELECT id FROM {u} ORDER BY id").format(u=sql.Identifier(settings.schema, "app_user"))
+        )
+        return tuple(str(row[0]) for row in await cursor.fetchall())
+
+
 async def run_maintenance_once(
     connection: AsyncConnection,
     settings: MaintenanceSettings,
     *,
     dry_run: bool = False,
 ) -> MaintenanceReport:
-    """Execute one maintenance cycle across all configured tenants."""
+    """Execute one maintenance cycle across all configured (or discovered) tenants."""
     if connection.info.transaction_status != pq.TransactionStatus.IDLE:
         raise RuntimeError("maintenance_requires_idle_connection")
 
     effective_profile = settings.profile or default_maintenance_profile()
     results: list[TenantMaintenanceResult] = []
-    for idx, user in enumerate(settings.users):
+    for idx, user in enumerate(await _target_users(connection, settings)):
         scope = user_scope(user).text
         try:
             if dry_run:
@@ -337,8 +352,8 @@ async def serve_maintenance(
 
 
 __all__ = [
+    "DEFAULT_FACET_EXPIRY_DAYS",
     "DEFAULT_INDEXES",
-    "V2_D14_EXPIRY_DAYS",
     "MaintenanceReport",
     "MaintenanceSettings",
     "TenantMaintenanceResult",

@@ -1,4 +1,4 @@
-"""A generic OpenAI-compatible chat client, and the extractor/adjudicator built on it (``V2-D94``).
+"""A generic OpenAI-compatible chat client, and the extractor/adjudicator built on it.
 
 **Why not an SDK.** The wire format is four fields of JSON. ``openai==2.x`` would add a dependency tree, a client
 object with its own retry and timeout policy, and a version pin that couples the lock file to one vendor's release
@@ -27,12 +27,12 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any, cast
 
 import httpx
 import structlog
 
-from custom_memory_engine.integrations.anchored_preferences import anchored_default
 from custom_memory_engine.integrations.wire import (
     Completion,
     ModelClient,
@@ -40,6 +40,7 @@ from custom_memory_engine.integrations.wire import (
     parse_json_text,
     post_with_backoff,
 )
+from custom_memory_engine.semantic.conflict import Neighbour
 from custom_memory_engine.semantic.contracts import (
     ASSERTION_MODES,
     RELATIONS,
@@ -54,6 +55,7 @@ from custom_memory_engine.semantic.contracts import (
     TemporalBounds,
     UmFacet,
 )
+from custom_memory_engine.semantic.entities import NEW_ENTITY
 from custom_memory_engine.semantic.slots import SlotError, normalize_slot
 
 logger = structlog.get_logger(__name__)
@@ -178,8 +180,6 @@ def _completion(body: Mapping[str, Any], fallback_model: str, latency_ms: float)
         finish_reason=str((choices[0] or {}).get("finish_reason") or "") if choices else "",
     )
 
-
-# --------------------------------------------------------------------------------------------- the extraction prompt
 
 EXTRACTION_SYSTEM = """You extract durable claims about the user from one turn of a conversation.
 
@@ -309,7 +309,7 @@ def _extraction_system(prompt_version: str) -> str:
         return EXTRACTION_SYSTEM_V6
     if prompt_version == "extract-v3":
         return EXTRACTION_SYSTEM
-    if prompt_version in ("extract-v4", "extract-v4-anchored"):
+    if prompt_version == "extract-v4":
         return EXTRACTION_SYSTEM_V4
     if prompt_version == "extract-v5":
         return EXTRACTION_SYSTEM_V5
@@ -377,25 +377,6 @@ def parse_extraction(
         if isinstance(raw, Mapping) and (key := _preference_slot(raw)):
             by_slot.setdefault(key, []).append(raw)
     approved = {key for key, proposals in by_slot.items() if _unambiguous_default(proposals, source)}
-    anchored: set[str] = set()
-    if decoder_version == "extract-v4-anchored":
-        context_quotes = {
-            raw["quote"]
-            for raw in raw_claims
-            if isinstance(raw, Mapping)
-            and raw.get("kind") == "claim"
-            and raw.get("um_facet") == "context"
-            and raw.get("assertion_mode") == "asserted"
-            and raw.get("preference_scope") is None
-            and isinstance(raw.get("quote"), str)
-            and raw["quote"].strip()
-        }
-        anchored = {
-            key
-            for key, proposals in by_slot.items()
-            if anchored_default(proposals, source, occurred_at, context_quotes)
-        }
-        approved.update(anchored)
     selections = Counter(
         item["target"]["handle"]
         for item in raw_claims
@@ -405,14 +386,6 @@ def parse_extraction(
         and isinstance(item["target"].get("handle"), str)
     )
     for raw_index, raw in enumerate(raw_claims):
-        if (
-            anchored
-            and isinstance(raw, Mapping)
-            and raw.get("preference_scope") == "current_default"
-            and _preference_slot(raw) in anchored
-        ):
-            # The date corroborates the phrase. The governed write path uses the turn instant for absent bounds.
-            raw = {**raw, "temporal": None}
         try:
             claim = _claim(raw, source=source, approved=approved, decoder_version=decoder_version)
         except ContractError:
@@ -456,9 +429,7 @@ def _preference_slot(raw: Mapping) -> str | None:
         slot = normalize_slot(_parsed_slot(raw))
     except SlotError:
         return None
-    if slot == "feedback_format" or raw.get("preference_scope") is not None:
-        return slot
-    if _self_preference(raw):
+    if raw.get("preference_scope") is not None or _self_preference(raw):
         return slot
     return None
 
@@ -618,122 +589,161 @@ def _temporal(raw: Any) -> TemporalBounds:
     )
 
 
-# ------------------------------------------------------------------------------------------- the relation adjudicator
+ADJUDICATION_SYSTEM = """You decide how one new statement relates to existing memories of the same user.
 
-ADJUDICATION_SYSTEM = """You decide how one new statement relates to one existing memory of the same user.
+Statements may be in different languages or scripts (Arabic, English, Arabizi, or a mix); judge the meaning, not the
+wording. Use timestamps when provided to distinguish a newer update from a concurrent contradiction.
 
-The two may be in different languages or scripts (Arabic, English, Arabizi, or a mix); judge the meaning, not the
-wording.
-
-Return JSON only: {"relation": "...", "confidence": 0.0-1.0, "rationale": "..."} with relation one of:
+Return JSON only: {"relations": [{"n": 1, "relation": "..."}, ...]} with one entry per candidate number 1..N, where
+relation is one of:
 - "duplicate": they say the same thing; the new one adds nothing.
 - "additive": the new one adds information and the old one stays true (a further detail, a second item).
-- "update": the new one is a later value of the same attribute (a move, a new job, a changed time).
+- "update": the new one is a later value of the same attribute (a move, a new job, a changed preference or time).
 - "correction": the new one says the old one was wrong (the user fixes a mistake).
-- "contradiction": both cannot be true at the same time and nothing says which is newer.
+- "contradiction": both cannot be true at the same time and nothing says which is newer or right.
 - "unrelated": about different things, or about a different person.
 
-Judge only the two texts. Do not use outside knowledge. If the new statement is vaguer than the old one, prefer
-"duplicate" or "unrelated" over "correction"."""
+Judge only the supplied texts and metadata. Do not use outside knowledge. If the new statement is vaguer than an
+existing memory, prefer "duplicate" or "unrelated" over "correction"."""
 
 
 class OpenAiCompatibleAdjudicator:
-    """A :class:`RelationAdjudicator` that asks a model which of five relations holds.
+    """A :class:`RelationAdjudicator` that classifies candidate neighbours in a single batched LLM call.
 
-    The model chooses a *label*, never an action: ``conflict.commit_strategy`` maps the label onto what the engine
-    does, applies the authority veto, and the exclusion constraint has the last word. So a model that answers wrongly
-    produces a wrong label the deterministic layer can reject, not a wrong write.
+    The model chooses a relation label per candidate; ``conflict.commit_strategy`` maps the label to a write
+    strategy, enforces the authority ladder, and defers to database exclusion constraints.
     """
 
     def __init__(self, client: ModelClient) -> None:
         self.client = client
 
     async def adjudicate(
-        self, claim: ExtractedClaim, existing: Sequence[tuple[str, str]], *, language: str | None = None
+        self,
+        claim: ExtractedClaim,
+        existing: Sequence[tuple[str, str]],
+        *,
+        language: str | None = None,
+        neighbours: Sequence[Neighbour] | None = None,
+        occurred_at: object | None = None,
     ) -> Sequence[AdjudicatedRelation]:
-        """One call per candidate: a batch would make the model compare candidates with each other, which is exactly
-        the ordering bias the protocol forbids."""
+        """Classify all shortlisted neighbours in one batched JSON completion with slot and temporal metadata."""
         del language
-        relations: list[AdjudicatedRelation] = []
-        for candidate_id, content in existing:
-            messages = [
-                {"role": "system", "content": ADJUDICATION_SYSTEM},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "new_statement": claim.content,
-                            "existing_memory": content,
-                            "new_slot": claim.semantic_slot,
-                        },
-                        ensure_ascii=False,
-                    ),
-                },
-            ]
-            try:
-                document = await self.client.complete_json(messages, max_tokens=256)
-            except ModelError:
-                continue  # no opinion is a valid answer; `commit_strategy` then falls back to insert
-            if not isinstance(document, Mapping):
-                continue
-            relation = document.get("relation")
-            if relation not in RELATIONS:
-                continue
-            rationale = document.get("rationale")
-            relations.append(
-                AdjudicatedRelation(
-                    existing_id=candidate_id,
-                    relation=relation,
-                    # content-free by construction: the model's own words never reach a stored row
-                    rationale="model_adjudication" if not isinstance(rationale, str) else "model_adjudication",
-                )
+        if not existing:
+            return ()
+        by_id = {n.version_id: n for n in (neighbours or ())}
+        candidates_payload: list[dict[str, object]] = []
+        for index, (candidate_id, content) in enumerate(existing, start=1):
+            item: dict[str, object] = {"n": index, "memory": content}
+            meta = by_id.get(candidate_id)
+            if meta is not None:
+                if meta.semantic_slot or meta.preference_slot:
+                    item["slot"] = meta.semantic_slot or meta.preference_slot
+                if meta.event_start is not None:
+                    item["valid_from"] = meta.event_start.isoformat()
+                if meta.recorded_at is not None:
+                    item["recorded_at"] = meta.recorded_at.isoformat()
+            candidates_payload.append(item)
+        user_payload: dict[str, object] = {
+            "new_statement": claim.content,
+            "new_slot": claim.semantic_slot,
+            "candidates": candidates_payload,
+        }
+        if occurred_at is not None:
+            user_payload["occurred_at"] = (
+                occurred_at.isoformat() if isinstance(occurred_at, datetime) else str(occurred_at)
             )
-        return tuple(relations)
+        messages = [
+            {"role": "system", "content": ADJUDICATION_SYSTEM},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ]
+        try:
+            document = await self.client.complete_json(messages, max_tokens=max(256, 48 * len(existing)))
+        except ModelError:
+            return ()
+        if not isinstance(document, Mapping):
+            return ()
+        relations: list[AdjudicatedRelation] = []
+        raw_list = document.get("relations")
+        if isinstance(raw_list, list):
+            seen: set[int] = set()
+            for entry in raw_list:
+                if not isinstance(entry, Mapping):
+                    continue
+                n = entry.get("n")
+                relation = entry.get("relation")
+                if (
+                    isinstance(n, bool)
+                    or not isinstance(n, int)
+                    or not 1 <= n <= len(existing)
+                    or n in seen
+                    or relation not in RELATIONS
+                ):
+                    continue
+                seen.add(n)
+                relations.append(
+                    AdjudicatedRelation(
+                        existing_id=existing[n - 1][0],
+                        relation=relation,
+                        rationale="model_adjudication",
+                    )
+                )
+            return tuple(relations)
+        # Backwards-compatible fallback when a model or single-candidate fixture answers {"relation": "..."}.
+        relation = document.get("relation")
+        if len(existing) == 1 and relation in RELATIONS:
+            return (
+                AdjudicatedRelation(
+                    existing_id=existing[0][0],
+                    relation=relation,
+                    rationale="model_adjudication",
+                ),
+            )
+        return ()
 
 
 ENTITY_SYSTEM = """You decide whether a mention in a user's message refers to one of the user's known entities.
 
-You get the mention and a numbered list of candidates. The mention and a candidate may be written in different scripts
-or languages (Arabic and English, a transliteration, a nickname): judge whether they denote the same real-world person,
-place, organisation or thing.
+You get the mention, optional sentence context, and a numbered list of candidates. The mention and a candidate may be
+written in different scripts or languages (Arabic and English, a transliteration, a nickname, or a role description):
+judge whether they denote the same real-world person, place, organisation or thing.
 
-Return JSON only: {"match": N} where N is the number of the one candidate the mention certainly refers to, or
-{"match": null} when none does or you cannot be sure. Two different things with similar names (two offices in two
-cities, "Project Alpha" and "Project Beta", two people who share a first name) are NOT a match. When in doubt, answer
-null: a missed match is repaired later, a wrong match attaches the user's memories to the wrong entity."""
+Return JSON only:
+- {"match": N} when candidate N is certainly the same real-world entity.
+- {"match": null, "distinct": true} when the mention clearly denotes a DIFFERENT real-world entity from every candidate
+  (e.g. "Munich office" vs "Berlin office", "Project Beta" vs "Project Alpha") and should be created as its own entity.
+- {"match": null, "distinct": false} when it is genuinely ambiguous or you cannot be sure (e.g. "Sara" with two
+  candidates named Sara and insufficient context)."""
 
 
 class OpenAiCompatibleEntityAdjudicator:
-    """An :class:`~custom_memory_engine.semantic.entities.EntityAdjudicator` backed by a chat model (``V2-D106``).
+    """An :class:`~custom_memory_engine.semantic.entities.EntityAdjudicator` backed by a chat model.
 
-    **The model sees numbers, never ids.** Candidates are presented as ``1..n`` and the answer is mapped back here, so
-    an entity id never enters a prompt (where it would be one more identifier a provider logs) and a model cannot
-    answer with an id it was not offered: anything but an in-range integer or ``null`` is an abstention. The resolver
-    re-checks membership too (`semantic.entities.resolve_mention`), so the fence holds even for another adapter.
-
-    A model failure is an abstention, not an error: the mention stays unresolved, which is the safe outcome.
+    Candidates are presented as ``1..n`` (never raw IDs) and mapped back locally. Returns the matched entity id,
+    :data:`~custom_memory_engine.semantic.entities.NEW_ENTITY` when the model confirms the mention is clearly distinct,
+    or ``None`` on ambiguity or error.
     """
 
     def __init__(self, client: ModelClient) -> None:
         self.client = client
 
-    async def choose(self, mention: str, candidates: Sequence[tuple[str, str]]) -> str | None:
+    async def choose(
+        self,
+        mention: str,
+        candidates: Sequence[tuple[str, str]],
+        *,
+        context: str | None = None,
+    ) -> str | None:
         if not candidates:
             return None
+        payload: dict[str, object] = {
+            "mention": mention,
+            "candidates": [{"n": index, "name": label} for index, (_, label) in enumerate(candidates, start=1)],
+        }
+        if context:
+            payload["context"] = context
         messages = [
             {"role": "system", "content": ENTITY_SYSTEM},
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {
-                        "mention": mention,
-                        "candidates": [
-                            {"n": index, "name": label} for index, (_, label) in enumerate(candidates, start=1)
-                        ],
-                    },
-                    ensure_ascii=False,
-                ),
-            },
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ]
         try:
             document = await self.client.complete_json(messages, max_tokens=64)
@@ -742,6 +752,8 @@ class OpenAiCompatibleEntityAdjudicator:
         if not isinstance(document, Mapping):
             return None
         match = document.get("match")
+        if match is None:
+            return NEW_ENTITY if document.get("distinct") is True else None
         if isinstance(match, bool) or not isinstance(match, int) or not 1 <= match <= len(candidates):
             return None
         return candidates[match - 1][0]
@@ -753,6 +765,7 @@ __all__ = [
     "OpenAiCompatibleEntityAdjudicator",
     "EXTRACTION_SYSTEM",
     "EXTRACTION_SYSTEM_V4",
+    "EXTRACTION_SYSTEM_V5",
     "EXTRACTION_SYSTEM_V6",
     "ChatClient",
     "Completion",

@@ -333,7 +333,7 @@ def test_no_model_call_is_made() -> None:
         assert needle not in text.lower(), f"a model client name appears in the planner: {needle}"
 
 
-def test_the_stages_are_named_for_e036() -> None:
+def test_the_stages_match_architecture_order() -> None:
     """Criterion 10: the five stages are named with ``ARCHITECTURE_V2.md`` §9's words, in order.
 
     ``E-036`` (#206) measures these names; if the two lists drift, per-stage cost attributes to a stage that is not

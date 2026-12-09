@@ -1,4 +1,4 @@
-"""Service-boundary tenant guard: transaction-local role and tenant context (RL-071, Invariant 7).
+"""Service-boundary tenant guard: transaction-local role and tenant context (Invariant 7).
 
 ``tenant_scope`` is the single entry point a service layer uses to run engine calls for one
 authenticated user. It validates the identity before any statement runs, opens the transaction

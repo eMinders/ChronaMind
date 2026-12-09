@@ -22,7 +22,7 @@ def test_documented_numeric_tables_parse_and_pass() -> None:
     assert checker.audit_documented_tables(document) == []
 
 
-def test_sparse_r3_regression_rejects_unknown_outcomes() -> None:
+def test_sparse_unknown_outcomes_fail_admission_bound() -> None:
     row = checker.ledger(5, 0, 45)
 
     assert row["conf_lower"] == pytest.approx(0.0333, abs=5e-4)

@@ -22,8 +22,8 @@ from custom_memory_engine.semantic.authority import (
     may_supersede,
     quarantine,
     rank_for,
-    strongest,
     version_authority,
+    weakest_authority,
 )
 
 #: The table migration 24's generated column must produce, and `test_migration_m24` asserts directly.
@@ -56,9 +56,9 @@ def test_an_empty_source_type_is_refused_rather_than_ranked() -> None:
 
 def test_a_claim_is_as_authoritative_as_its_weakest_support() -> None:
     """One user quote must not act as cover for nine web pages."""
-    assert strongest([USER, USER, USER]) == USER
-    assert strongest([USER, THIRD_PARTY]) == THIRD_PARTY
-    assert strongest([]) == THIRD_PARTY
+    assert weakest_authority([USER, USER, USER]) == USER
+    assert weakest_authority([USER, THIRD_PARTY]) == THIRD_PARTY
+    assert weakest_authority([]) == THIRD_PARTY
 
 
 def test_a_version_takes_the_weakest_rank_of_its_evidence() -> None:

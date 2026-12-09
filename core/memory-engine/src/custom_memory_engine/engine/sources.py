@@ -1,4 +1,4 @@
-"""Read a memory version's evidence as generalised sources (M4, E-013).
+"""Read a memory version's evidence as generalised sources (M4).
 
 Retrieval with provenance: each stored source is a ``(source_type, source_ref, span, content_hash)`` reference plus
 its evidence role. ``in_deletion_boundary`` is ``False`` for an ``external`` source, whose content the engine

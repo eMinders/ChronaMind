@@ -1,6 +1,6 @@
-"""Erasure markers: what a deletion erased besides its target, surviving a restore (``T-46``, ``V2-D125``).
+"""Erasure markers: what a deletion erased besides its target, surviving a restore (``T-46``).
 
-A deletion's journal entry (``V2-D122``) names its *target* by an HMAC digest. That is enough to re-apply it to a
+A deletion's journal entry names its *target* by an HMAC digest. That is enough to re-apply it to a
 backup that still holds the target, and nothing more: a restore also brings back everything else the deletion had
 erased, and two of those things re-create the deleted memory on their own --
 
@@ -39,7 +39,7 @@ type MarkerKind = Literal["write", "turn"]
 
 MARKER_KINDS: tuple[MarkerKind, ...] = ("write", "turn")
 
-#: What a reconciliation row records about *how* the database was reconciled (`T-49`, `V2-D128`). A fresh install and
+#: What a reconciliation row records about *how* the database was reconciled (`T-49`). A fresh install and
 #: an operator's assertion reconcile nothing; a replay is told what kind of restore it is reconciling after.
 type ReconciledBy = Literal["fresh-install", "operator-assertion", "replay"]
 
@@ -264,7 +264,7 @@ _IDENTITY: LiteralString = "pg_catalog.to_regclass(%s)::oid"
 
 #: The cluster's timeline, from the WAL segment name of the current write position: recovery to a point in time ends on
 #: a new timeline, so it separates a PITR from a live database whose data the restore put back byte for byte. Read this
-#: way rather than through `pg_control_checkpoint()`, whose `timeline_id` reports the checkpoint record's timeline and
+#: way rather than through `pg_control_checkpoint`, whose `timeline_id` reports the checkpoint record's timeline and
 #: can lag a promotion until the next checkpoint. `NULL` in recovery, where there is no write position to name.
 _TIMELINE: LiteralString = (
     "CASE WHEN pg_catalog.pg_is_in_recovery() THEN NULL ELSE "

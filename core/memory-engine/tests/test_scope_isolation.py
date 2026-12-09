@@ -28,7 +28,7 @@ def test_each_matcher_passes_exactly_the_cases_it_should(matcher: str, case: Cas
     assert passes is (case.number not in EXPECTED_FAILURES[matcher]), (matcher, case.name)
 
 
-def test_flawed_r2_predicate_fails_case_1_and_decided_predicate_passes_all() -> None:
+def test_naive_scope_predicate_fails_case_1_and_canonical_predicate_passes_all() -> None:
     by_case = {c.number: c for c in CASES}
     leaked = evaluate(by_case[1], MATCHERS["like_without_separator"][0]) - by_case[1].expected
     assert {path for path, _ in leaked} == {"/u/42/", "/u/4x/", "/u/40/p/a/"}

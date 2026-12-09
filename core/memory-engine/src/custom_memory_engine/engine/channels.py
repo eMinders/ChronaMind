@@ -1,18 +1,18 @@
-"""Four-channel membership and assembly (E-017; ``PLAN/V2/CHANNELS.md``, frozen by ``V2-D48``).
+"""Four-channel membership and assembly (``PLAN/V2/CHANNELS.md``, frozen by ``V2-D48``).
 
 Retrieval results are returned in four channels: ``facts``, ``hypotheses``, ``procedures`` and ``conflicts``;
 an artifact that belongs in none (``retired``) is rendered in no channel and is only visible to
 ``audit_as_of``. This is the runtime mechanism behind three invariants:
 
-* ``I1'``  an inferred guess is never rendered as a fact (the single, bounded exception below);
-* ``I14``  every rendered abstraction carries its bound;
-* ``I17``  provenance into a scope the caller cannot read is opaque (``scope.provenance``, ``V2-D37``).
+* ``I1'`` an inferred guess is never rendered as a fact (the single, bounded exception below);
+* ``I14`` every rendered abstraction carries its bound;
+* ``I17`` provenance into a scope the caller cannot read is opaque (``scope.provenance``).
 
 **Membership is a pure function** of ``(kind, lifecycle, verification, stale, open_contradiction)`` and nothing
 else: not of rank, score, budget, caller or query. :func:`channel_of` is the function in ``CHANNELS.md`` section 1
 and is checked against the executable reference model (``tests/test_channel_membership_model.py``).
 
-**Staleness is derived, never stored** (``V2-D24``). Its inputs (the closure hash among them) are read by
+**Staleness is derived, never stored**. Its inputs (the closure hash among them) are read by
 ``engine/staleness.py``; assembly takes the staleness function as an injected dependency so membership stays a pure
 function, and :func:`stale_of` is the five-cause OR of ``CHANNELS.md`` section 2.3 over those inputs.
 

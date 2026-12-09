@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol, cast
 
+from chronamind_cognition.contracts import PublicAPI as EngineClient
 from custom_memory_engine.api.protected_attributes import contains_protected_attribute
 
 TemplateId = Literal["en.fact", "ar.fact", "code_switch.fact"]
@@ -34,10 +35,6 @@ class ProvenanceMetadata(Protocol):
     source_id: str
     scope_path: str
     readable: bool
-
-
-class EngineClient[C](Protocol):
-    async def call(self, context: C, operation: str, arguments: dict[str, object], /) -> object: ...
 
 
 class TemplateSelector(Protocol):
@@ -104,11 +101,6 @@ class VerifiedRelation:
     @property
     def semantic_identity(self) -> str:
         return self.semantic_slot or self.predicate
-
-
-@dataclass(frozen=True, slots=True)
-class RenderSelection:
-    template_id: TemplateId
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,7 +245,6 @@ async def render_statement[C](
 
 __all__ = [
     "RenderedStatement",
-    "RenderSelection",
     "StatementRenderError",
     "TemplateId",
     "TemplateSelector",

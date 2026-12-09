@@ -1,7 +1,7 @@
 # Deletion-Dependency Ordering
 
-**Task:** `MA-014` · **Status:** design argument plus an executable reference model; the database
-implementation belongs to `E-037` and `E-038`. **References:** `ARCHITECTURE_V2.md` sections 9.2 and 10,
+**Status:** Canonical & enforced (`V2-D09`, `V2-D50`, `V2-D51`, `022_deletion_through_cognition.sql`, `tests/test_deletion_order_model.py`,
+`tests/integration/test_deletion_through_cognition_db.py`). **References:** `ARCHITECTURE_V2.md` §§9.2 and 10,
 `V2-D09`, `V2-D24`, `INVARIANT_LEDGER.md` (`I8`, `I13`), `THREAT_MODEL.md`.
 
 Section 10 of the architecture requires that **`verified ∧ deleted-source` be unreachable after any
@@ -102,8 +102,8 @@ derivation DAG of up to five nodes, every non-empty seed set and thresholds 1 an
 
 The smallest counterexample for dependents-first classification: node `1` is derived from node `0`, node `2`
 is derived from `0` and `1`, and `0` is deleted. Node `1` loses its only source and is deleted, but node `2`,
-classified first, judges `1` still alive and stays attached to it. The model is of the rule, not of the engine; `E-037` must implement the same rule
-against PostgreSQL.
+classified first, judges `1` still alive and stays attached to it. Both the pure model (`tests/test_deletion_order_model.py`)
+and the PostgreSQL implementation (`tests/integration/test_deletion_through_cognition_db.py`) enforce this ordering rule.
 
 ## 4. What v1 does today, and where V2 differs
 
@@ -113,15 +113,14 @@ Facts taken from `engine/deletion.py` and `tests/integration/test_retrieval_dele
 |---|---|---|---|
 | Classification order | Ascending `(depth, id)`, with an `available` set of already-surviving dependents | Sources before dependents | **Consistent with the rule.** The architecture's phrase "deepest first" is the *apply* order, not the classification order; the text should say so. |
 | Closure | Recursive walk bounded at `MAX_LINEAGE_DEPTH = 3` | Unbounded, with cycle detection | The bound is a correctness limit in v1 (see next row). |
-| Dependents beyond the bound | Not visited; the edge from such a dependent to a deleted source is removed, and the dependent is otherwise left as it was | Reconciled | **`test_deletion_closure_stops_at_depth_three` asserts that `depth-4` survives deletion of its transitive source.** That is the opposite of `I8`/`O3`. `E-037` must record it as a superseded v1 invariant (the Tier-A wall rule in `BASELINE.md`), not fix it silently. |
+| Dependents beyond the bound | Not visited; the edge from such a dependent to a deleted source is removed, and the dependent is otherwise left as it was | Reconciled | V1's bounded `depth-3` behavior is superseded by `I8`/`O3` (`V2-D09`): unbounded transitive closure reconciles dependents at any depth (`022_deletion_through_cognition.sql`). |
 | Which dependents are re-derived | Only rows whose every edge is of type `summary` and that have more than one source | Every dependent that keeps a surviving source | Other dependents (for example `consolidation`) keep their stored text and receive `re_derivation` edges. Whether that text still carries deleted material is not checked. |
 | Edge restoration order | Summaries are rebuilt **before** surviving dependents' edges are restored (fixed in `d087eb7`) | Same | This is an ordering defect that already happened once; see F4. |
-| Retire | Not implemented | `retire(reason = 'source_deleted')` | New; see the open question in 6. |
+| Retire | Not implemented in v1 | `retire(reason = 'source_deleted')` | Implemented in `022_deletion_through_cognition.sql` (tombstoned per §7). |
 
-## 5. Ways the ordering could be violated, and the test that would catch each
+## 5. Ways the ordering could be violated, and the test that catches each
 
-Test names are requirements for `E-037`/`E-038` (file `tests/integration/test_deletion_through_cognition_db.py`
-unless noted). A test marked *existing* is already in the repository.
+All F1–F13 tests are implemented in `tests/integration/test_deletion_through_cognition_db.py` (unless another file is noted).
 
 | ID | Violation | Observable symptom | Test |
 |---|---|---|---|
@@ -198,8 +197,8 @@ from a source in scope B. Deleting a seed in B must reconcile the dependent in A
 locks. If another transaction deletes in A while its closure reaches B, taking locks in discovery order
 (own scope first) deadlocks: T1 holds B and waits for A, T2 holds A and waits for B.
 
-**Rule (decided, `V2-D51`; implemented as `scope.locks`):** the key is the scope's owner namespace
-`/u/<user>/` in W1 (`MIGRATION_RISK.md` D10, v1-equivalent); a finer per-scope key would not change the rule.
+**Rule (`V2-D51`; implemented as `scope.locks`):** the lock key is the scope's owner namespace
+`/u/<user>/` (a finer per-scope key follows the same global ordering rule).
 1. Compute the closure **without** scope locks (a read under the snapshot), and collect its scope set `S`.
 2. Acquire every lock in `S` in **one global order** (byte order of the scope path) before any write.
 3. Recompute the closure under the locks. If its scope set grew beyond `S`, roll back and retry with the
@@ -208,29 +207,27 @@ locks. If another transaction deletes in A while its closure reaches B, taking l
 4. A cycle of waits is then impossible: every transaction takes locks in the same total order. PostgreSQL's
    deadlock detector (`40P01`) remains the backstop; the retry must be explicit (tenacity), never silent.
 
-Verified now on the lock model (`tests/test_scope_locks.py`, exhaustive over every interleaving):
+Verified on both the lock model (`tests/test_scope_locks.py`) and PostgreSQL (`tests/integration/test_deletion_through_cognition_db.py`):
 `test_opposite_closures_in_discovery_order_can_deadlock` and `test_discovery_order_deadlocks_for_some_three_way_cycle`
 reproduce the deadlock; `test_the_same_closures_in_global_order_cannot_deadlock` and
 `test_no_combination_of_closures_in_global_order_can_deadlock` show the rule removes it;
-`test_closure_growth_under_the_locks_requires_a_retry` covers step 3. Database tests owned by `E-037`:
-`test_cross_scope_deletions_in_opposite_directions_do_not_deadlock` (two scopes A and B with `A:x ← B:s` and
-`B:y ← A:t`; delete `s` and `t` concurrently; both commit, `x` and `y` are reconciled) and
-`test_closure_growth_under_lock_triggers_a_retry_not_a_partial_deletion`.
+`test_closure_growth_under_the_locks_requires_a_retry`, `test_cross_scope_deletions_in_opposite_directions_do_not_deadlock`,
+and `test_closure_growth_under_lock_triggers_a_retry_not_a_partial_deletion` verify the retry path end to end.
 
-**Threshold independence (#57 section 3.7).** The argument holds for every threshold `t ≥ 1`: Lemmas 1-3 and the
-Theorem never use its value. The model checks `t ∈ {1, 2}` exhaustively and
-`test_support_exactly_at_threshold_is_rederived_and_one_below_is_retired` checks `t ∈ {1, 2, 3}`. The
-database tests must parameterise `τ` the same way, because `V2-D30` leaves its value open.
+**Threshold independence.** The argument holds for every threshold `t ≥ 1`: Lemmas 1–3 and the
+Theorem never depend on a specific constant. The model checks `t ∈ {1, 2}` exhaustively and
+`test_support_exactly_at_threshold_is_rederived_and_one_below_is_retired` checks `t ∈ {1, 2, 3}` (default
+verification thresholds are `tau_confidence = 0.90`, `tau_coverage = 0.60` under `V2-D30`).
 
-## 7. Decisions (r9; formerly open questions)
+## 7. Binding reconciliation decisions
 
 | # | Question | Decision | Record | Verified by |
 |---|---|---|---|---|
-| 1 | Do retired-by-deletion artifacts keep their content? | **No: tombstone.** Id, scope, kind, lifecycle `retired`, reason `source_deleted` and the audit row stay; content, statements, rendered bounds and vectors are removed in the deletion transaction. The deletion boundary (`I13`, scanner channels 1-11) outranks audit convenience; `audit_as_of` still shows that the artifact existed and why it was retired | `V2-D50` | `E-037` scanner suite (channels 9-11); model: `retired` has no content-bearing output |
-| 2 | Non-summary dependents with a surviving source | **Re-derived, whatever their derivation type.** No text is declared source-independent. A dependent that has no re-derivation builder is retired (and so tombstoned) | `V2-D50` | `E-037`; v1 behaviour (summary-only) recorded as superseded in section 4 |
-| 3 | Lock order for cross-scope closures | **Adopted** (section 6.1), key = owner namespace in W1 | `V2-D51` | `tests/test_scope_locks.py` |
+| 1 | Do retired-by-deletion artifacts keep their content? | **No: tombstone.** Id, scope, kind, lifecycle `retired`, reason `source_deleted` and the audit row stay; content, statements, rendered bounds and vectors are removed in the deletion transaction. The deletion boundary (`I13`, scanner channels 1–12) outranks audit convenience; `audit_as_of` still shows that the artifact existed and why it was retired | `V2-D50` | `tests/integration/test_deletion_through_cognition_db.py` and `tests/integration/test_deletion_suite_db.py` (channels 1–12) |
+| 2 | Non-summary dependents with a surviving source | **Re-derived, whatever their derivation type.** No text is declared source-independent. A dependent that has no re-derivation builder is retired (and so tombstoned) | `V2-D50` | `tests/integration/test_deletion_through_cognition_db.py`; v1 summary-only behaviour superseded (§4) |
+| 3 | Lock order for cross-scope closures | **Adopted** (§6.1), global byte-order lock acquisition | `V2-D51` | `tests/test_scope_locks.py`, `tests/integration/test_deletion_through_cognition_db.py` |
 | 4 | Transitive re-derivation | **Adopted**: a dependent is `alive` only if every source is alive | `V2-D50` | `tests/test_deletion_order_model.py` (old rule 698 counterexamples, new 0) |
-| 5 | Wording of architecture section 10 | **Corrected**: classify sources-first, apply dependents-first | `V2-D50` | `ARCHITECTURE_V2.md` section 10 note |
+| 5 | Wording of architecture section 10 | **Corrected**: classify sources-first, apply dependents-first | `V2-D50` | `ARCHITECTURE_V2.md` §10 |
 
 ## 8. Acceptance traceability (`MA-014`)
 

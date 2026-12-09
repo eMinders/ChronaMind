@@ -1,17 +1,17 @@
-"""Serialisation keys and the global lock order for cross-scope work (V2-D51; DELETION_ORDER.md §6.1).
+"""Serialisation keys and the global lock order for cross-scope work (DELETION_ORDER.md §6.1).
 
 A deletion (or any write) whose provenance closure touches several scopes must hold the
 serialisation lock of each before its first write. Taking them in *discovery* order deadlocks
 when two transactions reach each other's scopes from opposite ends; taking them in **one global
 order** cannot, because no cycle of waits can form over a total order.
 
-* **Key (`I9`, W1).** The serialisation key of a scope is its owner namespace ``/u/<user>/``.
+* **Key (`I9`).** The serialisation key of a scope is its owner namespace ``/u/<user>/``.
   Every canonical scope lies inside exactly one namespace (``scope.paths`` grammar), so this is
   total, and for the conversational profile it is exactly v1's per-user advisory lock. A finer
   per-scope key is a later decision; the order rule does not change with it.
 * **Order.** Keys are deduplicated and sorted by their UTF-8 bytes (equivalently, by code point),
   never by a database collation, so every process agrees on the order.
-* **Closure growth.** :func:`must_retry` is the step-3 check: if the closure recomputed under the
+* **Closure growth.**:func:`must_retry` is the step-3 check: if the closure recomputed under the
   locks needs a key not held, the transaction rolls back and retries with the union (advisory
   transaction locks cannot be released early). Retries are bounded by the caller (tenacity).
 

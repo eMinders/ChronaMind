@@ -1,4 +1,4 @@
-"""The slow-lane worker loop, as engine code (``E-047``, ``V2-D103``, ``V2-D106``).
+"""The slow-lane worker loop, as engine code.
 
 It used to live in ``scripts/run_worker.py``, where nothing could test it: ``tests/`` may not import ``scripts/``
 (a boundary rule with a test behind it). So the loop that claimed jobs, called the models and wrote the claims was the

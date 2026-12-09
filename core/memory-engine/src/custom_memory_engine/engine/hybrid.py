@@ -1,48 +1,7 @@
-"""Hybrid (multi-arm) recall for the ``query`` path: W3.5, ``V2-D86``.
+"""Hybrid multi-arm recall for ``query``: language-agnostic FTS, trigram similarity, and dense vector fusion.
 
-Before this module, the V2 ``query`` path never read the request's own text. ``execute_plan`` fetched rows
-``ORDER BY lower(recorded_range) DESC LIMIT n`` and expanded one association hop; nothing scored relevance, so a
-caller with more than a page of memories received the newest ones whatever they asked. The Gate G3 latency comparison
-(11.82 ms) was therefore honest about the code and meaningless about the product: it measured a recency scan.
-
-This module is the missing half. It performs the recall the review of the reference engines converged on -- the shape
-Hindsight (`MIT`) and Honcho (`AGPL-3.0`, pattern only) both reach -- and it does so inside ChronaMind's own
-guarantees rather than beside them:
-
-====================  ==========================================================================
-arm                   what it ranks
-====================  ==========================================================================
-``temporal``          **not an arm**: the compiled temporal predicate plus the caller's read predicate,
-                      applied as a filter to every arm. A filter never becomes a score (``§9.3``).
-``dense``             cosine distance in the version's embedding slot (migration 23), HNSW-indexed.
-``lexical``           ``content_fts_simple`` -- ``to_tsvector('simple', ...)``, the only PostgreSQL
-                      configuration with no language, so Arabic, Cyrillic, CJK and mixed-script
-                      identifiers tokenise the same way English does.
-``trigram``           ``pg_trgm`` substring/similarity on the longest query token, which rescues
-                      transliteration, agglutination and partially-typed names that no tokeniser splits
-                      the way the document did.
-====================  ==========================================================================
-
-The fourth *candidate source* is graph expansion, which the executor already runs after recall
-(`engine.expansion`); this module ranks it by hop distance so a reached neighbour is ordered after the row that
-reached it.
-
-**Fusion.** Reciprocal Rank Fusion, ``Σ_arms 1/(k + rank)`` with ``k = 60``: rank-based, so arms whose scores live on
-incomparable scales (cosine distance, ``ts_rank_cd``, trigram similarity) combine without normalisation, and a version
-found by two arms outranks one found by a single arm at the same position. The order is total -- score descending,
-then version id ascending -- so two identical calls produce identical output (``V2-D11``'s determinism requirement).
-
-**No generative model, ever.** Every arm is SQL or an injected embedding, and there is **zero** LLM call on this path.
-The optional second stage is a *relevance judge* (:class:`RelevanceJudge`): a cross-encoder is deterministic code over
-fixed weights, so a deployment that wants one injects it and the same question over the same memory always gets the
-same verdict. That is what keeps the hot read path at tens of milliseconds and near-zero marginal cost, and it is why
-this module can be replayed. The judge does not live here — it is applied where the candidate rows are already in hand
-(`api.read_handlers`), so this module stays pure SQL over ids.
-
-**Security is unchanged.** Each arm composes :func:`~.predicates.scoped_artifact_filter`, so the temporal predicate,
-the typed-artifact guard and the caller's read predicate all run *before* the row limit, under the caller's own role
-and ``app.user_id``. An arm therefore cannot see a row the caller may not read, and the id list this module returns is
-a set of ids the caller could already have fetched -- relevance changes the *order* of authorized rows, never the set.
+Every arm applies the compiled temporal predicate and caller read predicate *before* LIMIT under tenant RLS, then
+combines candidate ranks via deterministic Reciprocal Rank Fusion (``k = 60``). No generative LLM runs on this path.
 """
 
 from __future__ import annotations
@@ -52,6 +11,7 @@ from dataclasses import dataclass
 from math import isfinite
 from re import findall
 from typing import Literal, LiteralString, Protocol, cast, runtime_checkable
+from weakref import WeakKeyDictionary
 
 from psycopg import AsyncConnection, sql
 from psycopg.errors import InvalidParameterValue
@@ -64,21 +24,13 @@ from custom_memory_engine.engine.predicates import (
     scoped_artifact_filter,
 )
 
-#: Reciprocal Rank Fusion's constant (``V2-D11``, unchanged from v1's two-arm fusion).
 RRF_CONSTANT = 60
-#: How many candidates each arm contributes before fusion, as a multiple of the requested page. Fusion needs
-#: overlapping candidates to reward agreement; one page per arm starves it.
 ARM_DEPTH_FACTOR = 4
 MIN_ARM_DEPTH = 20
-#: The shortest query token a trigram arm will probe. Below three characters a trigram index matches most of the
-#: corpus, which is the same as scanning it. Non-ASCII tokens are admitted at two characters because a two-character
-#: CJK or Arabic token is a word, not a prefix.
 MIN_TRIGRAM_TOKEN = 3
 MIN_TRIGRAM_TOKEN_NON_ASCII = 2
 
-#: ``memory_embedding``'s dimension slots (migration 23): width -> column. A dimension outside this map has no slot,
-#: so it cannot be stored *and* indexed; refusing it is the honest answer, and adding one is a one-paragraph migration
-#: recorded in ``schema/README.md``.
+# Dimension -> memory_embedding column; dimensions outside this map are refused at the boundary.
 EMBEDDING_SLOTS: Mapping[int, str] = {
     384: "embedding",
     768: "embedding_768",
@@ -86,8 +38,6 @@ EMBEDDING_SLOTS: Mapping[int, str] = {
     1536: "embedding_1536",
     3072: "embedding_3072",
 }
-#: PostgreSQL type each slot is declared as. ``halfvec`` for the multilingual slots, ``vector`` for the legacy 384 one
-#: (migration 23 changed neither the legacy column's type nor its data).
 SLOT_TYPES: Mapping[str, str] = {
     "embedding": "vector",
     "embedding_768": "halfvec",
@@ -97,51 +47,18 @@ SLOT_TYPES: Mapping[str, str] = {
 }
 
 type ArmName = Literal["dense", "lexical", "trigram", "graph"]
-#: The arms that rank rows directly from the corpus. ``graph`` is executed by ``engine.expansion`` and only *ordered*
-#: here, so it never appears in a recall statement.
 RANKING_ARMS: tuple[ArmName, ...] = ("dense", "lexical", "trigram")
 
-#: The share of the caller's own authorized rows a query term may appear in and still count as **evidence** for the
-#: lexical arm. Measured, not guessed (`V2-D100`): the ``simple`` configuration has no stopword list — by design, since
-#: a stopword list is language-specific — so a question like "what is the wifi password at the office" shares "the",
-#: "is" and "at" with most of the corpus and matched memories that answer nothing. On the labelled set this ratio is
-#: what separates a question's informative terms from its function words without a single language rule.
+# Drop query terms matching >35% of the caller's corpus (language-agnostic stopword pruning).
 TERM_PRUNING_DF_RATIO = 0.35
-#: How many query terms the pruning statistic is computed for: the longest ones, which are the most informative in
-#: every script. A bound, because the statistic is one bounded index scan per term.
 MAX_STATISTIC_TERMS = 6
 
-#: Cosine similarity below which the dense arm keeps nothing. **Measured on the labelled set** in
-#: `evaluation/retrieval` (`V2-D100`) by sweeping the constant through the real read path. The criterion is stated
-#: before the numbers:
-#: minimise the no-match false-positive rate subject to recall@5 >= 0.90, because answering an unanswerable question
-#: confidently is the failure this engine exists to avoid.
-#:
-#: ======  =========  ========  ============================
-#: floor   recall@5   nDCG@5    no-match false positives
-#: ======  =========  ========  ============================
-#: 0.45    1.000      0.900     0.875
-#: 0.55    0.982      0.882     0.125
-#: 0.60    0.875      0.812     0.125
-#: 0.62    0.768      0.728     0.000
-#: 0.65    0.714      0.688     0.000
-#: 0.70    0.607      0.594     0.000
-#: ======  =========  ========  ============================
-#:
-#: The earlier value (0.45) came from a 16-question set whose two unanswerable questions shared no vocabulary with
-#: anything; on the larger set it answered 7 of 8 unanswerable questions with their nearest neighbour. At 0.55 one
-#: remains, and going further costs more recall than it buys precision.
-#:
-#: **What this cannot do.** The weakest *true* match on this set sits at 0.46 and the strongest *false* one at 0.605,
-#: so no single cosine threshold separates them: an unanswerable question whose nearest neighbour is unusually close is
-#: indistinguishable from a genuine cross-script paraphrase without a cross-encoder. That is a measured limit of the
-#: model, not of the threshold. It is why the read path carries a *relevance judge* (`V2-D104`): a cross-encoder reads
-#: the pair together and separates exactly this case, where no floor on a bi-encoder's cosine can.
+# Minimum cosine similarity for dense recall; tuned on evaluation/retrieval to avoid no-match false positives.
 DENSE_SIMILARITY_FLOOR = 0.55
 
 
 class RecallError(InvalidParameterValue):
-    """Static recall contract error (SQLSTATE 22023); never carries a query, a vector or an id."""
+    """Static recall error (SQLSTATE 22023); never carries query text, vectors, or ids."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -150,18 +67,11 @@ class RecallError(InvalidParameterValue):
 
 @dataclass(frozen=True, slots=True)
 class RecallQuery:
-    """What to recall by: the caller's text, and optionally a vector for the dense arm.
-
-    The engine never embeds anything. ``embedding`` is supplied by the caller (or by the deployment's
-    :class:`~custom_memory_engine.semantic.contracts.Embedder`) and validated here against the slot map, so a
-    dimension the schema cannot index is refused at the boundary rather than silently dropped from the arms.
-    """
+    """Query text and optional pre-computed embedding for hybrid recall."""
 
     text: str
     embedding: tuple[float, ...] | None = None
     embedding_model: str | None = None
-    #: Overrides :data:`DENSE_SIMILARITY_FLOOR` for one call. A deployment that changes embedding model should measure
-    #: its own floor rather than inherit this one: the numbers above belong to the model named in the report.
     similarity_floor: float | None = None
 
     def __post_init__(self) -> None:
@@ -214,7 +124,7 @@ class Recall:
 class RelevanceJudge(Protocol):
     """A *calibrated* second stage: it reads a question and a memory together and returns one absolute score.
 
-    The difference from a reranker is the whole point (`V2-D104`). A reranker's scale is arbitrary, so only its order
+    The difference from a reranker is the whole point. A reranker's scale is arbitrary, so only its order
     can be used; a relevance judge's score is a decision on a fixed scale, so a floor on it is meaningful and a
     question nothing answers can come back empty instead of merely re-ordered.
 
@@ -229,7 +139,7 @@ class RelevanceJudge(Protocol):
     async def relevance(self, query: str, documents: Sequence[str]) -> Sequence[float]: ...
 
 
-#: Below this relevance logit a candidate is not an answer to the question. **Measured**, not chosen (`V2-D104`): on
+#: Below this relevance logit a candidate is not an answer to the question. **Measured**, not chosen: on
 #: the 64-question labelled set (56 answerable, 8 ``no_match``, 49 memories), judged over the fused page where
 #: ``DENSE_SIMILARITY_FLOOR = 0.55`` admitted only ``N = 1`` unanswerable question, the weakest *answerable* question
 #: scored ``-6.68`` (``-6.6790``) and the surviving *unanswerable* one ``-11.01`` (``-11.0099``), whose midpoint is
@@ -300,7 +210,13 @@ def statistic_terms(text: str, *, limit: int = MAX_STATISTIC_TERMS) -> tuple[str
     return tuple(ordered[:limit])
 
 
-async def informative_terms(
+#: Cache of whether a connection's PostgreSQL server supports ``hnsw.iterative_scan``.
+_HNSW_ITERATIVE_SCAN_SUPPORT: WeakKeyDictionary[AsyncConnection, bool] = WeakKeyDictionary()
+#: Maximum query tokens probed by the trigram arm so a single non-topical long word cannot blind recall.
+MAX_TRIGRAM_TOKENS = 3
+
+
+async def _informative_terms_with_total(
     connection: AsyncConnection,
     where: sql.Composable,
     parameters: Mapping[str, object],
@@ -308,23 +224,19 @@ async def informative_terms(
     text: str,
     *,
     limit: int = MAX_STATISTIC_TERMS,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Split the query's terms into ``(informative, pruned)`` by their document frequency in the caller's own rows.
-
-    This is the statistical replacement for a stopword list, and it lives here rather than in a table because the
-    statistic must be *the caller's*: it is computed inside the same temporal + read predicate the arms use, under
-    row-level security, so the counts a question reveals are counts of rows that caller may already read. A global IDF
-    table would be both a write-path cost and a cross-tenant oracle.
-
-    One statement, one bounded index scan per term. An empty term list is an empty answer: a question made only of
-    words that appear everywhere in the caller's corpus has no lexical evidence to offer, which is exactly what
-    "answer nothing rather than the nearest thing" requires.
-    """
+) -> tuple[tuple[str, ...], tuple[str, ...], int]:
+    """Compute ``(informative, pruned, total_rows)`` in one query to avoid a duplicate corpus count."""
     terms = statistic_terms(text, limit=limit)
     if not terms:
-        return (), ()
-    # Named placeholders, because the statement also binds the arm's own `%(...)s` parameters (the temporal and read
-    # predicates). Psycopg cannot mix the two styles in one statement.
+        async with connection.cursor(row_factory=tuple_row) as cursor:
+            await cursor.execute(
+                sql.SQL("SELECT count(*) FROM {table} AS m WHERE {where}").format(
+                    table=sql.Identifier(schema_name, "memory_version"), where=where
+                ),
+                parameters,
+            )
+            row = await cursor.fetchone()
+        return (), (), int(row[0]) if row is not None else 0
     values = sql.SQL(", ").join(sql.SQL("(%(term_{})s)").format(sql.Literal(index)) for index in range(len(terms)))
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
@@ -339,10 +251,32 @@ async def informative_terms(
         rows = await cursor.fetchall()
     total = int(rows[0][2]) if rows else 0
     if not total:
-        return (), terms
-    ceiling = max(1, int(total * TERM_PRUNING_DF_RATIO))
+        return (), terms, 0
+    # On small corpora (3..9 rows), avoid pruning terms that appear in only 2 rows, while still pruning
+    # ubiquitous function words that match every row.
+    if total < 10:
+        ceiling = max(1, total - 1) if total >= 3 else total
+        ceiling = min(ceiling, max(2, int(total * TERM_PRUNING_DF_RATIO)))
+    else:
+        ceiling = max(1, int(total * TERM_PRUNING_DF_RATIO))
     informative = tuple(str(term) for term, df, _ in rows if int(df) <= ceiling)
     pruned = tuple(term for term in terms if term not in informative)
+    return informative, pruned, total
+
+
+async def informative_terms(
+    connection: AsyncConnection,
+    where: sql.Composable,
+    parameters: Mapping[str, object],
+    schema_name: str,
+    text: str,
+    *,
+    limit: int = MAX_STATISTIC_TERMS,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Split the query's terms into ``(informative, pruned)`` by their document frequency in the caller's own rows."""
+    informative, pruned, _total = await _informative_terms_with_total(
+        connection, where, parameters, schema_name, text, limit=limit
+    )
     return informative, pruned
 
 
@@ -395,7 +329,7 @@ def arm_depth(limit: int) -> int:
 async def trgm_schema(connection: AsyncConnection) -> str | None:
     """The schema ``pg_trgm`` is installed in, or ``None`` when the extension is absent.
 
-    `similarity()` and the `%` operator live in whatever schema the extension was created in. In this project's
+    `similarity` and the `%` operator live in whatever schema the extension was created in. In this project's
     provisioning that is ``public``, precisely so the engine schema's catalog fingerprint stays free of another
     project's functions (migration 23, ``migrate.EXTENSIONS``). Naming them ``pg_catalog.similarity`` therefore does
     not work, and leaving them unqualified binds the query to whatever `search_path` a connection happens to carry.
@@ -411,18 +345,18 @@ async def trgm_schema(connection: AsyncConnection) -> str | None:
 
 
 async def _relax_ann_filter(connection: AsyncConnection) -> None:
-    """Ask pgvector to keep scanning when a filtered HNSW search would otherwise return too few rows.
-
-    PostgreSQL applies a filter *after* the index returns its ``ef_search`` candidates, so a scope or temporal
-    predicate can starve an ANN arm of results that exist. ``hnsw.iterative_scan`` (pgvector >= 0.8) makes the index
-    continue until the filter is satisfied. Probed rather than assumed: an older pgvector has no such setting, and
-    issuing ``SET`` for an unknown parameter would fail the whole read. ``SET LOCAL`` keeps it inside the caller's
-    transaction, so it cannot leak into the next statement on a pooled connection.
-    """
+    """Enable pgvector 0.8+ ``hnsw.iterative_scan`` when available, caching capability per connection."""
+    supported = _HNSW_ITERATIVE_SCAN_SUPPORT.get(connection)
     async with connection.cursor(row_factory=tuple_row) as cursor:
-        await cursor.execute("SELECT pg_catalog.current_setting('hnsw.iterative_scan', true)")
-        row = await cursor.fetchone()
-        if row is not None and row[0] is not None:
+        if supported is None:
+            await cursor.execute("SELECT pg_catalog.current_setting('hnsw.iterative_scan', true)")
+            row = await cursor.fetchone()
+            supported = row is not None and row[0] is not None
+            try:
+                _HNSW_ITERATIVE_SCAN_SUPPORT[connection] = supported
+            except TypeError:
+                pass
+        if supported:
             await cursor.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
 
 
@@ -489,19 +423,15 @@ async def hybrid_recall(
             )
             arms.append(ArmRanking("dense", tuple(str(row[0]) for row in await cursor.fetchall())))
 
+    informative_lexical: tuple[str, ...] | None = None
     if "lexical" in query.arms:
-        # Prune function words by document frequency before the arm runs (`V2-D100`). The arm's *membership* is what
-        # needs this: `simple` has no stopword list (a stopword list would be language-specific), so without it a
-        # question like "what is the wifi password at the office" matches every row containing "the". Ranking was never
-        # the problem; the candidate set was.
-        informative, _pruned = await informative_terms(
+        informative, _pruned, total = await _informative_terms_with_total(
             connection, where, {**compiled.parameters, **read_parameters}, schema_name, query.text
         )
+        informative_lexical = informative
+        candidates = total
         async with connection.cursor(row_factory=tuple_row) as cursor:
             if informative:
-                # `websearch_to_tsquery` never raises on user input (unlike `to_tsquery`), which is what makes this arm
-                # safe on arbitrary natural language: a query of punctuation yields an empty tsquery and no matches,
-                # rather than a syntax error that would turn a question into a failure.
                 await cursor.execute(
                     sql.SQL(
                         "SELECT m.id FROM {table} AS m WHERE {where} "
@@ -513,43 +443,31 @@ async def hybrid_recall(
                     {
                         **compiled.parameters,
                         **read_parameters,
-                        # the informative terms only: the pruned ones are the ones that match everything
                         "query_text": " ".join(informative),
                         "depth": depth,
                     },
                 )
                 arms.append(ArmRanking("lexical", tuple(str(row[0]) for row in await cursor.fetchall())))
             else:
-                # No informative term: the question offers no lexical evidence at all. The dense and trigram arms may
-                # still find an answer; if one of those finds nothing, the page is empty, which is the truthful answer
-                # for a question this corpus cannot answer.
                 arms.append(ArmRanking("lexical", ()))
-            await cursor.execute(
-                sql.SQL("SELECT count(*) FROM {table} AS m WHERE {where}").format(table=table, where=where),
-                {**compiled.parameters, **read_parameters},
-            )
-            counted = await cursor.fetchone()
-            candidates = int(counted[0]) if counted is not None else None
 
-    token = trigram_token(query.text)
-    if "trigram" in query.arms and token is not None:
+    trigram_tokens = (
+        informative_lexical[:MAX_TRIGRAM_TOKENS]
+        if informative_lexical
+        else statistic_terms(query.text, limit=MAX_TRIGRAM_TOKENS)
+    )
+    if "trigram" in query.arms and trigram_tokens:
         async with connection.cursor(row_factory=tuple_row) as cursor:
-            # `ILIKE '%token%'` (not a bare `%` similarity operator) so the trigram GIN index can serve it and the
-            # arm means the same thing at every `pg_trgm.similarity_threshold` a deployment happens to set.
             await cursor.execute(
                 sql.SQL(
                     "SELECT m.id FROM {table} AS m WHERE {where} "
-                    "AND m.content ILIKE %(pattern)s "
-                    # `similarity()` lives in whichever schema `pg_trgm` was installed into, so calling it here would
-                    # bind this arm to a deployment's extension schema for a signal RRF discards anyway (fusion uses
-                    # rank, not magnitude). Ordering by length keeps the arm deterministic and prefers the denser
-                    # match: a short memory that contains the token says more about it than a long one that does.
+                    "AND m.content ILIKE ANY(%(patterns)s) "
                     "ORDER BY pg_catalog.length(m.content), m.id LIMIT %(depth)s"
                 ).format(table=table, where=where),
                 {
                     **compiled.parameters,
                     **read_parameters,
-                    "pattern": f"%{token}%",
+                    "patterns": [f"%{tok}%" for tok in trigram_tokens],
                     "depth": depth,
                 },
             )

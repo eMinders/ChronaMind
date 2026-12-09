@@ -46,7 +46,7 @@ class Constraint:
 
 @dataclass(frozen=True, slots=True)
 class ConstraintList:
-    """A page of the caller's own constraints, active first (``V2-D105``)."""
+    """A page of the caller's own constraints, active first."""
 
     constraints: tuple[Constraint, ...]
 
@@ -84,7 +84,7 @@ class LifecycleHandlers:
         The constraint's key is the triple ``(scope, predicate, method family)`` the schema enforces as unique while
         active, and the family is the method's *name* — versions of one method are one family, which is what makes the
         rejection survive a method upgrade. Lifting it needs **new grounded evidence** and is :meth:`lift`
-        (``V2-D105``): ``I16`` says a denied element cannot be re-inferred *without* new evidence, which is a statement
+        : ``I16`` says a denied element cannot be re-inferred *without* new evidence, which is a statement
         about what a lift requires, not a statement that a dissent is permanent. Until this module, it was.
         """
         artifact_id, user = str(call.arguments["artifact_id"]), call.ctx.principal
@@ -108,7 +108,7 @@ class LifecycleHandlers:
             return Receipt(artifact_id, "retired", await now(connection))
 
     async def lift(self, call: Call) -> Receipt:
-        """Reopen a dissented element, but only on new grounded evidence (``I16``, ``V2-D105``).
+        """Reopen a dissented element, but only on new grounded evidence (``I16``).
 
         ``I16`` is precise about the shape of the undo: *without new grounded evidence*. So a lift is not a second
         opinion and not a change of mind — it names an artifact the caller already holds, that artifact must be
@@ -124,7 +124,7 @@ class LifecycleHandlers:
 
         **What is not allowed.** A constraint that is already lifted is refused rather than re-stamped: the lift is a
         record of when the reconsideration happened, and moving it would rewrite history that ``audit_event`` already
-        carries (``V2-D54``). A constraint belonging to another principal is ``forbidden``, indistinguishably from one
+        carries. A constraint belonging to another principal is ``forbidden``, indistinguishably from one
         that does not exist.
         """
         user = call.ctx.principal
@@ -165,7 +165,7 @@ class LifecycleHandlers:
 
         Without it an operator could hold a permanent block and no way to name it. What is returned is
         identifiers only — the element's predicate and method *family*, which is a registered name, and the scope,
-        which the caller owns — never content (``V2-D54``).
+        which the caller owns — never content.
         """
         user = call.ctx.principal
         include_lifted = call.arguments.get("include_lifted", False)
@@ -401,7 +401,7 @@ class LifecycleHandlers:
 
 
 def _optional_code(value: object) -> str | None:
-    """A declared reason code, or ``None``. Free text is refused: audit rows are content-free (``V2-D54``)."""
+    """A declared reason code, or ``None``. Free text is refused: audit rows are content-free."""
     if value is None:
         return None
     if not isinstance(value, str) or _CODE.fullmatch(value) is None:

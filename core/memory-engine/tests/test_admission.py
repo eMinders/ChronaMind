@@ -270,7 +270,7 @@ def test_the_regression_table(
     assert result.verification.admissible_by_bound is admissible
 
 
-def test_the_r3_regression_case_is_rejected_by_the_bound_but_still_stored_as_a_hypothesis() -> None:
+def test_sparse_unknown_case_is_rejected_by_the_bound_but_still_stored_as_a_hypothesis() -> None:
     """s=5, k=0, u=45: r2's `1 - CP_upper(k, o)` would give 0.929 and admit it."""
     result = assess_with(soundness(5, 0, 45))
     assert result.confidence_lower == pytest.approx(0.0333, abs=5e-5)

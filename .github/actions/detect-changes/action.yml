@@ -1,0 +1,80 @@
+name: Detect changed scopes
+description: >-
+  Determine which repository areas (api, engine, studio, workflows) changed on a pull request.
+  Fails open (all scopes true) on push, workflow_dispatch, or an uncomputable diff.
+  Requires a prior checkout with history (e.g. fetch-depth: 0, filter: blob:none, sparse-checkout: .github/actions).
+
+inputs:
+  event-name:
+    description: GitHub event name (defaults to github.event_name).
+    required: false
+    default: ${{ github.event_name }}
+  base-sha:
+    description: Pull request base commit SHA.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  head-sha:
+    description: Pull request head commit SHA.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+
+outputs:
+  api:
+    description: "true when API workspace paths changed."
+    value: ${{ steps.diff.outputs.api }}
+  engine:
+    description: "true when memory-engine or workflow paths changed."
+    value: ${{ steps.diff.outputs.engine }}
+  studio:
+    description: "true when apps/studio or OpenAPI contract paths changed."
+    value: ${{ steps.diff.outputs.studio }}
+  workflows:
+    description: "true when .github/ files changed."
+    value: ${{ steps.diff.outputs.workflows }}
+
+runs:
+  using: composite
+  steps:
+    - id: diff
+      name: Compute changed scopes
+      shell: bash
+      env:
+        EVENT: ${{ inputs.event-name }}
+        BASE: ${{ inputs.base-sha }}
+        HEAD: ${{ inputs.head-sha }}
+      run: |
+        set -euo pipefail
+        emit_all_true() {
+          printf 'api=true\nengine=true\nstudio=true\nworkflows=true\n' >> "$GITHUB_OUTPUT"
+        }
+
+        if [ "$EVENT" != "pull_request" ] || [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+          emit_all_true
+          exit 0
+        fi
+
+        if ! changed="$(git diff --name-only "$BASE...$HEAD")"; then
+          emit_all_true
+          exit 0
+        fi
+
+        check() {
+          if grep -qE "$1" <<< "$changed"; then echo "true"; else echo "false"; fi
+        }
+
+        api="$(check '^(apps/api/|Makefile$|\.github/workflows/ci\.yaml$|\.github/actions/(setup-api|prepare-pg|detect-changes)/)')"
+        # Any .github/ change triggers engine checks because core/memory-engine/tests/test_ci_workflow.py validates CI config.
+        engine="$(check '^(core/memory-engine/|\.github/)')"
+        studio="$(check '^(apps/studio/|apps/api/docs/api/openapi\.json$|\.github/workflows/web\.yaml$|\.github/actions/detect-changes/)')"
+        workflows="$(check '^\.github/')"
+
+        {
+          echo "api=$api"
+          echo "engine=$engine"
+          echo "studio=$studio"
+          echo "workflows=$workflows"
+        } >> "$GITHUB_OUTPUT"
+
+        echo "scopes: api=$api engine=$engine studio=$studio workflows=$workflows"
+        echo "changed files:"
+        printf '%s\n' "$changed"

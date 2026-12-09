@@ -1,4 +1,4 @@
-"""The host's engine service: one pooled connection per call, one fully wired engine per call (``E-046``, ``#251``).
+"""The host's engine service: one pooled connection per call, one fully wired engine per call.
 
 ``Runtime`` is deliberately one connection — a call's whole read set, its clock watermark and its row-level security
 live in a transaction — so the host cannot hold "an engine" as a process-wide singleton. It holds a **pool**, and each
@@ -33,12 +33,14 @@ from custom_memory_engine.deletion.markers import MarkerError, RestoreNotReconci
 from custom_memory_engine.engine.cost import CostStore
 from custom_memory_engine.engine.deletion import RECEIPT_KEY_ENV
 from custom_memory_engine.engine.hybrid import JUDGE_RELEVANCE_FLOOR, RecallError, RelevanceJudge, slot_for_dimension
+from custom_memory_engine.engine.staleness import ClosureCache
 from custom_memory_engine.host.credentials import HostCredentials
 from custom_memory_engine.host.limits import ConcurrencyLimiter, RateLimiter, ResourceLimitError
 from custom_memory_engine.host.metrics import HostMetrics
 from custom_memory_engine.profile import Profile
 from custom_memory_engine.scope.access import Selector, resolve_read_set
 from custom_memory_engine.scope.paths import ScopeError, parse_scope, user_scope
+from custom_memory_engine.scope.provenance import ProvenanceKey
 from custom_memory_engine.semantic.contracts import Embedder
 
 logger = structlog.get_logger(__name__)
@@ -122,14 +124,15 @@ class HostSettings:
     # `repr=False`: a settings object reaches tracebacks and log lines, and these are the deployment's signing keys.
     provenance_key: bytes | None = field(default=None, repr=False)
     deletion_key: bytes | None = field(default=None, repr=False)
-    #: The dense arm's query embedder (``V2-D98``). ``None`` leaves the engine lexical-only, which is honest: it
+    #: The dense arm's query embedder. ``None`` leaves the engine lexical-only, which is honest: it
     #: ranks by the two language-agnostic arms rather than pretending a vector it does not have.
     embedder: Embedder | None = None
-    #: The relevance judge (``V2-D104``). ``None`` returns the fused page unfiltered, which is what pre-W3.7
+    #: Optional relevance judge. ``None`` returns the fused page unjudged; when configured, near-misses are filtered.
     #: deployments do; with one, a question nothing answers comes back empty. Both the judge and its floor are set by
     #: the same model, so a deployment that swaps the model must re-derive the floor (``reports/retrieval``).
     judge: RelevanceJudge | None = None
     judge_floor: float = JUDGE_RELEVANCE_FLOOR
+    enqueue_extraction: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.pool_min, bool) or self.pool_min < 1:
@@ -188,6 +191,7 @@ class HostService:
         # stores are caller-scoped internally, so sharing them across requests shares nothing across principals.
         self._results = ResultStore()
         self._costs = CostStore()
+        self._closures = ClosureCache()
         self.metrics = HostMetrics()
         self.rate_limiter = RateLimiter(settings.rate_limit_rps, settings.rate_limit_burst)
         self.concurrency_limiter = ConcurrencyLimiter(
@@ -277,7 +281,7 @@ class HostService:
         try:
             async with self._pool.connection(timeout=2.0) as connection:
                 await connection.execute("SELECT 1")
-            # a restore under a running host is not ready either, until the journal is replayed (V2-D125)
+            # a restore under a running host is not ready either, until the journal is replayed
             if not await self._reconciled():
                 logger.warning("host_restore_not_reconciled")
                 return False
@@ -330,7 +334,7 @@ class HostService:
     ) -> object:
         """One operation, as ``credential``, under rate/concurrency bounds and row-level security.
 
-        ``delegated`` marks a credential a delegating service token built for an end user (``V2-D120``). That end user
+        ``delegated`` marks a credential a delegating service token built for an end user. That end user
         has no operator to provision it, so its ``app_user`` row is created here, idempotently and as the user itself
         (the ``app_user`` policy admits only the session's own id). The limits key on the end user, so one busy user
         of a shared service cannot starve the others.
@@ -363,6 +367,8 @@ class HostService:
                         judge_floor=self.settings.judge_floor,
                         results=self._results,
                         costs=self._costs,
+                        closure_cache=self._closures,
+                        enqueue_extraction=self.settings.enqueue_extraction,
                     )
                     if delegated:
                         await self._provision(runtime, credential.principal)
@@ -379,14 +385,26 @@ class HostService:
             )
             raise
 
-    def _runtime(self, connection: object) -> Runtime:
-        """A ``Runtime`` on this connection with the deployment's keys, so a signature verifies across requests."""
-        kwargs: dict[str, bytes] = {}
-        if self.settings.provenance_key is not None:
-            kwargs["provenance_key"] = self.settings.provenance_key
+    def _runtime(self, connection: AsyncConnection) -> Runtime:
+        """A ``Runtime`` on this connection with the deployment's keys, so signatures verify across requests."""
+        provenance_key = (
+            ProvenanceKey(self.settings.provenance_key) if self.settings.provenance_key is not None else None
+        )
+        if provenance_key is not None and self.settings.deletion_key is not None:
+            return Runtime(
+                connection,
+                self.settings.role,
+                self.settings.schema_name,
+                provenance_key=provenance_key,
+                deletion_key=self.settings.deletion_key,
+            )
+        if provenance_key is not None:
+            return Runtime(connection, self.settings.role, self.settings.schema_name, provenance_key=provenance_key)
         if self.settings.deletion_key is not None:
-            kwargs["deletion_key"] = self.settings.deletion_key
-        return Runtime(connection, self.settings.role, self.settings.schema_name, **kwargs)  # type: ignore[arg-type]
+            return Runtime(
+                connection, self.settings.role, self.settings.schema_name, deletion_key=self.settings.deletion_key
+            )
+        return Runtime(connection, self.settings.role, self.settings.schema_name)
 
     async def _context(
         self,
@@ -397,7 +415,7 @@ class HostService:
     ) -> CallerContext:
         """Build the caller: own namespace for writes, own namespace **plus** granted scopes for reads.
 
-        The read set is computed from selectors the request may narrow but cannot widen: :func:`resolve_read_set`
+        The read set is computed from selectors the request may narrow but cannot widen::func:`resolve_read_set`
         intersects them with the caller's own namespace and the grants the database says are active, so naming a
         stranger's scope produces a `Denial` in the read set, never access. The grants are read *here*, from the
         database, and never from the request.
@@ -438,7 +456,7 @@ class HostService:
         """Create ``principal``'s ``app_user`` row if it is absent. A no-op on every call after the first.
 
         Not cached in-process: a cache would have to be invalidated by an operator's out-of-band change, and the
-        statement is one indexed ``INSERT ... ON CONFLICT DO NOTHING`` on a primary key.
+        statement is one indexed ``INSERT... ON CONFLICT DO NOTHING`` on a primary key.
         """
         async with runtime.session(principal) as connection:
             await connection.execute(
@@ -508,7 +526,7 @@ def judge_from_environment(environment: Mapping[str, str]) -> RelevanceJudge | N
 
 
 def judge_floor_from_environment(environment: Mapping[str, str]) -> float:
-    """The judge's operating point: the measured constant unless the deployment re-derived its own (``V2-D104``)."""
+    """The judge's operating point: the measured constant unless the deployment re-derived its own."""
     raw = environment.get("CME_RERANKER_FLOOR", "").strip()
     if not raw:
         return JUDGE_RELEVANCE_FLOOR
@@ -584,14 +602,15 @@ def settings_from_environment(environment: Mapping[str, str] | None = None) -> H
         per_principal_max_inflight=per_principal_max_inflight,
         inflight_acquire_timeout=parse_float("CME_HOST_INFLIGHT_TIMEOUT_SECONDS", "0.05"),
         provenance_key=key(PROVENANCE_KEY_ENV),
-        # required, never defaulted: `engine.deletion.default_receipt_key()` invents a random key per process when this
+        # required, never defaulted: `engine.deletion.default_receipt_key` invents a random key per process when this
         # is absent, and a digest made under a random key can never be matched by the erasure journal's replay (it
         # reads as "a target the backup never held") or by an idempotent retry after a restart. Refusing here is the
-        # one place that failure is caught before it becomes silent (V2-D122).
+        # one place that failure is caught before it becomes silent.
         deletion_key=required_key(RECEIPT_KEY_ENV),
         embedder=embedder_from_environment(env),
         judge=judge_from_environment(env),
         judge_floor=judge_floor_from_environment(env),
+        enqueue_extraction=env.get("CME_ENQUEUE_SLOW_LANE", "0").strip().lower() in {"1", "true", "yes"},
     )
 
 

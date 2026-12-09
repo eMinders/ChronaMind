@@ -1,4 +1,4 @@
-"""Deterministic database refutation probes for inferred abstractions (``I15``, issue #245).
+"""Deterministic database refutation probes for inferred abstractions (``I15``).
 
 ``refutation_attempts`` in ``abstraction_stats`` must count real falsification probes executed
 against caller-readable evidence — never a caller-supplied integer. This module runs at least

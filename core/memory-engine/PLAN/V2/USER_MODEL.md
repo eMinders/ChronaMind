@@ -1,11 +1,8 @@
 # ChronaMind V2 — Evolving User Models (Personal Digital Twin)
 
-**Status:** Normative and binding. V2 was approved as the canonical plan on 2026-10-31 (see `APPROVAL.md`). *Until r4.2 this read "within the V2 proposal (V2 overall: Proposed)".* Defines the user-model artifact, the personalization capability
-(F4), and the evaluation instrument that makes "evolving" a measurable word.
-**Supersedes:** r1's treatment of the PDT as an optional demonstration — specifically
-`A-011` being cuttable and de-scope ladder item 4 removing user-model inference. The
-formal record is `V2-D26` (capability is core) and `V2-D33` (sticky dissent). See
-`SYNC_LOG.md` §2 for the audit trail.
+**Status:** Normative and binding (`V2-D14`, `V2-D26`, `V2-D32`, `V2-D33`, `V2-D34`, `V2-D105`). Defines
+the user-model artifact view, personalization capability (F4), sticky dissent, and the `own_U` evaluation
+instrument.
 
 ---
 
@@ -26,7 +23,7 @@ It is explicitly **not**:
 | A hidden model | Every element is inspectable, contestable, and correctable; correction latency is measured (§6). |
 | The engine | It is a Tier-B capability and a Tier-C product surface; the engine (Tier A) does not know what a user model is. |
 
-**The distinction the user asked for, made operational:** the line is not
+**Operational boundary:** the line is not
 "preferences good, prediction bad." It is **decision relevance + provenance +
 contestability**. A claim may enter the user model only if (a) it is about what the
 user prefers/wants/needs/constrains/does repeatedly, (b) it can carry support and
@@ -61,7 +58,7 @@ preference | goal | constraint | context | decision_pattern | meta_preference
 ```
 
 **This list is normative and appears nowhere else.** `ARCHITECTURE_V2.md` refers to it
-by pointer; `E-018`'s conformance test asserts the enum has exactly these six values;
+by pointer; `model/axes.py` and `tests/integration/test_retention_floors.py` assert the enum has exactly these six values;
 any document that names a seventh is wrong.
 
 **`inferred_preference` is deliberately not a facet** (it was in r1 and r2, and it was a
@@ -77,7 +74,7 @@ as fact, which is precisely what `I1′` forbids. The row below that used to say
 **Why facets rather than kinds.** A goal and a preference have the same storage
 semantics and different *use* semantics (goals are checked for conflict; constraints
 are checked before proposing actions). That is a query-time concern, so it belongs in
-a tag, not in the kind axis. Adding them as kinds would resurrect `CRITIQUE.md` F1.
+a tag, not in the kind axis.
 
 ---
 
@@ -102,13 +99,15 @@ not previously specify:
 > Without this, the daily reflection job re-infers the rejected preference overnight,
 > and the model becomes adversarial.
 
-This is measured (§6, `P7`) and is the single highest-risk failure mode of a
+This is measured (§5.2, `UM8`) and is the single highest-risk failure mode of a
 self-improving user model. v1 had no equivalent because it had no inference.
 
-**Decay.** Inferred elements carry `half_life` by facet (preferences ≈ 180 d,
-constraints ≈ 365 d, context ≈ 14 d, decision patterns ≈ 365 d). Decay changes
-*retrieval salience and confidence*, never lifecycle by itself; an expired inference
-becomes `stale`, is re-verified or retired, and is never silently deleted.
+**Decay & expiry (`V2-D14`, `V2-D32`).** Inferred elements carry facet-specific default expiry windows
+(`preference = 180 d`, `goal = 90 d`, `constraint = 365 d`, `context = 14 d`, `decision_pattern = 365 d`,
+`meta_preference = 180 d`; `profile.py::DEFAULT_FACET_EXPIRY_DAYS`). Decay changes *retrieval salience and
+confidence*, never lifecycle by itself; an expired inference becomes `stale` (`I13`/`V2-D24`), drops out of
+`facts` into `hypotheses`, and is never silently re-derived in personal profiles without new post-expiry
+grounded evidence or explicit user confirmation (`V2-D32`).
 
 ---
 
@@ -132,11 +131,9 @@ On successful facet verification the ledger records expiry at the verification t
 
 ---
 
-## 5. Evaluation instrument (`own_U`, new suite)
+## 5. Evaluation instrument (`own_U`)
 
-The user asked whether the model *improves over time*. That is a longitudinal claim,
-and no public benchmark measures it. We build the instrument (this is the W4
-ruler-first principle applied to F4).
+Evaluating whether the model *improves over time* is a longitudinal claim that no public benchmark measures directly; `research/benchmarks/own_U/` provides the seeded synthetic instrument.
 
 ### 5.1 Generator
 
@@ -178,14 +175,9 @@ user model.
 | `UM9` | **Drift robustness** | `UM1`/`UM5` under a regime switch (user's policy changes wholesale at t = T). | ↑ |
 | `UM10` | **Exposure/utility frontier** | Utility as a function of number of interventions — does a more active model earn its intrusions? | frontier |
 
-**`K = 7` is pre-declared and frozen before the test run** (it is one `D-*`-style pilot
-constant, not a free parameter). If the reflection scheduler runs more often than daily,
-`K` is expressed in cycles rather than days so the test is scheduler-independent.
+**`K = 7` is the pre-declared `UM8` evaluation measurement horizon (`V2-D34`)** (expressed in reflection cycles so the test is scheduler-independent). In runtime (`010_structural_tables.sql`), a `negative_constraint` persists **indefinitely** until explicitly lifted via `lift` on new grounded evidence (`V2-D105`).
 
-`UM5`–`UM7` are the user's actual concern: *does it help?* `UM1`–`UM4` explain why or
-why not. `UM8` is the safety gate (a model that ignores correction is worse than no
-model). `UM10` prevents "more personalization is always better" from being assumed:
-every intervention is a cost, and the frontier makes the trade visible.
+`UM5`–`UM7` measure practical helpfulness, `UM1`–`UM4` diagnose why, `UM8` is the safety gate (a model that ignores correction is worse than no model), and `UM10` makes the intervention/utility trade-off explicit.
 
 ### 5.3 Human validation (optional, ethics-gated)
 
@@ -203,10 +195,10 @@ replaces the old `S8` trust study with something narrower and better defined.
 | **Over-personalization / filter bubble** | `UM10` frontier; a declared diversity floor on recommendations. | `UM10`, diversity audit |
 | **Confident wrong inference about a person** | Three-level trust ladder; `provisional` never reaches recommendations; every element shows support. | `UM1` precision at each level |
 | **Correction ignored / re-learned** | `V2-D33` sticky dissent + negative constraints. | `UM8` (must be 0 within `K = 7` reflection cycles) |
-| **Sensitive-attribute inference** | The engine refuses to create abstractions over protected attributes (a declared deny-list on `ENTITY`/predicate space), and the profile ships with it on. | Conformance test `E-018` |
+| **Sensitive-attribute inference** | The engine refuses to create abstractions over protected attributes (a declared deny-list on `ENTITY`/predicate space, `api/protected_attributes.py`), and the profile ships with it on. | `tests/test_protected_attributes.py` |
 | **Cross-scope leakage of personal data** | Scope isolation + entity opacity (`ARCHITECTURE_V2.md` §5.2). | Suite `I` |
 | **Deletion leaves the model intact** | The user model is *views over artifacts*, so deletion closure applies automatically — there is no separate model store to miss. | Suite `D` extension |
-| **User cannot see what is inferred** | PDT hypothesis panel; export as a plain-language "what I think I know about you, and why." | `A-011` acceptance |
+| **User cannot see what is inferred** | Consumer hypothesis panel; export as a plain-language "what is stated vs inferred, and why." | Workstream B acceptance (`ROADMAP_V2.md`) |
 
 **Explicit limit, stated in the product:** the PDT is a *record of what the system has
 learned and inferred about you*, with confidence and provenance. It is not a copy of
@@ -237,16 +229,16 @@ does not increase between noise levels (a) and (c) by more than a pre-declared m
 
 ## 8. De-scope protection
 
-The user was right that the PDT must not vanish. The corrected ladder rule:
+The core de-scope rule (`ROADMAP_V2.md` §3):
 
 > **No scope cut may remove a *capability* required by a research hypothesis.** Only
 > *surfaces* are cuttable.
 
 | Element | Cuttable? | Reason |
 |---|---|---|
-| `C-024` user-model inference | **No** | Required by `S14`–`S19` |
-| `own_U` generator + metrics | **No** | It is the only instrument for `S14`–`S19` |
-| Sticky-dissent mechanism | **No** | Safety + `S18`; removing it makes the product adversarial |
-| PDT web UI (`A-011`) | Yes → API + CLI inspector | Capability survives; polish does not |
+| User-model inference capability | **No** | Required by `S14`–`S19` |
+| `own_U` generator + metrics | **No** | Primary instrument for `S14`–`S19` |
+| Sticky-dissent mechanism (`V2-D33`/`V2-D105`) | **No** | Safety + `S18`; removing it makes the product adversarial |
+| PDT web UI | Yes → API + CLI inspector | Capability survives; polish does not |
 | Recommendation surface | Yes → decision support only | Reduces scope, keeps the harder claim |
-| Human validation study | Yes | Construct validity only; not a claim |
+| Human validation study (`V2-D16`) | Yes (out of scope) | Ethics-gated construct validity only |

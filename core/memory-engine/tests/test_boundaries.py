@@ -1,14 +1,12 @@
 """Enforce standalone-package imports and decision-link traceability."""
 
 import ast
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 FORBIDDEN_MODULES = frozenset({"app", "evals", "scripts", "mem0", "mem0ai", "graphiti_core", "langgraph", "fastapi"})
 VENDOR_EXCEPTIONS = {
-    "tests/test_frozen_git_identity.py": frozenset({"scripts"}),
     "evaluation/baselines/b3_mem0.py": frozenset({"mem0", "mem0ai"}),
     "evaluation/baselines/b4_graphiti.py": frozenset({"graphiti_core"}),
     "evaluation/baselines/tests/test_graphiti_integration.py": frozenset({"graphiti_core"}),
@@ -97,29 +95,7 @@ def test_vendor_exception_matches_only_the_designated_worker() -> None:
             assert find_forbidden_imports(source, relative_path=wrong_path) == [module, "app.core"]
 
 
-def test_six_memos_and_reference_links() -> None:
-    memos = sorted((ROOT / "decisions").glob("RL-*.md"))
-    assert len(memos) == 6
-    register = (ROOT / "PLAN/DECISIONS_REGISTER.md").read_text(encoding="utf-8")
-    for memo in memos:
-        assert memo.name in register
-        assert (
-            "## Sign-off" in memo.read_text(encoding="utf-8") or "sign-off" in memo.read_text(encoding="utf-8").lower()
-        )
-    for path in [
-        ROOT / "README.md",
-        ROOT / "evidence/SOURCES.md",
-        ROOT / "evidence/VERIFICATION.md",
-        *memos,
-        ROOT / "PLAN/DECISIONS_REGISTER.md",
-    ]:
-        for target in re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf-8")):
-            if "://" in target or target.startswith("#"):
-                continue
-            assert (path.parent / target.split("#")[0]).exists(), (path, target)
-
-
-# ----------------------------------------------------------------- I12: no model on a guarantee-bearing path (E-025)
+# ----------------------------------------------------------------- I12: no model on a guarantee-bearing path
 
 #: Provider SDKs and model runtimes. None may be imported anywhere in the engine: the wire protocols are spoken by
 #: `integrations/` over plain `httpx`, and local models run through `onnxruntime`, which is a numeric runtime, not a

@@ -1,4 +1,4 @@
-"""Token-budgeted context rendering (RL-051, Proposal §7.3).
+"""Token-budgeted context rendering (Proposal §7.3).
 
 Rendering rules, applied mechanically so a caller cannot bypass them:
 

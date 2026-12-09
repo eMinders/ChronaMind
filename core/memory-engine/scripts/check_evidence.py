@@ -17,7 +17,7 @@ file), it extracts every backticked reference and checks it:
   repository root. Compressed and line-delimited evidence (``.gz``, ``.jsonl``) counts: a record that cites an archive
   is citing it for a reader to open, so a missing archive is a missing citation and not a formatting detail.
 
-It cannot know whether a check *named in prose* exists, so the protocol (``PLAN/V2/CLOSURE_PROTOCOL.md``) requires
+It cannot know whether a check *named in prose* exists, so `PLAN/CONTRIBUTING.md` §1.1 requires
 every verification line to name a runnable command or a test, which this script then checks.
 
 **Scope: closure records, not every document.** Use the default strict mode on a record written to close an issue or

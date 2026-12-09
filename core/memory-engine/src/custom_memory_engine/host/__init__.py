@@ -1,4 +1,4 @@
-"""The engine's HTTP host (``E-046``, ``V2-D93``).
+"""The engine's HTTP host.
 
 Importing this package does **not** import Starlette: the engine's core must stay installable without the ``host``
 extra, so the ASGI application is reached through :func:`create_app`, resolved on first access. Everything here is

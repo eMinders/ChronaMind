@@ -23,7 +23,7 @@ from tests.integration.test_api_wiring_structure import HASH, T0, caller, databa
 from tests.integration.test_infer_db import method
 
 pytestmark = pytest.mark.integration
-REPORT_PATH = Path(__file__).resolve().parents[2] / "reports/closure/332-own-u-dev.json"
+REPORT_PATH = Path(__file__).resolve().parents[2] / "tests/fixtures/user_model_dev_baseline.json"
 
 
 async def observe(conn: AsyncConnection, engine: Engine, user: CallerContext, event: UserEvent) -> str:

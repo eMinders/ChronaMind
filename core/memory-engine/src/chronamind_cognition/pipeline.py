@@ -1,4 +1,4 @@
-"""Run a bounded development reflection against the deployed public engine."""
+"""Run a bounded reflection workflow against the deployed public engine."""
 
 import asyncio
 import json
@@ -63,8 +63,8 @@ class CheckContradiction(_Work):
     association_id: Identifier
 
 
-class DevelopmentSplit(BaseModel):
-    """Only independent development pins are accepted. Admission belongs to the public verifier."""
+class VerificationSplit(BaseModel):
+    """Independent support, held-out, and negative-control pins for verification."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     held_out_split_id: Identifier
@@ -81,7 +81,7 @@ class DevelopmentSplit(BaseModel):
 class Verify(_Work):
     trigger: Trigger = "explicit"
     operation: Literal["verification"]
-    split: DevelopmentSplit
+    split: VerificationSplit
 
 
 Work = Annotated[Discover | UpdateFacet | CheckContradiction | Verify, Field(discriminator="operation")]
@@ -96,7 +96,7 @@ class RunResult:
     artifact_id: str | None = None
 
 
-async def run_development_reflection(
+async def run_reflection_pipeline(
     engine: PublicEngine,
     ctx: CallerContext,
     work: Work,
@@ -107,9 +107,9 @@ async def run_development_reflection(
     provider: Provider | None = None,
     configuration: Configuration = _DEFAULT_CONFIG,
 ) -> RunResult:
-    """Enqueue and service this exact work specification, including after a process restart.
+    """Enqueue and service a reflection work specification, resumable after restart.
 
-    Supply completed development blocks in their original order. Only their hashes,
+    Supply completed blocks in their original order. Only their hashes,
     failure count and the request digest reach the queue. Repeat the request after a retry.
     """
     identity = json.dumps([work.model_dump(mode="json"), asdict(configuration)], sort_keys=True, separators=(",", ":"))

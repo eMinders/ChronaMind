@@ -36,7 +36,7 @@ from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, compl
 
 logger = structlog.get_logger(__name__)
 
-#: The job kinds this worker serves. ``index_rebuild`` is enqueued by ``rebuild_index`` (``A-014``); a worker claiming
+#: The job kinds this worker serves. ``index_rebuild`` is enqueued by ``rebuild_index``; a worker claiming
 #: only extraction would leave every maintenance job queued for ever.
 KINDS = ("semantic_extraction", JOB_KIND)
 
@@ -110,7 +110,7 @@ def _turn(row: tuple[object, ...]) -> TurnInput:
 async def run_once(connection: AsyncConnection, user_id: str, settings: WorkerSettings) -> str:
     """One claim and the work it names. Returns ``idle`` or ``<status>:<job id>``, for the log and for a test.
 
-    Nothing is *run* in a restored database the erasure journal has not been replayed into (``T-46``, ``V2-D125``): the
+    Nothing is *run* in a restored database the erasure journal has not been replayed into (``T-46``): the
     backup still holds the turns and jobs of deletions made after it, and extracting them would re-derive what was
     deleted. A claimed job is put back without spending an attempt, and this answers ``unreconciled`` until
     ``scripts/erasure_journal.py replay`` records this database.
@@ -179,6 +179,42 @@ async def _episode_scope(connection: AsyncConnection, turn: TurnInput, schema: s
     return str(scopes[0][0]) if scopes else f"/u/{turn.user_id}/"
 
 
+#: Number of preceding session turns loaded as read-only context for pronoun/coreference resolution.
+CONTEXT_TURN_LIMIT = 6
+
+
+async def _recent_turn_context(
+    connection: AsyncConnection, turn: TurnInput, schema: str, *, limit: int = CONTEXT_TURN_LIMIT
+) -> tuple[str, ...]:
+    """Load recent preceding turns in the same session for pronoun and coreference resolution."""
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT role, content FROM {t} "
+                "WHERE user_id = %s AND session_id = %s AND sequence_no < %s "
+                "ORDER BY sequence_no DESC LIMIT %s"
+            ).format(t=sql.Identifier(schema, "turn")),
+            (turn.user_id, turn.session_id, turn.sequence_no, limit),
+        )
+        rows = await cursor.fetchall()
+    return tuple(f"{role}: {content}" for role, content in reversed(rows))
+
+
+async def _active_users(connection: AsyncConnection, settings: WorkerSettings) -> tuple[str, ...]:
+    """Return configured users, or dynamically discover tenants with pending/running jobs when ``users`` is empty."""
+    if settings.users:
+        return settings.users
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT DISTINCT user_id FROM {j} WHERE kind = ANY(%s) AND status IN ('queued', 'running') "
+                "ORDER BY user_id"
+            ).format(j=sql.Identifier(settings.schema, "job")),
+            (list(KINDS),),
+        )
+        return tuple(str(row[0]) for row in await cursor.fetchall())
+
+
 async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings) -> str:
     """``semantic_extraction``: read the turn, call every model with no transaction open, then write."""
     if job.turn_id is None:
@@ -187,10 +223,12 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
     try:
         turn, epoch = await _load_turn(connection, settings, user_id, job.turn_id)
         offers = ()
-        if settings.contextual_preference_extraction and turn.role == "user":
-            async with tenant_scope(connection, user_id, role=settings.role):
-                await require_current_deletion_epoch(connection, user_id, epoch, schema_name=settings.schema)
-                scope = await _episode_scope(connection, turn, settings.schema)
+        context: tuple[str, ...] = ()
+        async with tenant_scope(connection, user_id, role=settings.role):
+            await require_current_deletion_epoch(connection, user_id, epoch, schema_name=settings.schema)
+            scope = await _episode_scope(connection, turn, settings.schema)
+            context = await _recent_turn_context(connection, turn, settings.schema)
+            if settings.contextual_preference_extraction and turn.role == "user":
                 offers = await load_current_preference_offers(
                     connection,
                     user_id=user_id,
@@ -203,6 +241,7 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
                 text=turn.content,
                 occurred_at=turn.occurred_at.isoformat(),
                 scope_path=scope,
+                context=context,
                 preference_offers=offers,
             )
         )
@@ -281,7 +320,7 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
 async def _rebuild(connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings) -> str:
     """``rebuild_index``: two shapes that cannot share a transaction boundary.
 
-    ``fts``/``vector`` run ``REINDEX ... CONCURRENTLY``, which PostgreSQL refuses inside a transaction block and which
+    ``fts``/``vector`` run ``REINDEX... CONCURRENTLY``, which PostgreSQL refuses inside a transaction block and which
     needs the index *owner*, so it runs on the worker's own autocommit connection as the connecting role — maintenance
     is the one thing the restricted role cannot do — and the job is then completed by a writer with nothing to write.
     ``closure_hash`` recomputes a derived column, so it runs inside the job's tenant transaction like other writes.
@@ -323,7 +362,7 @@ async def serve(
     await _recover(connection, settings)
     while not stop.is_set():
         worked = 0
-        for user in settings.users:
+        for user in await _active_users(connection, settings):
             if stop.is_set():
                 break
             try:
@@ -345,7 +384,7 @@ async def serve(
 
 
 async def _recover(connection: AsyncConnection, settings: WorkerSettings) -> None:
-    for user in settings.users:
+    for user in await _active_users(connection, settings):
         try:
             await recover_stale(connection, user, schema_name=settings.schema, role=settings.role)
         except Exception as error:  # noqa: BLE001 - recovery failing must not stop the loop; the probe will see it
@@ -373,14 +412,18 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
             raise ValueError(f"{name.lower()}_required")
         return value
 
-    users = tuple(item.strip() for item in environment.get("CME_WORKER_USERS", "").split(",") if item.strip())
-    if not users:
-        raise ValueError("cme_worker_users_required")
+    raw_users = environment.get("CME_WORKER_USERS", "").strip()
+    if raw_users == "*":
+        users: tuple[str, ...] = ()
+    else:
+        users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
+        if not users:
+            raise ValueError("cme_worker_users_required")
     protocol = environment.get("CME_LLM_PROTOCOL") or None
     base_url, api_key = required("CME_LLM_BASE_URL"), required("CME_LLM_API_KEY")
     extractor_model = required("CME_EXTRACTOR_MODEL")
     adjudicator_model = environment.get("CME_ADJUDICATOR_MODEL", "").strip() or extractor_model
-    # Selected separately (V2-D107): entity adjudication is scored by its false merges, and the model that wins
+    # Selected separately: entity adjudication is scored by its false merges, and the model that wins
     # relation adjudication is not the one that merges least. Defaults to the relation adjudicator when unset.
     entity_model = environment.get("CME_ENTITY_ADJUDICATOR_MODEL", "").strip() or adjudicator_model
 

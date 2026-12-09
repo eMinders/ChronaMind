@@ -1,4 +1,4 @@
-"""The association stage of retrieval (E-032)."""
+"""The association stage of retrieval."""
 
 from collections.abc import Sequence
 from datetime import datetime
@@ -90,7 +90,8 @@ async def expand_associations(
         ), shortest AS (
             SELECT id, min(hop) AS hop FROM reached GROUP BY id HAVING min(hop) > 0
         )
-        SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, s.hop, m.um_facet
+        SELECT m.id, m.kind, m.lifecycle, m.content, m.scope_path, m.visibility, s.hop,
+               m.um_facet, m.predicate_key, m.semantic_slot
         FROM shortest AS s JOIN {versions} AS m ON m.id = s.id
         ORDER BY s.hop, m.id
         LIMIT %(row_budget)s
@@ -121,7 +122,11 @@ async def expand_associations(
                 str(scope),
                 str(visibility),
                 int(hop),
+                predicate_key=str(predicate_key or ""),
+                semantic_slot=slot,
                 um_facet=facet,
             )
-            for id_, kind, lifecycle, content, scope, visibility, hop, facet in await cursor.fetchall()
+            for id_, kind, lifecycle, content, scope, visibility, hop, facet, predicate_key, slot in (
+                await cursor.fetchall()
+            )
         )

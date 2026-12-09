@@ -1,4 +1,4 @@
-"""The database side of the public entry point: caller-scoped lookups, receipts and idempotent writes (E-039).
+"""The database side of the public entry point: caller-scoped lookups, receipts and idempotent writes.
 
 Every statement a handler or a resolver runs goes through :meth:`Runtime.session`, which binds the **authenticated**
 principal as ``app.user_id`` and drops to the restricted runtime role for the length of one transaction
@@ -51,7 +51,7 @@ class Runtime:
     role: str
     schema_name: str = "cme_engine"
     provenance_key: ProvenanceKey = field(default_factory=lambda: ProvenanceKey(token_bytes(32)), repr=False)
-    #: Keyed HMAC-SHA256 secret for ``deletion_request.target_ref`` digests (``T-29``, E-037).
+    #: Keyed HMAC-SHA256 secret for ``deletion_request.target_ref`` digests (``T-29``).
     #: Defaults to the deployment key (``CME_DELETION_RECEIPT_KEY``) so replays match across processes and restarts.
     deletion_key: bytes = field(default_factory=default_receipt_key, repr=False)
 
@@ -79,7 +79,7 @@ async def now(connection: AsyncConnection) -> datetime:
     return cast(datetime, row[0])
 
 
-#: The three tables that carry an artifact's own ``visibility`` (``V2-D113``). A child table has none of its own: its
+#: The three tables that carry an artifact's own ``visibility``. A child table has none of its own: its
 #: readability delegates to its parent -- migration 32's ``*_scope_read`` policy.
 VISIBILITY_TABLES: tuple[str, ...] = ("memory_version", "entity", "association")
 
@@ -91,7 +91,7 @@ async def change_visibility(
 
     An ordinary ``UPDATE``, deliberately: the caller must hold the write privilege **and** pass the table's own
     ``*_isolation`` policy's ``WITH CHECK``, so a grantee that can now *read* an artifact still cannot change it
-    (``V2-D53``), and a row outside ``/u/<caller>/`` is simply not updated -- which is why an artifact the caller does
+    , and a row outside ``/u/<caller>/`` is simply not updated -- which is why an artifact the caller does
     not own is one answer with an artifact that does not exist. No privileged function and no ``app.user_id``-only gate
     is involved (``CLAUDE.md`` rule 4): sharing an artifact cannot reach past what row-level security already lets the
     caller write.

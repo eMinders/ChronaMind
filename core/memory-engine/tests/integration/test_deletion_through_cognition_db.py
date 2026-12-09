@@ -607,7 +607,7 @@ async def test_closure_hash_cache_is_invalidated_inside_the_deletion_transaction
             assert cache.computations == 2
 
 
-async def test_e038_f2_purge_working_moves_the_deletion_token_unconditionally(wired_database) -> None:  # noqa: F811
+async def test_purge_working_moves_the_deletion_token_unconditionally(wired_database) -> None:  # noqa: F811
     """E-038-F2 remaining half: ``purge_working`` moves ``_deletion_token`` to invalidate ``ClosureCache``."""
     async with world(wired_database) as (conn, engine, schema):
         assert isinstance(engine.resolver, DbTargets)
@@ -1148,7 +1148,7 @@ async def test_eleven_channel_scan_clean_on_v2_deletion_and_a8_leaks_through_abs
 # ------------------------------------------------------------------ T-29 & S-08
 
 
-async def test_t29_receipt_stores_keyed_hmac_digest_not_plaintext_and_supports_idempotent_retry(db) -> None:
+async def test_deletion_receipt_stores_keyed_hmac_digest_not_plaintext_and_supports_idempotent_retry(db) -> None:
     """T-29: ``deletion_request.target_ref`` stores a keyed HMAC-SHA256 digest, never plaintext."""
     _, schema = db
     key_a = b"deployment-key-alpha-32bytes!!!!"

@@ -1,8 +1,4 @@
-"""RL-005: the engine CI workflow keeps every required gate (no remote run needed to know it).
-
-The workflow is checked as text, so this runs on the default install. Removing a gate, unpinning an action or
-widening the token's permissions fails here before it can reach ``main``.
-"""
+"""Engine CI workflow verification: keeps every required gate pinned and active."""
 
 import re
 from pathlib import Path
@@ -11,8 +7,10 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO / ".github" / "workflows"
+ACTIONS = REPO / ".github" / "actions"
 ENGINE = WORKFLOWS / "custom-memory-engine.yaml"
-SETUP = REPO / ".github" / "actions" / "setup-cme" / "action.yml"
+SETUP = ACTIONS / "setup-cme" / "action.yml"
+PREPARE_PG = ACTIONS / "prepare-pg" / "action.yml"
 
 STATIC_GATES = (
     "ruff check src tests research/benchmarks evaluation scripts",
@@ -23,10 +21,7 @@ STATIC_GATES = (
     "validation/mechanical_checks.py",
     "diff <(python3 validation/cp_bounds.py) validation/cp_bounds.output.txt",
     "scripts/check_statistics.py",
-    "python -m evaluation.pilot.review",
-    "scripts/check_plan_refs.py",
-    "scripts/audit_status.py --check",
-    "scripts/plan_coverage.py --check",
+    "scripts/plan_status.py --check",
 )
 
 
@@ -78,26 +73,26 @@ def test_verify_runs_the_safe_postgres_subset_on_pinned_services(engine: str) ->
     assert "test_concurrency_and_hnsw.py" in verify
     assert "validation/bitemporal_checks.sql" in verify
     assert re.search(r"pgvector/pgvector:0\.8\.7-pg16-bookworm@sha256:[0-9a-f]{64}", verify)
+    assert "pg_isready -U cme_test -d postgres" in verify
     assert "falkordb" not in verify and "evaluation.baselines.assets" not in verify
     assert "CME_TEST_DATABASE_URL" in verify and "extras: baselines" not in verify
-    restricted = (WORKFLOWS / "custom-memory-engine-restricted.yaml").read_text(encoding="utf-8")
-    assert re.search(r"falkordb/falkordb:[0-9.]+@sha256:[0-9a-f]{64}", _job(restricted, "verify"))
+    assert not (WORKFLOWS / "custom-memory-engine-restricted.yaml").exists()
 
 
-def test_restricted_workflow_is_manual_only() -> None:
-    restricted = (WORKFLOWS / "custom-memory-engine-restricted.yaml").read_text(encoding="utf-8")
-    quarantine = _job(restricted, "changes")
-    assert "echo 'engine=false'" in quarantine and "engine=true" not in quarantine
-    for job in ("static", "verify", "default-install", "dual-profile", "deploy-smoke"):
-        assert "if: needs.changes.outputs.engine == 'true'" in _job(restricted, job)
-    assert "workflow_dispatch:" in restricted
-    assert "pull_request:" not in restricted
-    assert "scripts/check_test_split_gate.py" in restricted
-    assert "pytest -q -n auto" in restricted
+def test_change_detection_uses_shared_composite_action_and_blobless_checkout() -> None:
+    for workflow, job_name in (
+        ("custom-memory-engine.yaml", "changes"),
+        ("ci.yaml", "ci-changes"),
+        ("web.yaml", "web-changes"),
+    ):
+        job = _job((WORKFLOWS / workflow).read_text(encoding="utf-8"), job_name)
+        assert "uses: ./.github/actions/detect-changes" in job, workflow
+        assert "filter: blob:none" in job, workflow
+        assert "sparse-checkout: .github/actions" in job, workflow
 
 
-_PURE_CHANNEL_STEP = "Channel-integrity fuzz (E-035 gate)"
-_DB_CHANNEL_STEP = "Channel integrity in change mode (E-035 gate)"
+_PURE_CHANNEL_STEP = "Channel-integrity fuzz"
+_DB_CHANNEL_STEP = "Channel integrity in change mode"
 _PART_A_COMMAND = "uv run --no-sync pytest -q tests/test_channel_integrity.py --durations=5"
 _PART_B_COMMAND = "uv run --no-sync pytest -q tests/test_channel_integrity_budget.py --durations=5"
 _PURE_CHANNEL_COMMAND = f"{_PART_A_COMMAND} && {_PART_B_COMMAND}"
@@ -209,7 +204,7 @@ def test_dual_profile_job_runs_both_profiles_on_one_migrated_database(engine: st
     assert '.state == "applied"' in job
     assert 'CME_TEST_PREMIGRATED_DATABASE: "1"' in job
     # The suites skip when the URL is unset, so the step that would fail first must be wired to it.
-    assert "RL_DATABASE_URL: ${{ env.CME_TEST_DATABASE_URL }}" in job
+    assert "CME_DATABASE_URL: ${{ env.CME_TEST_DATABASE_URL }}" in job
     # A job that only names the variable can still run every suite as a skip; the value must be a real URL.
     assert "CME_TEST_DATABASE_URL: postgresql://" in job
     for suite in (
@@ -226,7 +221,7 @@ def test_dual_profile_job_runs_both_profiles_on_one_migrated_database(engine: st
 
 def test_every_external_action_is_pinned_to_a_commit_sha() -> None:
     unpinned = []
-    for path in [*WORKFLOWS.glob("*.y*ml"), SETUP]:
+    for path in [*WORKFLOWS.glob("*.y*ml"), *ACTIONS.glob("*/action.yml")]:
         for line in path.read_text(encoding="utf-8").splitlines():
             match = re.search(r"uses:\s*([^\s#]+)", line)
             if match and not match.group(1).startswith("./") and not re.search(r"@[0-9a-f]{40}$", match.group(1)):
@@ -234,7 +229,7 @@ def test_every_external_action_is_pinned_to_a_commit_sha() -> None:
     assert unpinned == []
 
 
-@pytest.mark.parametrize("workflow", ["custom-memory-engine.yaml", "ci.yaml"])
+@pytest.mark.parametrize("workflow", ["custom-memory-engine.yaml", "ci.yaml", "web.yaml"])
 def test_check_workflows_hold_a_read_only_token(workflow: str) -> None:
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
     assert re.search(r"^permissions:\n  contents: read\n(?!  \w)", text, re.M)
@@ -245,18 +240,20 @@ def test_workflow_files_are_linted_in_ci() -> None:
 
 
 def test_verify_runs_the_bounded_safe_database_selection(engine: str) -> None:
-    """The PR gate uses an explicit development-safe database selection."""
+    """The PR gate uses an explicit development-safe database selection and shared throwaway PG tuning."""
     verify = _job(engine, "verify")
     assert "test_full_schema.py" in verify
     assert "test_slow_lane_concurrency_db.py" in verify
     assert "test_concurrency_and_hnsw.py" in verify
+    assert "uses: ./.github/actions/prepare-pg" in verify
+    prepare_pg = PREPARE_PG.read_text(encoding="utf-8")
     for setting in ("fsync", "synchronous_commit", "full_page_writes"):
-        assert f"ALTER SYSTEM SET {setting} = off" in verify
+        assert f"ALTER SYSTEM SET {setting} = off" in prepare_pg
 
 
 def test_check_workflows_do_not_leave_git_credentials_behind() -> None:
     """No check job uses git credentials after cloning, so none may persist the token in .git/config."""
-    for workflow in ("custom-memory-engine.yaml", "ci.yaml", "app-image.yaml", "deploy.yaml"):
+    for workflow in ("custom-memory-engine.yaml", "ci.yaml", "web.yaml", "app-image.yaml", "deploy.yaml"):
         text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
         checkout = r"uses: actions/checkout@[0-9a-f]{40}[^\n]*\n((?:        [^\n]*\n)*)"
         checkouts = re.findall(checkout, text)
@@ -273,7 +270,7 @@ def test_the_engine_interpreter_has_one_source_on_its_supported_line() -> None:
 
 
 def test_dependabot_never_proposes_a_frozen_baseline_vendor() -> None:
-    """Every package of the `baselines` extra is a frozen research input (evidence/RL-031-verification.md)."""
+    """Every package of the `baselines` extra is pinned as an exact research dependency."""
     engine = Path(__file__).resolve().parents[1]
     pyproject = (engine / "pyproject.toml").read_text(encoding="utf-8")
     block = re.search(r"^baselines = \[\n(.*?)^\]", pyproject, re.M | re.S)

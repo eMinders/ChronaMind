@@ -1,4 +1,4 @@
-"""Re-file a memory without re-asserting its contents or changing its evidence (V2-D129)."""
+"""Re-file a memory without re-asserting its contents or changing its evidence."""
 
 from psycopg import AsyncConnection, sql
 from psycopg.errors import ExclusionViolation

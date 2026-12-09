@@ -1,10 +1,10 @@
-"""Procedure outcome ranking: the feedback term ``record_outcome`` feeds (E-027, ``V2-D75``).
+"""Procedure outcome ranking: the feedback term ``record_outcome`` feeds.
 
 **The rule.** A procedure is ordered by how well it has worked, then by how recently it was used, then by id:
 
-    rank(procedure) = (  -success_rate_smoothed,   # more successful first
-                         -last_used_at,            # then most recently used (never-used last)
-                         procedure_id )            # ids are unique, so the order is total
+    rank(procedure) = ( -success_rate_smoothed, # more successful first
+                         -last_used_at, # then most recently used (never-used last)
+                         procedure_id ) # ids are unique, so the order is total
 
     success_rate_smoothed = (successes + 1) / (successes + failures + 2)
 
@@ -72,7 +72,7 @@ def rank_key(stats: OutcomeStats | None, procedure_id: str) -> tuple[float, floa
     0 failures): both carry the same information, and giving them different keys would need an arbitrary tie-break
     between two states that are indistinguishable to a caller.
 
-    The key is built for ascending ``sorted()``: the rate is negated so the best procedure comes first, recency is
+    The key is built for ascending ``sorted``: the rate is negated so the best procedure comes first, recency is
     negated so the newest comes first, and the id breaks any remaining tie low-to-high. Ids are unique, so the order
     is **total** -- two runs over the same rows can never disagree, and no DB row order is relied on.
     """

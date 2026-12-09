@@ -1,10 +1,10 @@
-"""A local cross-encoder *relevance judge* over ``onnxruntime`` (``V2-D104``).
+"""A local cross-encoder *relevance judge* over ``onnxruntime``.
 
 **Why this exists, in one paragraph.** A bi-encoder puts a question and a memory in the same vector space and compares
 them with one dot product. That is what makes retrieval cheap enough to run on every read, and it is also its limit:
 "our neighbours complain about the noise every night" scored 0.605 against "I am on call every second weekend",
 because both are short sentences with a recurring-time frame — the *topics* are far apart and the vector does not
-notice. Measured on the labelled set (`evaluation/retrieval`, `V2-D104`), **no** threshold, corpus-relative statistic
+notice. Measured on the labelled set (`evaluation/retrieval`), **no** threshold, corpus-relative statistic
 * **Why the score is comparable across queries** — see below. On the full uncensored labelled set
   (`evaluation/retrieval/judge_floor.py`, 56 answerable gold pairs and 8 ``no_match`` questions scored against all 49
   memories), ``bge-reranker-v2-m3`` separates every answerable gold pair (weakest ``-6.68``) from every unanswerable
@@ -13,7 +13,7 @@ notice. Measured on the labelled set (`evaluation/retrieval`, `V2-D104`), **no**
   question to the judge), the surviving unanswerable extreme was ``-11.01`` (midpoint ``-8.8``, ``4.33`` logits).
   ``JUDGE_RELEVANCE_FLOOR = -8.8`` sits strictly inside both intervals (``0.61`` logits above the uncensored ceiling).
 
-**Why a local file and not a provider.** The same three reasons the embedder is local (`V2-D94`): the deployment's
+**Why a local file and not a provider.** The same three reasons the embedder is local: the deployment's
 provider serves no reranking endpoint, a frozen ``model.onnx`` plus a tokenizer JSON is a fixed artifact whose score is
 reproducible byte for byte, and a generative "is this relevant?" call per candidate would put an LLM inside the read
 path. A cross-encoder is a classifier: one forward pass, one number, no sampling, no temperature.
@@ -31,7 +31,6 @@ the fused order and reports that nothing was judged) and why the candidate count
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +38,8 @@ from typing import Any
 
 import numpy as np
 import structlog
+
+from custom_memory_engine.integrations.onnx_assets import fingerprint_files
 
 logger = structlog.get_logger(__name__)
 
@@ -181,13 +182,8 @@ def assets_from_environment(environment: dict[str, str]) -> CrossEncoderAssets |
 
 
 def model_fingerprint(assets: CrossEncoderAssets) -> str:
-    """A short digest of the model bytes, so a re-measurement can prove it used the same graph."""
-    digest = hashlib.sha256()
-    for name in (assets.weights, "tokenizer.json"):
-        with (assets.directory / name).open("rb") as handle:
-            for block in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(block)
-    return digest.hexdigest()[:32]
+    """Content-addressed digest of the cross-encoder weights and tokenizer bytes."""
+    return fingerprint_files(assets.directory, (assets.weights, "tokenizer.json"))
 
 
 __all__ = [

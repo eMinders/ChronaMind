@@ -1,4 +1,4 @@
-"""Where the Clopper–Pearson bound applies: verification, not creation (V2-D40, resolves B-06).
+"""Where the Clopper–Pearson bound applies: verification, not creation.
 
 ``ARCHITECTURE_V2.md`` §2.2 drew G2 failing to "rejected", while ``STATISTICS.md`` §4.2
 renders a below-τ abstraction as "hypothesis only" — i.e. it exists. ``STATISTICS.md``
@@ -11,7 +11,7 @@ renders a below-τ abstraction as "hypothesis only" — i.e. it exists. ``STATIS
   ``facts``. G2's "rejected" branch applies to those structural failures.
 * **Verification** (``inferred → inferred(verified=true)``, §2.3) requires
   ``admissible`` per ``STATISTICS.md`` §4.2 **and** a passed held-out verification
-  (``V2-D21``). Evidence can accumulate on a stored hypothesis until it qualifies.
+  . Evidence can accumulate on a stored hypothesis until it qualifies.
 
 Nothing is weakened: the convention stays one-sided 97.5%, undetermined observations
 count as failures in the upper bound (``confidence_lower = 1 − CP_upper(k + u, o)``,
@@ -63,7 +63,7 @@ def cp_upper(failures: int, trials: int, *, tail_probability: float = TAIL_PROBA
 
 @dataclass(frozen=True, slots=True)
 class Ledger:
-    """Three-state evidence ledger (V2-D18): ``o = s + k + u``."""
+    """Three-state evidence ledger: ``o = s + k + u``."""
 
     support: int
     counter: int
@@ -116,7 +116,7 @@ def assess(
         if not isinstance(tau, float) or not 0 < tau < 1:
             raise AdmissionError("threshold_out_of_range")
     o = ledger.opportunity
-    upper = cp_upper(ledger.counter + ledger.undetermined, o)  # u counted as failure (r3)
+    upper = cp_upper(ledger.counter + ledger.undetermined, o)  # u counted as failure
     confidence_lower = 1.0 - upper
     coverage = (ledger.support + ledger.counter) / o
     reasons: list[str] = []

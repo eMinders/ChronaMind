@@ -1,23 +1,23 @@
-"""Grounding per declared source type (G1a; V2-D41, resolves B-07).
+"""Grounding per declared source type (G1a).
 
 ``ARCHITECTURE_V2.md`` §2.2 G1a requires "evidence exists in a **declared source
 type**"; migration ``M4`` turns ``memory_evidence.turn_id`` into
 ``SOURCE(type, ref, span, content_hash)`` and permits ``type='external'``. The v1 gate
 only knew user turns. The decision (option 1 of B-07), with every rule fail-closed:
 
-=============  ===========================  =============================================
-source type    what it is                   required to ground a span
-=============  ===========================  =============================================
-``turn``       a *declared* fact            verbatim span in a **user-authored** turn
+============= =========================== =============================================
+source type what it is required to ground a span
+============= =========================== =============================================
+``turn`` a *declared* fact verbatim span in a **user-authored** turn
                                             (identical to v1 ``evidence_supported``)
-``external``   *imported* evidence          ref; captured content whose canonical SHA-256
+``external`` *imported* evidence ref; captured content whose canonical SHA-256
                                             equals the declared ``content_hash``; verbatim
                                             span; ``fetched_at`` aware, not in the future,
                                             and no older than the caller's ``max_age``
-``artifact``   an *inferred* conclusion     never — inference is not evidence (§2.3 rule 1:
+``artifact`` an *inferred* conclusion never — inference is not evidence (§2.3 rule 1:
                                             promotion needs *new grounded* evidence)
-anything else  —                            never (``unsupported_source_type``)
-=============  ===========================  =============================================
+anything else — never (``unsupported_source_type``)
+============= =========================== =============================================
 
 A candidate is grounded only if **every** evidence item grounds. External content is
 outside the deletion boundary (``API_V2.md`` §4.1) and is labelled so on its record.
@@ -109,7 +109,7 @@ def _check(item: Evidence, now: datetime, max_external_age: timedelta) -> tuple[
             return "stale_source", None
         record = SourceRecord("external", item.ref, item.span, item.content_hash, item.fetched_at, False)
         return None, record
-    # tool / file / event (V2-D66, V2-D41 extension): coding-profile source types.
+    # tool / file / event (V2-D41 extension): coding-profile source types.
     # These come from automated CI tooling; fetched_at is not required (freshness is
     # carried by event_time on ingest_episode, not at the grounding layer).
     if item.content_hash is None:

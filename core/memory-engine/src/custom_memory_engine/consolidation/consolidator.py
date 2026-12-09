@@ -1,4 +1,4 @@
-"""Derive covering semantic/summary versions from active sources (RL-061).
+"""Derive covering semantic/summary versions from active sources.
 
 The pipeline is four pure-ish steps over one caller-owned transaction:
 
@@ -37,7 +37,7 @@ from custom_memory_engine.engine.transactions import (
 
 logger = structlog.get_logger(__name__)
 
-#: Default cost/performance limit on consolidation derivation depth (``V2-D09``, ``DELETION_ORDER.md`` §6).
+#: Default cost/performance limit on consolidation derivation depth (``DELETION_ORDER.md`` §6).
 #: Since ``E-037`` made deletion closure unbounded, this default is a performance parameter rather than a
 #: correctness bound: callers may pass ``max_depth`` explicitly (or ``None`` for unbounded consolidation).
 MAX_DERIVATION_DEPTH = 3

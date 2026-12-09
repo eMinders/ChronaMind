@@ -1,55 +1,17 @@
-"""Read-path handlers for ``get``, ``query`` and ``provenance``.
+"""Read-path handlers for ``get``, ``query``, ``provenance``, ``refine``, and ``cost``.
 
-``API_V2.md`` §4.2 defines ``get`` (one artifact by id) and ``query`` (staged retrieval returning the four channels
-of ``CHANNELS.md``). Both are owned by ``E-033``; that task is gated behind ``G2``, and the Project Owner authorized
-this minimal landing early under ``V2-D66`` so the six coding-profile fixtures can be stored **and read back** through
-the generic public API (issue #136 acceptance criteria 4 and 5).
+* ``get`` retrieves one artifact by id and routes it through the four-channel assembler so verified abstractions never
+  render bare without bounds and open contradictions never render one-sided.
+* ``query`` runs staged retrieval (``plan_retrieval`` → candidate recall → association expansion → filtering/ranking →
+  four-channel assembly) across five temporal modes: ``current_state``, ``historical_as_of``, ``historical_window``,
+  ``audit_as_of`` (Tier C only; never answer-context material), and ``change`` (diffs two temporal views under the
+  engine clock ρ).
+* ``provenance`` traverses readable lineage to a bounded depth and stops at opaque sources.
+* ``refine`` narrows a prior ``query`` result via an opaque handle and rule-based operator under the issuing read set,
+  so drill-downs can narrow and never widen.
 
-**Temporal modes (E-031, V2-D73).** ``query`` now accepts a ``mode`` in ``QueryRequest``:
-
-* ``current_state`` (default) — the view an observer has now;
-* ``historical_as_of`` — the view that existed at ``target_time``, as believed now;
-* ``historical_window`` — versions whose event range overlaps ``[window_start, window_end)``;
-* ``audit_as_of`` — the recorded-range slice at ``belief_time`` (Tier C only; never answer-context material;
-  ``TECHNICAL_SPECIFICATION.md`` 3.5).
-
-The reference instant ρ is the engine's own clock (``engine.predicates.reference_instant``), never the caller's: a
-request carrying ``reference_time`` is refused (``V2-D73``, ``I4``).
-
-``change`` (``V2-D81``) diffs two of those predicates: the belief in effect at ``window_start`` against the belief in
-effect at ``window_end``, both under ρ. Its result carries ``changes`` beside the channels, and the union of the two
-views is routed through the same assembler, so a changed artifact is rendered exactly as a single-view query renders
-it. Every temporal read routes through :func:`engine.predicates.fetch_scoped_rows`, which applies the temporal
-predicate and the caller's read predicate in **one** statement, then feeds the same channel-classification pipeline.
-
-**Staged retrieval (E-031, ``V2-D11``).** ``query`` now splits into the two halves ``ARCHITECTURE_V2.md`` §9 draws:
-:func:`~.engine.planning.plan_retrieval` is a **pure** function producing a
-:class:`~.engine.planning.Plan`, and :meth:`ReadHandlers.execute_plan` runs it. The plan names the index, the ordered
-filters, the expansion intent, the route (``channels`` or ``audit``) and the five stage names ``E-036`` measures; it
-names **no** channel membership or ranking. The request limit bounds candidate generation. E-032 follows associations
-from those candidates and filters each reached row as it enters expansion (``V2-D76``).
-
-**Assembly (E-033).** Query results now pass through the pure four-channel assembler, with per-channel token budgets,
-reported refusals/truncation, coverage and assembly cost. Each returned artifact carries a provenance bundle.
-``get`` returns its bundle; ``provenance`` traverses readable lineage to a bounded depth and stops at opaque sources.
-``change`` returns :attr:`QueryResult.changes` (``V2-D81``). Per-stage collection beyond assembly is ``E-036``'s
-responsibility.
-
-**Iterative refine (E-034).** ``query`` returns an opaque ``result_id`` and ``refine`` drills into that result with
-one rule-based operator (``artifact``/``channel``/``mention``/``scope``). The handle records the issuing read set, and
-a refine executes under it — expansion cut, candidates re-read from the database, the instruction applied before
-assembly — so a drill-down can narrow and never widen (``V2-D83``).
-
-**Why nothing below ``Engine.call`` skips authorisation.** The caller arrives already authorised for the *operation*;
-what decides which **rows** are visible is row-level security, bound to the authenticated principal by
-``Runtime.session``. ``scope.access.read_predicate_named`` narrows further to the caller's resolved read set, in the
-same statement as the temporal predicate, and ``row_visible`` re-checks every returned row as defence in depth
-(``V2-D45``). ``fetch_scoped_rows`` also verifies that ``app.user_id`` is the query's user before reading.
-
-**``audit_as_of`` Tier-C enforcement.** ``API_V2.md`` §4.2 says ``audit_as_of`` is Tier C only and never returns
-answer-context material. A Tier B caller therefore gets ``forbidden`` before any row is read, and the rows come back
-in ``QueryResult.audit`` with ``is_audit=True`` — never in an answer channel, because ``channel_of`` maps a retired
-artifact to ``none`` and would drop exactly the withdrawn rows an audit exists to show.
+Every handler runs inside ``Runtime.session`` under the restricted tenant role, combining temporal and scope-read
+predicates in one statement and re-checking row visibility as defence in depth.
 """
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -114,6 +76,7 @@ from custom_memory_engine.engine.hybrid import (
     hybrid_recall,
     slot_for_dimension,
 )
+from custom_memory_engine.engine.outcomes import OutcomeStats
 from custom_memory_engine.engine.outcomes import stats_for as outcome_stats_for
 from custom_memory_engine.engine.planning import (
     ASSOCIATION_EXPANSION,
@@ -178,7 +141,7 @@ logger = structlog.get_logger(__name__)
 MAX_SELECTORS = 16
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
-#: The four single-predicate modes (``E-031``); ``change`` is the fifth and is a diff of two of them (``V2-D81``).
+#: The four single-predicate modes; ``change`` is the fifth and is a diff of two of them.
 TEMPORAL_MODES = frozenset({"current_state", "historical_as_of", "historical_window", "audit_as_of"})
 _ALL_VISIBILITIES: frozenset[Visibility] = frozenset({"private", "project", "shared"})
 
@@ -238,7 +201,7 @@ class Artifact:
         )
         self.bound = bound
         self.conflict_sides = conflict_sides
-        # E-030: a procedure's preconditions and steps (empty when stored without them); None on every other kind
+        # a procedure's preconditions and steps (empty when stored without them); None on every other kind
         self.preconditions: tuple[Precondition, ...] | None = None if shape is None else shape.preconditions
         self.steps: tuple[str, ...] | None = None if shape is None else shape.steps
 
@@ -300,11 +263,11 @@ class QueryResult:
     ``is_audit`` is ``True`` only for ``audit_as_of`` queries; ``TECHNICAL_SPECIFICATION.md`` 3.5 forbids
     using those results as answer context, so callers must check this flag before treating the result as one.
 
-    ``changes`` is non-empty only for ``mode='change'`` (``V2-D81``): one entry per key that differs between the two
+    ``changes`` is non-empty only for ``mode='change'``: one entry per key that differs between the two
     views, alongside the channels built from their union. A caller reads *what changed* from ``changes`` and *what it
     is* from the channels, which is why the diff names ids rather than carrying a second copy of the content.
 
-    ``result_id`` is the opaque handle a ``refine`` drills into (``E-034``, ``V2-D83``). It is ``None`` only on a
+    ``result_id`` is the opaque handle a ``refine`` drills into. It is ``None`` only on a
     result built outside the answer path (a plain ``execute_plan`` replay, or an empty shortcut); ``query`` and
     ``refine`` always return one. It is not part of equality: two results with equal content are still equal results,
     and a handle is a capability, not content.
@@ -346,9 +309,9 @@ class QueryResult:
         # Which ranking arms actually ran (`dense`, `lexical`, `trigram`), in a fixed order; empty when the plan was
         # the recency scan or the answer was a shortcut. It exists so "was this answer ranked, and was the dense arm
         # part of it" is a *reported fact* rather than an inference from a latency number: a query whose embedding
-        # was unavailable answers from the lexical arms and says so here (V2-D98).
+        # was unavailable answers from the lexical arms and says so here.
         self.arms = tuple(arms)
-        # What the relevance judge said, or `None` when no judge is configured (V2-D104). `None` and "judged and
+        # What the relevance judge said, or `None` when no judge is configured. `None` and "judged and
         # nothing cleared the floor" are different answers — the second one is an empty page and is *reported*, so a
         # caller can tell "this deployment cannot judge" from "this question has no answer here".
         self.judgement = judgement
@@ -413,7 +376,7 @@ def _channel_for(
 ) -> Channel | None:
     """The channel of one stored row, or ``None`` when the tuple is not legal (reported, never rendered).
 
-    ``stale`` is **derived** (``V2-D24``, ``engine/staleness.py``), never read from a column and never defaulted to
+    ``stale`` is **derived** (``engine/staleness.py``), never read from a column and never defaulted to
     fresh: a verified abstraction whose closure, ledger, sources, method or expiry no longer hold renders in
     ``hypotheses`` (``CHANNELS.md`` C-P3). It is a required argument so no call site can forget it.
     """
@@ -442,7 +405,7 @@ def _result_ids(result: QueryResult) -> tuple[str, ...]:
     """Every artifact id a result named, in channel order, audit included.
 
     This is the whole of the candidate set a refine may return: a drill-down is a subset of the prior answer, never a
-    fresh page of the read set (``E-034``).
+    fresh page of the read set.
     """
     return tuple(
         item.artifact_id
@@ -502,34 +465,33 @@ class ReadHandlers:
         embedder: Embedder | None = None,
         judge: RelevanceJudge | None = None,
         judge_floor: float = JUDGE_RELEVANCE_FLOOR,
+        closure_cache: ClosureCache | None = None,
     ) -> None:
         self.runtime = runtime
-        # E-031: the model seam, defaulted to the rule-based planner and therefore unused (criterion 9). The recorder
+        # the model seam, defaulted to the rule-based planner and therefore unused (criterion 9). The recorder
         # and observer remain opt-in seams; E-036's stage collector runs alongside the observer so injected stage
         # observers stay compatible and attribution is measured in one place.
         self.planner: Planner = planner if planner is not None else RuleBasedPlanner()
         self.recorder: PlanRecorder = recorder if recorder is not None else record_nothing
         self.observer: StageObserver = observer if observer is not None else observe_nothing
-        # E-034: the handle map `query` issues into and `refine` resolves from. The engine owns the canonical store
+        # the handle map `query` issues into and `refine` resolves from. The engine owns the canonical store
         # (the entry point resolves a `result_id` before dispatch); a handler built on its own keeps a private one.
         self.results: ResultStore = results if results is not None else ResultStore()
-        # E-036: per-stage cost collection and caller-scoped windowed reporting (`cost` operation).
+        # per-stage cost collection and caller-scoped windowed reporting (`cost` operation).
         self.costs: CostStore = costs if costs is not None else CostStore()
         self._clock: Callable[[], float] | None = clock
         self._collect_cost: bool = collect_cost
-        # The engine's own query embedder (V2-D98). ``None`` keeps the pre-W3.5 behaviour: text-only queries rank by
+        # Optional query embedder. ``None`` leaves text-only queries lexical-only.
         # the two language-agnostic lexical arms, and a caller that wants the dense arm supplies its own vector.
         self.embedder: Embedder | None = embedder
-        # The relevance judge (V2-D104): a cross-encoder that reads a question and a memory *together* and answers on
+        # The relevance judge: a cross-encoder that reads a question and a memory *together* and answers on
         # one absolute scale, so a floor on its score can refuse to answer. ``None`` keeps the fused order and reports
         # ``judgement=None``; a deployment that sets one gets a gate that an unanswerable question comes back empty
         # from. The floor belongs to the judge, not to the engine: it is a property of the weights, so a deployment
         # that swaps the model must re-derive it (`reports/retrieval/README.md`).
         self.judge: RelevanceJudge | None = judge
         self.judge_floor: float = judge_floor
-        # E-038 (V2-D24): the closure-hash cache the read path derives `stale` through. One per handler, so repeated
-        # reads of an unchanged abstraction hash its closure once; the deletion token invalidates it (F6).
-        self.closure_cache = ClosureCache()
+        self.closure_cache = closure_cache if closure_cache is not None else ClosureCache()
 
     def _new_collector(self) -> StageCollector | None:
         if not self._collect_cost:
@@ -657,30 +619,12 @@ class ReadHandlers:
     async def _facts_of(
         self, connection: AsyncConnection, user: str, rows: Sequence[ScopedRow]
     ) -> tuple[ArtifactFacts, ...]:
-        """The retrieved rows as the applicability matcher sees them: kind, lifecycle, facet and predicate.
-
-        ``facet`` (``um_facet``) and ``predicate`` (``predicate_key``) are not on :class:`ScopedRow`, so they are read
-        here in one statement, under the same session and RLS as every other per-row fact. Without them an
-        ``exists``/``absent`` condition naming either field could never hold through ``query`` (``E-030-F2``).
-        """
-        del user
-        if not rows:
-            return ()
-        async with connection.cursor(row_factory=tuple_row) as cursor:
-            await cursor.execute(
-                sql.SQL("SELECT id, um_facet, predicate_key FROM {t} WHERE id = ANY(%s)").format(
-                    t=self.runtime.table("memory_version")
-                ),
-                ([row.id for row in rows],),
-            )
-            extra: dict[str, tuple[str | None, str | None]] = {
-                str(identifier): (None if facet is None else str(facet), None if predicate is None else str(predicate))
-                for identifier, facet, predicate in await cursor.fetchall()
-            }
-        return tuple(ArtifactFacts(row.kind, row.lifecycle, *extra.get(row.id, (None, None))) for row in rows)
+        """Project retrieved rows to applicability facts directly from already-fetched columns."""
+        del connection, user
+        return tuple(ArtifactFacts(row.kind, row.lifecycle, row.um_facet, row.predicate_key or None) for row in rows)
 
     async def _stale_ids(self, connection: AsyncConnection, user: str, verifications: Mapping[str, str]) -> set[str]:
-        """The ids among ``verifications`` that are derived stale now (``V2-D24``; closes ``E-038-F5``).
+        """The ids among ``verifications`` that are derived stale now (closes ``E-038-F5``).
 
         Only a ``verified`` artifact can be stale (``CHANNELS.md`` 2.3: an unverified one is already a hypothesis), so
         the derivation runs for those alone and a read with no verified abstraction costs nothing extra. A verified
@@ -711,7 +655,7 @@ class ReadHandlers:
 
         ``open_contradiction`` holds when *both* endpoints are grounded and the edge came from the grounding policy
         or a Tier C caller. The edge records that decision in ``origin``, so this reads a recorded fact rather than
-        re-deriving the rule. The map is per artifact (``V2-D80``): an artifact's sides are the endpoints of *its*
+        re-deriving the rule. The map is per artifact: an artifact's sides are the endpoints of *its*
         edges, never every other contradicted row the query happened to retrieve (``CHANNELS.md`` R5: never merge).
         """
         del user
@@ -746,7 +690,7 @@ class ReadHandlers:
         read_set: ReadSet,
         contradictions: Mapping[str, set[str]],
     ) -> dict[str, tuple[ConflictSide, ...]]:
-        """The other side of every open contradiction, whether or not the query retrieved it (``V2-D80``).
+        """The other side of every open contradiction, whether or not the query retrieved it.
 
         ``CHANNELS.md`` §1 makes membership independent of the query, and R5 requires a ``conflicts`` item to show
         both sides, so the counterpart is *loaded*, never assumed to be among the candidates. A counterpart the caller
@@ -822,10 +766,17 @@ class ReadHandlers:
             scope_path = str(raw_scope)
             if not row_visible(call.ctx.read_set, scope_path, str(raw_visibility)):
                 raise EntryError("forbidden")
-            verification = _verification_for(
-                lifecycle, (await self._verification_of(connection, user, [identifier])).get(identifier)
+            recorded_verification = (
+                (await self._verification_of(connection, user, [identifier])).get(identifier)
+                if kind == "abstraction"
+                else None
             )
-            contradictions = await self._contradictions(connection, user, [identifier])
+            verification = _verification_for(lifecycle, recorded_verification)
+            contradictions = (
+                await self._contradictions(connection, user, [identifier])
+                if lifecycle in ("observed", "asserted")
+                else {}
+            )
             contradicted = identifier in contradictions
             stale = identifier in await self._stale_ids(connection, user, {identifier: verification})
             # Routing comes before loading provenance/bounds: a retired or illegal tuple is not rendered at all
@@ -1003,12 +954,12 @@ class ReadHandlers:
                 )
                 # An empty ``edges`` tuple is a truthful answer, not a defect: an artifact whose lineage is only its
                 # own content (a staged row, or one admitted before any source was recorded) has no ancestors to
-                # show. Report the empty view; ``internal_error`` is never an operation's own logic (``V2-D58``).
+                # show. Report the empty view; ``internal_error`` is never an operation's own logic.
                 return view
         except InsufficientPrivilege as exc:
             raise EntryError("forbidden") from exc
 
-    # -- temporal modes (E-031, V2-D73) ------------------------------------------------------------------------
+    # -- temporal modes ------------------------------------------------------------------------
 
     @staticmethod
     def _parse_instant(value: object, field: str) -> datetime:
@@ -1031,11 +982,11 @@ class ReadHandlers:
         return None if raw is None else self._parse_instant(raw, field)
 
     async def _recall_query_for(self, request: Mapping[str, object]) -> RecallQuery | None:
-        """The relevance query a request asks for, or ``None`` when it asks only for a temporal read (``V2-D86``).
+        """The relevance query a request asks for, or ``None`` when it asks only for a temporal read.
 
         ``text`` is the caller's own words. When the deployment configured an
         :class:`~custom_memory_engine.semantic.contracts.Embedder`, the engine computes the query vector itself
-        (``V2-D98``), so a caller sends a question and receives full hybrid recall without owning a model. A caller
+        , so a caller sends a question and receives full hybrid recall without owning a model. A caller
         that supplies ``embedding``/``embedding_model`` still wins: that is the advanced path, and the vector it sent
         is the one that ranks. A malformed supplied vector is refused instead of dropped -- a caller who sent one
         believes it was used.
@@ -1121,7 +1072,7 @@ class ReadHandlers:
         if mode in ("historical_as_of", "audit_as_of") and target is None:
             raise EntryError("validation_error", "target_time_required")
         if mode in ("historical_window", CHANGE_MODE):
-            # `change` (V2-D81) compares the same two instants the window form bounds, under the same names and the
+            # `change` compares the same two instants the window form bounds, under the same names and the
             # same codes, so a caller learns one vocabulary rather than two.
             if start is None:
                 raise EntryError("validation_error", "window_start_required")
@@ -1156,7 +1107,7 @@ class ReadHandlers:
 
         The plan carries a **digest** of the question, never the question. A hybrid plan replayed with a different
         text is refused rather than silently ranked by it, which is what makes a recorded plan name the question it
-        answered (``V2-D86``) without putting caller content in a value a recorder may persist.
+        answered without putting caller content in a value a recorder may persist.
         """
         if plan.recall != HYBRID_RECALL:
             return None
@@ -1178,18 +1129,18 @@ class ReadHandlers:
             raise EntryError("validation_error", exc.code) from None
 
     async def _judge(self, query: str, rows: Sequence[ScopedRow]) -> tuple[tuple[ScopedRow, ...], Judgement | None]:
-        """Read the page with the relevance judge and keep only what it calls relevant (``V2-D104``).
+        """Read the page with the relevance judge and keep only what it calls relevant.
 
         **Four decisions, each with its reason.**
 
-        *Only the first* :data:`~engine.hybrid.JUDGE_CANDIDATES` *rows are read, and the rest are dropped.* The judge
+        *Only the first*:data:`~engine.hybrid.JUDGE_CANDIDATES` *rows are read, and the rest are dropped.* The judge
         costs ~28 ms per pair, so an unbounded page is an unbounded read-path cost; and a gate that silently stopped
         applying to the tail of the page would report "nothing relevant" while rows it never read were about to be
         returned. Truncating is the only bound that is honest about what it decided.
 
         *A failing judge degrades to the fused order and reports* ``judgement=None``. The arms are still correct, just
         less decisive — and a model failure must not turn every read into ``internal_error`` (the same rule the query
-        embedder follows, ``V2-D98``). ``judgement=None`` is what makes the degradation visible rather than silent.
+        embedder follows). ``judgement=None`` is what makes the degradation visible rather than silent.
 
         *A score-count mismatch is a programming error, not a verdict.* It degrades the same way: refusing every read
         because a scorer returned four numbers for five candidates would be worse than ranking them.
@@ -1225,7 +1176,7 @@ class ReadHandlers:
 
     @staticmethod
     def _temporal_query_for(plan: Plan, user: str, reference_time: datetime) -> TemporalQuery:
-        """The plan's temporal filter as a :class:`TemporalQuery`, with ρ read by the executor (``V2-D73``).
+        """The plan's temporal filter as a :class:`TemporalQuery`, with ρ read by the executor.
 
         ρ is never in a plan: it is the clock writes record against, read inside this transaction, so a replay asks the
         recorded question of the engine's *present* rather than of a caller-chosen instant.
@@ -1324,23 +1275,23 @@ class ReadHandlers:
         _collector: StageCollector | None = None,
         _operation: CostOperation = "query",
     ) -> QueryResult:
-        """Run ``plan`` for ``call``: the execution half of ``query``, separate from planning (``E-031`` W2).
+        """Execute a retrieval ``plan`` for ``call``.
 
-        Stages, in plan order, each inside the observer's boundary (``E-036`` measures these):
+        Stages, in plan order, each inside the stage observer's boundary:
 
         * ``candidate_generation`` -- in: the plan's filters and row limit; out: ``ScopedRow``s. The temporal
           predicate, the typed-artifact guard and the read predicate run in **one** statement before ``LIMIT``, so the
-          limit counts rows the caller may read (``V2-D73``). When the plan's ``recall`` is ``hybrid`` (``V2-D86``) the
+          limit counts rows the caller may read. When the plan's ``recall`` is ``hybrid`` the
           candidate set is first ranked by relevance to ``recall_query`` and the same statement then fetches exactly
           those ids, so relevance decides the **order** of authorized rows and never their membership; a relevance
           query that matches nothing answers nothing rather than falling back to recency.
         * ``expansion`` -- in: candidate rows; out: those rows followed by the reached rows in minimum-hop order.
-          The temporal and read predicates run before each reached row enters the next hop (``V2-D76``).
-        * ``filter_rerank`` -- in: rows; out: rows that pass the ``V2-D45`` re-check and, on an answer route, the
-          ``E-030`` applicability filter (a non-applicable procedure is removed), with the per-row facts routing needs
+          The temporal and read predicates run before each reached row enters the next hop.
+        * ``filter_rerank`` -- in: rows; out: rows that pass the visibility re-check and, on an answer route, the
+          applicability filter (non-applicable procedures are removed), with the per-row metadata routing needs
           (verification, open contradictions, outcome counters, procedure shapes). No score is computed here.
-        * ``assemble`` -- in: rows and facts; out: :class:`QueryResult`. Channel routing by ``channel_of``; then, and
-          only then, the ``V2-D75`` procedure ordering, so no statistic can move an item between channels.
+        * ``assemble`` -- in: rows and facts; out: :class:`QueryResult`. Channel routing by ``channel_of``, followed
+          by procedure ordering so no statistic can move an item between channels.
 
         The temporal filter runs at the first stage that sees each row. ``assemble`` sees a row's
         ``(kind, lifecycle, verification, contradiction)`` and never the mode, which is what makes the temporal
@@ -1368,7 +1319,7 @@ class ReadHandlers:
                 raise EntryError("validation_error", exc.code) from None
         read_filter, read_parameters = read_predicate_named(effective_read_set, "m.scope_path", "m.visibility")
         if narrowing is not None:
-            # E-034: a drill-down fetches the prior result's own ids, never a fresh page of the read set. The id
+            # a drill-down fetches the prior result's own ids, never a fresh page of the read set. The id
             # restriction is composed into the same statement *before* LIMIT, beside the temporal and read predicates,
             # so a candidate the caller may no longer read (or that is no longer believed) is simply absent.
             read_filter = sql.SQL("({}) AND m.id = ANY(%(candidate_ids)s)").format(read_filter)
@@ -1382,102 +1333,38 @@ class ReadHandlers:
             assert collector is not None
             collector.record_bypassed("plan", candidates_in=len(plan.scopes), candidates_out=len(plan.scopes))
         try:
-            async with self.runtime.session(user) as connection:
-                with self._stage(collector, "candidate_generation") as span:
-                    if span is not None:
-                        span.candidates_in = len(narrowing.candidates) if narrowing is not None else plan.rows
-                    # the reference instant is the clock writes record against, read inside this transaction (I4)
-                    reference_time = await reference_instant(connection)
-                    previous_view: tuple[ScopedRow, ...] = ()
-                    current_view: tuple[ScopedRow, ...] = ()
-                    if plan.mode == CHANGE_MODE:
-                        previous_query, tquery = self._change_queries_for(plan, user, reference_time)
-                        # One row past the limit, so a truncated view is *detected*: a diff of a truncated view
-                        # would report as removed (or added) a row that was merely not fetched (V2-D81).
-                        previous_view = await fetch_scoped_rows(
-                            connection,
-                            previous_query,
-                            read_filter,
-                            read_parameters,
-                            limit=plan.rows + 1,
-                            schema_name=self.runtime.schema_name,
-                            with_identity=True,
-                        )
-                        current_view = await fetch_scoped_rows(
-                            connection,
-                            tquery,
-                            read_filter,
-                            read_parameters,
-                            limit=plan.rows + 1,
-                            schema_name=self.runtime.schema_name,
-                            with_identity=True,
-                        )
-                        if len(previous_view) > plan.rows or len(current_view) > plan.rows:
-                            raise EntryError("resource_limit", "change_view_exceeds_limit")
-                        current_ids = {row.id for row in current_view}
-                        rows = current_view + tuple(row for row in previous_view if row.id not in current_ids)
-                    else:
-                        tquery = self._temporal_query_for(plan, user, reference_time)
-                        recall = await self._recall(
-                            connection, plan, tquery, read_filter, read_parameters, recall_query
-                        )
-                        if recall is None:
-                            rows = await fetch_scoped_rows(
-                                connection,
-                                tquery,
-                                read_filter,
-                                read_parameters,
-                                limit=plan.rows,
-                                schema_name=self.runtime.schema_name,
-                            )
-                        elif not recall.ordered:
-                            # A relevance query with no match is an answer, not an error and not a recency dump.
-                            rows = ()
-                            if self.judge is not None:
-                                # Nothing to judge is a verdict, not a missing one: the arms found no candidate, so
-                                # the page is empty *and* the result says the gate ran and passed nothing.
-                                judgement = Judgement(
-                                    model=self.judge.model, floor=self.judge_floor, scored=0, kept=0, best=None
-                                )
-                        else:
-                            # The ids are composed into the *filter*, beside the temporal and read predicates and
-                            # before LIMIT, so the fetcher cannot return a row the recall did not authorize even if
-                            # the two statements were to disagree about what is current.
-                            rank_filter = sql.SQL("({}) AND m.id = ANY(%(recall_ids)s)").format(read_filter)
-                            fetched = await fetch_scoped_rows(
-                                connection,
-                                tquery,
-                                rank_filter,
-                                {**read_parameters, "recall_ids": list(recall.ordered)},
-                                limit=len(recall.ordered),
-                                schema_name=self.runtime.schema_name,
-                            )
-                            position = {version_id: index for index, version_id in enumerate(recall.ordered)}
-                            rows = tuple(sorted(fetched, key=lambda row: position.get(row.id, len(position))))
-                            # `V2-D104`: a relevance query is answered only if something in the page is actually
-                            # relevant. Applied here, where the candidate rows and their content are already in hand,
-                            # so the judge costs one forward pass per candidate and never a second fetch — and so this
-                            # module stays the only place that knows the ranking arms exist.
-                            if self.judge is not None and recall_query is not None:
-                                rows, judgement = await self._judge(recall_query.text, rows)
-                        if recall is not None:
-                            ranked_arms = tuple(arm.arm for arm in recall.arms)
-                    if span is not None:
-                        span.candidates_out = len(rows)
+            # When a relevance judge is active on a hybrid query, split candidate recall from expansion/metadata
+            # so CPU-bound cross-encoder inference runs outside any open PostgreSQL transaction.
+            judge_outside_tx = self.judge is not None and recall_query is not None and plan.mode != CHANGE_MODE
+            reference_time: datetime | None = None
+            tquery: TemporalQuery | None = None
+            previous_view: tuple[ScopedRow, ...] = ()
+            current_view: tuple[ScopedRow, ...] = ()
+            verifications: dict[str, str] = {}
+            contradictions: dict[str, set[str]] = {}
+            contradicted: set[str] = set()
+            stale: set[str] = set()
+            shapes: dict[str, ProcedureShape] = {}
+            stats: Mapping[str, OutcomeStats] = {}
+            as_of: datetime | None = None
+            windows: dict[str, tuple[datetime, datetime]] = {}
+            counterpart_sides: dict[str, tuple[ConflictSide, ...]] = {}
+
+            async def _run_expansion_and_filter(connection: AsyncConnection) -> None:
+                nonlocal rows, verifications, contradictions, contradicted, stale, shapes, stats, source_map, bounds
+                nonlocal support_summaries, windows, counterpart_sides, as_of
+                assert tquery is not None and reference_time is not None
                 with self._stage(collector, "expansion") as span:
                     if span is not None:
                         span.candidates_in = len(rows)
-                    if plan.expansion == ASSOCIATION_EXPANSION:
+                    if plan.expansion == ASSOCIATION_EXPANSION and rows:
                         rows += await expand_associations(
                             connection,
                             tquery,
                             effective_read_set,
                             [row.id for row in rows],
                             database_clock=reference_time,
-                            # the plan's own budget (E-032-F3): a replay traverses the depth it recorded
                             hop_budget=plan.hop_budget,
-                            # the response bound (E-032-F2): at most one page of reached rows, so a dense graph cannot
-                            # make one request return 32 x limit rows
                             row_budget=plan.rows,
                             schema_name=self.runtime.schema_name,
                         )
@@ -1486,21 +1373,19 @@ class ReadHandlers:
                 with self._stage(collector, "filter_rerank") as span:
                     if span is not None:
                         span.candidates_in = len(rows)
-                    # Defence in depth (V2-D45): the reference semantics must agree with the SQL predicate. Run first
-                    # so an invisible row can never feed metadata lookups, procedure preconditions or narrowing.
                     rows = tuple(
                         row for row in rows if row_visible(effective_read_set, row.scope_path, row.visibility)
                     )
-                    ids = [row.id for row in rows]
-                    verifications = await self._verification_of(connection, user, ids)
-                    contradictions = await self._contradictions(connection, user, ids)
+                    if not rows:
+                        if span is not None:
+                            span.candidates_out = 0
+                        return
+                    abstraction_ids = [row.id for row in rows if row.kind == "abstraction"]
+                    grounded_ids = [row.id for row in rows if row.lifecycle in ("observed", "asserted")]
+                    verifications = await self._verification_of(connection, user, abstraction_ids)
+                    contradictions = await self._contradictions(connection, user, grounded_ids)
                     contradicted = set(contradictions)
-                    # E-038-F5: derived staleness on every answer route; never on an audit (E-038-F3)
                     stale = set() if is_audit else await self._stale_ids(connection, user, verifications)
-                    # E-030: each procedure's preconditions and steps, evaluated against the live candidate set
-                    # **before** any refine narrowing so drilling into `channel procedures` or `artifact <proc>` does
-                    # not discard sibling artifacts required by an `exists{...}` precondition (while a sibling that
-                    # was actually deleted/purged is absent from `rows` and honestly drops the procedure).
                     procedure_ids = [row.id for row in rows if row.kind == "procedure"]
                     shapes = await shapes_for(
                         connection, user_id=user, procedure_ids=procedure_ids, schema_name=self.runtime.schema_name
@@ -1508,9 +1393,6 @@ class ReadHandlers:
                     if PROCEDURE_APPLICABILITY in plan.filters:
                         rows = await self._applicable_rows(connection, user, plan, rows, shapes)
                     if narrowing is not None:
-                        # E-034: the instruction narrows *before* assembly, so coverage and cost report the drilled
-                        # candidate set honestly, and a kept row reaches `channel_of` unchanged (membership is only
-                        # ever narrowed, never moved). A `channel` instruction is evaluated with `channel_of` itself.
                         rows = tuple(
                             row
                             for row in rows
@@ -1521,7 +1403,6 @@ class ReadHandlers:
                                 channel=_channel_name(row, verifications, contradicted, stale),
                             )
                         )
-                    # E-027: outcome counters for the surviving procedure rows, fetched in one statement.
                     surviving_procedure_ids = [row.id for row in rows if row.kind == "procedure"]
                     stats = await outcome_stats_for(
                         connection,
@@ -1529,11 +1410,7 @@ class ReadHandlers:
                         procedure_ids=surviving_procedure_ids,
                         schema_name=self.runtime.schema_name,
                     )
-                    as_of = None
-                    windows: dict[str, tuple[datetime, datetime]] = {}
-                    counterpart_sides: dict[str, tuple[ConflictSide, ...]] = {}
-                    if not is_audit:
-                        # V2-D80: each artifact's own counterparts, loaded whether or not they were retrieved
+                    if not is_audit and rows:
                         surviving = {row.id for row in rows}
                         counterpart_sides = await self._conflict_counterparts(
                             connection,
@@ -1551,6 +1428,127 @@ class ReadHandlers:
                             as_of = await now(connection)
                     if span is not None:
                         span.candidates_out = len(rows)
+
+            if judge_outside_tx:
+                assert recall_query is not None
+                with self._stage(collector, "candidate_generation") as span:
+                    if span is not None:
+                        span.candidates_in = len(narrowing.candidates) if narrowing is not None else plan.rows
+                    async with self.runtime.session(user) as connection:
+                        reference_time = await reference_instant(connection)
+                        tquery = self._temporal_query_for(plan, user, reference_time)
+                        recall = await self._recall(
+                            connection, plan, tquery, read_filter, read_parameters, recall_query
+                        )
+                        if recall is None:
+                            rows = await fetch_scoped_rows(
+                                connection,
+                                tquery,
+                                read_filter,
+                                read_parameters,
+                                limit=plan.rows,
+                                schema_name=self.runtime.schema_name,
+                            )
+                        elif not recall.ordered:
+                            rows = ()
+                            if self.judge is not None:
+                                judgement = Judgement(
+                                    model=self.judge.model, floor=self.judge_floor, scored=0, kept=0, best=None
+                                )
+                        else:
+                            rank_filter = sql.SQL("({}) AND m.id = ANY(%(recall_ids)s)").format(read_filter)
+                            fetched = await fetch_scoped_rows(
+                                connection,
+                                tquery,
+                                rank_filter,
+                                {**read_parameters, "recall_ids": list(recall.ordered)},
+                                limit=len(recall.ordered),
+                                schema_name=self.runtime.schema_name,
+                            )
+                            position = {version_id: index for index, version_id in enumerate(recall.ordered)}
+                            rows = tuple(sorted(fetched, key=lambda row: position.get(row.id, len(position))))
+                        if recall is not None:
+                            ranked_arms = tuple(arm.arm for arm in recall.arms)
+                    # Run cross-encoder outside the DB transaction so no pooled connection is held during inference.
+                    if rows and recall is not None and recall.ordered:
+                        rows, judgement = await self._judge(recall_query.text, rows)
+                    if span is not None:
+                        span.candidates_out = len(rows)
+                if rows:
+                    async with self.runtime.session(user) as connection:
+                        await _run_expansion_and_filter(connection)
+                else:
+                    with self._stage(collector, "expansion") as span:
+                        if span is not None:
+                            span.candidates_in = 0
+                            span.candidates_out = 0
+                    with self._stage(collector, "filter_rerank") as span:
+                        if span is not None:
+                            span.candidates_in = 0
+                            span.candidates_out = 0
+            else:
+                async with self.runtime.session(user) as connection:
+                    with self._stage(collector, "candidate_generation") as span:
+                        if span is not None:
+                            span.candidates_in = len(narrowing.candidates) if narrowing is not None else plan.rows
+                        reference_time = await reference_instant(connection)
+                        if plan.mode == CHANGE_MODE:
+                            previous_query, tquery = self._change_queries_for(plan, user, reference_time)
+                            previous_view = await fetch_scoped_rows(
+                                connection,
+                                previous_query,
+                                read_filter,
+                                read_parameters,
+                                limit=plan.rows + 1,
+                                schema_name=self.runtime.schema_name,
+                                with_identity=True,
+                            )
+                            current_view = await fetch_scoped_rows(
+                                connection,
+                                tquery,
+                                read_filter,
+                                read_parameters,
+                                limit=plan.rows + 1,
+                                schema_name=self.runtime.schema_name,
+                                with_identity=True,
+                            )
+                            if len(previous_view) > plan.rows or len(current_view) > plan.rows:
+                                raise EntryError("resource_limit", "change_view_exceeds_limit")
+                            current_ids = {row.id for row in current_view}
+                            rows = current_view + tuple(row for row in previous_view if row.id not in current_ids)
+                        else:
+                            tquery = self._temporal_query_for(plan, user, reference_time)
+                            recall = await self._recall(
+                                connection, plan, tquery, read_filter, read_parameters, recall_query
+                            )
+                            if recall is None:
+                                rows = await fetch_scoped_rows(
+                                    connection,
+                                    tquery,
+                                    read_filter,
+                                    read_parameters,
+                                    limit=plan.rows,
+                                    schema_name=self.runtime.schema_name,
+                                )
+                            elif not recall.ordered:
+                                rows = ()
+                            else:
+                                rank_filter = sql.SQL("({}) AND m.id = ANY(%(recall_ids)s)").format(read_filter)
+                                fetched = await fetch_scoped_rows(
+                                    connection,
+                                    tquery,
+                                    rank_filter,
+                                    {**read_parameters, "recall_ids": list(recall.ordered)},
+                                    limit=len(recall.ordered),
+                                    schema_name=self.runtime.schema_name,
+                                )
+                                position = {version_id: index for index, version_id in enumerate(recall.ordered)}
+                                rows = tuple(sorted(fetched, key=lambda row: position.get(row.id, len(position))))
+                            if recall is not None:
+                                ranked_arms = tuple(arm.arm for arm in recall.arms)
+                        if span is not None:
+                            span.candidates_out = len(rows)
+                    await _run_expansion_and_filter(connection)
         except InsufficientPrivilege as exc:
             raise EntryError("forbidden") from exc
         except TemporalQueryError as exc:
@@ -1698,7 +1696,7 @@ class ReadHandlers:
             ]
             changes: tuple[Change, ...] = ()
             if plan.mode == CHANGE_MODE:
-                # `query` keeps the unfiltered diff it always reported (W6). A *refine* keeps only the changes that
+                # `query` keeps the unfiltered diff it always reported. A *refine* keeps only the changes that
                 # touch a row it kept, each **whole and with its original outcome**: diffing the narrowed views
                 # instead would re-key the report, so narrowing to one side of a `changed` key would misreport it as
                 # `added` or `removed`, a change the drilled-into result never contained.
@@ -1740,7 +1738,7 @@ class ReadHandlers:
         if "reference_time" in request:
             raise EntryError("validation_error", "reference_time_is_the_engine_clock")  # I4
         if request.get("text") is not None and mode in (CHANGE_MODE, "audit_as_of"):
-            # `V2-D86`: neither mode ranks. A diff must report every authorized row and an audit must report a past
+            # neither mode ranks. A diff must report every authorized row and an audit must report a past
             # belief unchanged, so a question supplied to either is refused rather than quietly ignored -- a caller who
             # sent one believes it was used.
             raise EntryError("validation_error", "text_unsupported_for_mode")
@@ -1799,7 +1797,7 @@ class ReadHandlers:
         return self._issue(call, read_set=effective_read_set, intent=intent, budgets=budgets, result=result, depth=0)
 
     async def refine(self, call: Call) -> QueryResult:
-        """Drill into a prior result, within its read set (``API_V2.md`` §4.2; ``E-034``, ``V2-D83``).
+        """Drill into a prior result, within its read set (``API_V2.md`` §4.2).
 
         The entry point has already resolved ``result_id`` to the snapshot the ``query`` left and answered
         ``forbidden`` for an unknown, foreign or expired handle, and for a credential that no longer holds the
@@ -1879,7 +1877,7 @@ class ReadHandlers:
 
         ``targets_readable`` has already proved the caller may read ``artifact_id``; this reads under the caller's own
         row-level security as well, so every id the ledger names is one the caller could have fetched through ``get``.
-        The staleness causes are derived here exactly as the read path derives them (``V2-D24``): a stored flag would
+        The staleness causes are derived here exactly as the read path derives them: a stored flag would
         be the second source of truth this operation exists to avoid.
         """
         artifact_id = call.arguments.get("artifact_id")
@@ -1925,7 +1923,7 @@ class ReadHandlers:
         result: QueryResult,
         depth: int,
     ) -> QueryResult:
-        """Attach a fresh drill-down handle to ``result`` and return it (``E-034``).
+        """Attach a fresh drill-down handle to ``result`` and return it.
 
         Every answer path issues one, so a caller can always drill again; the handle records the read set, the intent
         and the channel budgets of *this* call, which is what confines and shapes the next refine.
@@ -1971,14 +1969,15 @@ def register_read_handlers(
     embedder: Embedder | None = None,
     judge: RelevanceJudge | None = None,
     judge_floor: float = JUDGE_RELEVANCE_FLOOR,
+    closure_cache: ClosureCache | None = None,
 ) -> ReadHandlers:
     """Wire ``get``, ``query``, ``refine``, ``provenance`` and ``cost`` onto ``engine``.
 
     The optional keyword arguments are the ``E-031``/``E-034``/``E-036`` seams so tests can inject a planner,
     recorder, observer, result store, cost store or monotonic clock without patching module state. ``results`` and
     ``costs`` default to the engine's own stores so every call through ``engine`` sees one shared view. ``embedder``
-    is the deployment's query embedder (``V2-D98``): the engine owns the dense arm's query side, so a client sends
-    text and receives hybrid recall; ``judge`` is the deployment's relevance judge (``V2-D104``), and its floor is
+    is the deployment's query embedder: the engine owns the dense arm's query side, so a client sends
+    text and receives hybrid recall; ``judge`` is the deployment's relevance judge, and its floor is
     the model's own measured operating point, not the engine's.
     """
     # `is not None`, not `or`: a store is a seam (it may carry an injected clock or capacity), and an empty one is
@@ -2002,6 +2001,7 @@ def register_read_handlers(
         embedder=embedder,
         judge=judge,
         judge_floor=judge_floor,
+        closure_cache=closure_cache,
     )
     table: Mapping[str, Handler] = {
         "get": handlers.get,

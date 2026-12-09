@@ -1,4 +1,4 @@
-"""Result handles and the rule-based drill-down of ``refine`` (E-034; ``API_V2.md`` §4.2, ``V2-D83``).
+"""Result handles and the rule-based drill-down of ``refine`` (``API_V2.md`` §4.2).
 
 ``refine(ctx, result_id, instruction) → QueryResult`` drills into a prior ``query`` result **within the same read
 set** and cannot widen it. That one line hides three decisions, and this module makes each of them executable:
@@ -176,7 +176,7 @@ def utc_now() -> datetime:
 
 
 class ResultStore:
-    """The short-lived, process-local home of result handles (``V2-D83``).
+    """The short-lived, process-local home of result handles.
 
     Not a table on purpose: a result is answer-context material, not a memory, so it must not be persisted, searched
     or purged. The store is bounded and self-cleaning, so a caller who never refines costs one dict entry for
@@ -275,7 +275,7 @@ class ResultStore:
         """The principal holding the most surplus handles; ties go to the least recently used.
 
         Admission reissues the *largest* surplus, not the oldest holder's: the caller that has most to spare is the one
-        that gives, so a principal holding two entries is not stripped while a neighbour holds five (`V2-D127`).
+        that gives, so a principal holding two entries is not stripped while a neighbour holds five.
         Iteration
         is in ``OrderedDict`` order, which is least-recently-used first, and the strict ``>`` keeps the earliest holder
         of an equal surplus, so the choice is deterministic.

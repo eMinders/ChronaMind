@@ -1,4 +1,4 @@
-"""One normalization of an open semantic slot, so a backfill and a handler agree (``V2-D87``).
+"""One normalization of an open semantic slot, so a backfill and a handler agree.
 
 A slot is a **soft** grouping key ("residence", "preferred_editor", "meeting_time_constraint") -- suggested by
 extraction, never looked up in a catalog. That makes it the one piece of a claim whose spelling is chosen freely, which
@@ -35,6 +35,7 @@ MAX_SLOT_LENGTH = 120
 #: The shortest slot worth keeping. One character keys are too coarse to group anything usefully.
 MIN_SLOT_LENGTH = 2
 
+_CAMEL_BOUNDARY = compile_pattern(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _SEPARATORS = compile_pattern(r"[\s\-./\\]+")
 _EDGE_PUNCTUATION = compile_pattern(r"^[^\w]+|[^\w]+$")
 
@@ -58,12 +59,10 @@ def normalize_slot(value: object) -> str | None:
         return None
     if not isinstance(value, str):
         raise SlotError("slot_must_be_a_string")
-    # NFKC first: a full-width "ｒｅｓｉｄｅｎｃｅ" and "residence" are the same word, and the compatibility form is
-    # what a keyboard or a paste may produce. NFKC also folds the non-breaking space to a normal one, which the
-    # separator collapse below then treats as a separator.
-    folded = unicode_normalize("NFKC", value).casefold().strip()
-    if not folded:
+    normalized = unicode_normalize("NFKC", value).strip()
+    if not normalized:
         raise SlotError("slot_required")
+    folded = _CAMEL_BOUNDARY.sub("_", normalized).casefold()
     # Collapse runs, then trim the separator *and* any other edge punctuation. Both steps are needed and in this order:
     # `residence.` collapses to a trailing `_`, and `_` is a word character, so only trimming it first makes the
     # spelling equal to `residence`; `...` collapses to `_` and trims to nothing, which is `slot_unusable` rather than

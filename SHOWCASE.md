@@ -98,7 +98,7 @@ the failure modes of existing agent memory:
 | Weak multi-tenancy | Isolation lives in application code | `FORCE ROW LEVEL SECURITY`, `NOSUPERUSER NOBYPASSRLS` runtime role, composite tenant foreign keys |
 
 The project compared 12 reference engines: Mem0, Graphiti/Zep, Hindsight, Quipu, Veracium, Honcho, Cognee, Letta,
-MemOS, Memobase, MIRIX and LangMem (`PLAN/V2/COMPONENT_MAP.md` §5). It found that none of them combines bi-temporal
+MemOS, Memobase, MIRIX and LangMem. It found that none of them combines bi-temporal
 exclusion, PostgreSQL RLS, deletion receipts and channel-enforced epistemic separation. Several widely cited
 components were also defective in the shipped code:
 
@@ -130,7 +130,7 @@ bounds. `H5` (a usability study with human participants) is disabled by an ethic
 
 ### 3.2 The V2 research programme — four contribution families
 
-From `PLAN/V2/RESEARCH_PROGRAM_V2.md`:
+From `PLAN/V2/CHARTER.md` and `PLAN/V2/ROADMAP_V2.md`:
 
 | Family | Claim | Status |
 |---|---|---|
@@ -567,12 +567,12 @@ CI includes an **`app-engine-boundary`** required check (`tests/test_memory_engi
 | **A fix needs a control** | Every guarantee needs a mutation control: the test must fail when the guard is removed. #229 is the exemplar (nine regressions, eight failing on the parent commit). During E-038, three deliberate breakages (a stored `stale` column, the epoch removed from the cache key, a cache that never stores) each made the matching test fail. |
 | **Twin rules kept equal** | SQL guards and their Python twins are paired and tested: `procedure_shape`, `rls_read_using`, `LEGAL_LIFECYCLE`, `authority_rank`, slot normalisation. |
 | **Catalog rules for every future migration** | Every foreign key between tenant tables carries `user_id`, and every engine function pins `search_path` with `pg_temp` last (`tests/integration/test_tenant_integrity_db.py`). |
-| **Append-only migrations** | 33 migrations, each with a rollback that restores the previous catalog fingerprint **exactly**; shipped sources are never edited. |
+| **Append-only migrations** | 38 migrations, each with a rollback that restores the previous catalog fingerprint **exactly**; shipped sources are never edited. |
 | **Frozen research records** | Proposal, methodology checklist and changelog are MD5-checked in CI (`validation/document_hashes.txt`). |
-| **Governance scripts that fail on drift** | `scripts/check_plan_refs.py` (every cited `V2-D##` exists), `audit_status.py --check`, `plan_coverage.py --check` (every invariant, table, operation, migration and channel has an owner), `check_evidence.py` (closure records), `check_statistics.py`, `check_test_split_gate.py`. |
-| **Closure is a procedure** | An issue closes only after a written evidence record passes `check_evidence.py`; a passing test name is not enough (`PLAN/V2/CLOSURE_PROTOCOL.md`). |
-| **CI and branch protection** | `main` is protected: eight required checks (engine `static`, `verify`, `default-install`, `deploy-smoke`; `app-engine-boundary`; root `checks`; and others), up-to-date branches, conversation resolution, no force pushes (`.github/workflows/README.md`). |
-| **AI-assisted review gate** | A repository-owned `review-pr` skill reviews every push, reads its instructions from the base branch, and cannot edit, merge or approve (`V2-D57`, `V2-D85`). It is documented as **AI review acting for the owner, not human peer review**. |
+| **Automated verification scripts** | `scripts/plan_status.py --check` (derives live API/migration/invariant status and verifies links and contributor-neutrality), `check_evidence.py`, `check_statistics.py`, `check_test_split_gate.py`, and `verify_deploy_artifacts.py`. |
+| **Evidence-backed verification** | PRs and issue closures cite runnable commands and tests verified by `check_evidence.py` (`PLAN/CONTRIBUTING.md` §1.1). |
+| **CI and branch protection** | `main` is protected: eight required checks (`changes`, `static`, `verify`, `default-install`, `deploy-smoke`, `checks`, `workflows`, `app-engine-boundary`), up-to-date branches, conversation resolution, no force pushes (`.github/workflows/README.md`). |
+| **Automated PR review** | A repository-owned `review-pr` skill reviews pushes against instructions read from the base branch, and cannot edit, merge, or fabricate approvals (`V2-D57`, `V2-D85`). |
 | **Fast, isolated test databases** | Each xdist worker has its own database; each database test runs in a private clone of a migrated template (≈0.03 s instead of a 0.9 s migration). |
 
 ---
@@ -763,13 +763,6 @@ flowchart LR
 | 8 | The agent with ChronaMind memory | `make dev` from the repository root (with the engine host running and `MEMORY_ENGINE_URL` set; see `docs/memory.md`) | Say "I live in Berlin", then "I moved to Paris": one known fact remains; ask "where do I live?" |
 | 9 | Clean up | `docker compose --env-file .env -p cme-verify down -v` | |
 
-**On this machine.** Local Windows notes from `.claude/skills/run-chronamind/SKILL.md`, a local untracked helper:
-
-- `driver.py up` and `driver.py smoke` drive register → login → session → chat over HTTP and handle the antivirus SSL
-  workarounds.
-- The project pins CPython 3.12.16. If `uv sync` cannot find it, add `-o addopts=` to pytest, because xdist may be
-  missing.
-
 **Fallback without Docker or an LLM key:** steps 1–4 need neither. Pair them with the diagrams in sections 4–6 and the
 measured results in section 8.
 
@@ -786,10 +779,10 @@ measured results in section 8.
 
 1. **What is new, given that Mem0, Zep and others exist?** The individual ingredients are not new, and the proposal says
    so. The contribution is combining them *as enforced database invariants*, plus an ablation-controlled,
-   pre-registered evaluation. `COMPONENT_MAP.md` §5 documents, engine by engine, what each competitor lacks.
+   pre-registered evaluation.
 2. **Why PostgreSQL and not a graph or vector database?** A second datastore moves isolation and deletion outside the
    transaction and outside RLS. pgvector's `halfvec` + HNSW closes the recall gap, and the association graph is a
-   bounded recursive CTE (`COMPONENT_MAP.md` §1).
+   bounded recursive CTE.
 3. **How do you prevent hallucinated memories?** In three layers:
    - Quote grounding: the claim's quote must exist verbatim, and its specifics must appear in that fragment.
    - The authority ladder and third-party quarantine.
@@ -877,9 +870,9 @@ ChronaMind/
 
 | To understand… | Read |
 |---|---|
-| The research contract | `Graduation_Project_Proposal.md` (frozen), `PLAN/V2/RESEARCH_PROGRAM_V2.md`, `STATISTICS.md` |
+| The research contract | `Graduation_Project_Proposal.md` (frozen), `PLAN/V2/STATISTICS.md` |
 | The target design | `PLAN/V2/CHARTER.md`, `ARCHITECTURE_V2.md`, `CHANNELS.md`, `DELETION_ORDER.md`, `API_V2.md` |
-| Why each choice was made | `PLAN/V2/DECISIONS_V2.md`, `COMPONENT_MAP.md` |
+| Why each choice was made | `PLAN/V2/DECISIONS_V2.md` |
 | What is actually enforced | `PLAN/V2/INVARIANT_LEDGER.md`, `THREAT_MODEL.md` |
 | Progress and plans | `PLAN/V2/ROADMAP_V2.md` |
 | The user model | `PLAN/V2/USER_MODEL.md` |

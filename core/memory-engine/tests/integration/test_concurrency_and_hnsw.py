@@ -40,7 +40,7 @@ def vector_for(seed: int) -> list[float]:
 
 
 @asynccontextmanager
-async def rl093_table(
+async def concurrency_probe_table(
     database: tuple[DatabaseConfig, str],
 ) -> AsyncIterator[tuple[DatabaseConfig, str]]:
     config, schema = database
@@ -51,22 +51,22 @@ async def rl093_table(
                 "id bigint PRIMARY KEY, tenant text NOT NULL, subject_key text NOT NULL, "
                 "predicate_key text NOT NULL, valid_range tstzrange NOT NULL, "
                 "recorded_range tstzrange NOT NULL, embedding vector(384) NOT NULL)"
-            ).format(sql.Identifier(schema, "rl093_probe"))
+            ).format(sql.Identifier(schema, "concurrency_probe"))
         )
         await conn.execute(
             sql.SQL(
-                "ALTER TABLE {} ADD CONSTRAINT rl093_probe_no_overlap "
+                "ALTER TABLE {} ADD CONSTRAINT concurrency_probe_no_overlap "
                 "EXCLUDE USING gist (tenant WITH =, subject_key WITH =, predicate_key WITH =, "
                 "valid_range WITH &&, recorded_range WITH &&)"
-            ).format(sql.Identifier(schema, "rl093_probe"))
+            ).format(sql.Identifier(schema, "concurrency_probe"))
         )
         await conn.execute(
-            sql.SQL("CREATE INDEX rl093_probe_hnsw ON {} USING hnsw (embedding vector_cosine_ops)").format(
-                sql.Identifier(schema, "rl093_probe")
+            sql.SQL("CREATE INDEX concurrency_probe_hnsw ON {} USING hnsw (embedding vector_cosine_ops)").format(
+                sql.Identifier(schema, "concurrency_probe")
             )
         )
         yield config, schema
-        await conn.execute(sql.SQL("DROP TABLE {} CASCADE").format(sql.Identifier(schema, "rl093_probe")))
+        await conn.execute(sql.SQL("DROP TABLE {} CASCADE").format(sql.Identifier(schema, "concurrency_probe")))
 
 
 async def insert_worker(config: DatabaseConfig, schema: str, worker: int) -> float:
@@ -86,7 +86,7 @@ async def insert_worker(config: DatabaseConfig, schema: str, worker: int) -> flo
                         "tstzrange('2026-01-01'::timestamptz + (%s * interval '1 second'), "
                         "'2026-01-01'::timestamptz + ((%s + 1) * interval '1 second'), '[)'), "
                         "tstzrange(clock_timestamp(), NULL, '[)'), %s::vector)"
-                    ).format(sql.Identifier(schema, "rl093_probe")),
+                    ).format(sql.Identifier(schema, "concurrency_probe")),
                     (row_id, row_id, row_id, vector_literal(vector_for(row_id))),
                 )
     return (perf_counter() - started) * 1000.0
@@ -99,11 +99,13 @@ def percentile(values: list[float], fraction: float) -> float:
 
 
 async def test_eight_workers_complete_bitemporal_writes_without_duplicates_or_deadlocks(database_fixture) -> None:  # noqa: F811
-    async with rl093_table(database_fixture) as (config, schema):
+    async with concurrency_probe_table(database_fixture) as (config, schema):
         inserted = await asyncio.gather(*(insert_worker(config, schema, worker) for worker in range(WORKERS)))
         async with connect(database_fixture) as conn:
             cursor = await conn.execute(
-                sql.SQL("SELECT count(*), count(DISTINCT id) FROM {}").format(sql.Identifier(schema, "rl093_probe"))
+                sql.SQL("SELECT count(*), count(DISTINCT id) FROM {}").format(
+                    sql.Identifier(schema, "concurrency_probe")
+                )
             )
             counts = await cursor.fetchone()
         assert counts == (WORKERS * ROWS_PER_WORKER, WORKERS * ROWS_PER_WORKER)
@@ -112,11 +114,11 @@ async def test_eight_workers_complete_bitemporal_writes_without_duplicates_or_de
         p50 = percentile(inserted, 0.50)
         p95 = percentile(inserted, 0.95)
         assert p50 > 0.0 and p95 > 0.0
-        print(f"rl093_worker_timings_ms p50={p50:.3f} p95={p95:.3f}")
+        print(f"worker_timings_ms p50={p50:.3f} p95={p95:.3f}")
 
 
 async def test_hnsw_recall_is_compared_with_exact_scan(database_fixture) -> None:  # noqa: F811
-    async with rl093_table(database_fixture) as (config, schema):
+    async with concurrency_probe_table(database_fixture) as (config, schema):
         await asyncio.gather(*(insert_worker(config, schema, worker) for worker in range(WORKERS)))
         async with connect(database_fixture) as conn:
             queries = [vector_for(index) for index in (1, 17, 101, 255, 511, 777, 1201, 1801)]
@@ -127,7 +129,7 @@ async def test_hnsw_recall_is_compared_with_exact_scan(database_fixture) -> None
                     await conn.execute("SET LOCAL enable_bitmapscan = off")
                     exact = await conn.execute(
                         sql.SQL("SELECT id FROM {} ORDER BY embedding <=> %s::vector LIMIT 10").format(
-                            sql.Identifier(schema, "rl093_probe")
+                            sql.Identifier(schema, "concurrency_probe")
                         ),
                         (vector_literal(query),),
                     )
@@ -137,7 +139,7 @@ async def test_hnsw_recall_is_compared_with_exact_scan(database_fixture) -> None
                     await conn.execute("SET LOCAL hnsw.ef_search = 100")
                     approximate = await conn.execute(
                         sql.SQL("SELECT id FROM {} ORDER BY embedding <=> %s::vector LIMIT 10").format(
-                            sql.Identifier(schema, "rl093_probe")
+                            sql.Identifier(schema, "concurrency_probe")
                         ),
                         (vector_literal(query),),
                     )
@@ -148,10 +150,10 @@ async def test_hnsw_recall_is_compared_with_exact_scan(database_fixture) -> None
                 await conn.execute("SET LOCAL enable_seqscan = off")
                 plan = await conn.execute(
                     sql.SQL("EXPLAIN (COSTS OFF) SELECT id FROM {} ORDER BY embedding <=> %s::vector LIMIT 10").format(
-                        sql.Identifier(schema, "rl093_probe")
+                        sql.Identifier(schema, "concurrency_probe")
                     ),
                     (vector_literal(vector_for(1)),),
                 )
                 plan_lines = [str(row[0]) for row in await plan.fetchall()]
-            assert any("rl093_probe_hnsw" in line for line in plan_lines)
+            assert any("concurrency_probe_hnsw" in line for line in plan_lines)
             assert all(0.0 <= recall <= 1.0 for recall in recalls)

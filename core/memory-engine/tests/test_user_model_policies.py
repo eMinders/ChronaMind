@@ -8,12 +8,6 @@ from custom_memory_engine.api.protected_attributes import (
     require_allowed,
 )
 from custom_memory_engine.engine.channels import Bound
-from custom_memory_engine.engine.dissent_policy import (
-    DISSENT_CYCLES,
-    ConstraintKey,
-    cycle_is_within_sticky_window,
-    suppresses,
-)
 from custom_memory_engine.engine.facet_policy import (
     HALF_LIFE_DAYS,
     expiry_at,
@@ -25,7 +19,6 @@ from custom_memory_engine.engine.facet_policy import (
 from custom_memory_engine.scope.provenance import OpaqueReference, VisibleReference
 
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
-KEY = ConstraintKey("/u/u1/", "statement", "cooccurrence")
 
 
 def test_facet_policy_routes_only_verified_fresh_provenance_backed_content_to_decision_support() -> None:
@@ -89,15 +82,6 @@ def test_invalid_facet_is_refused_without_echoing_the_value() -> None:
         validate_facet("protected-secret")
 
 
-def test_sticky_dissent_suppresses_the_same_scope_predicate_and_method_family() -> None:
-    assert suppresses(KEY, frozenset({KEY}))
-    assert not suppresses(ConstraintKey("/u/u1/", "other", "cooccurrence"), frozenset({KEY}))
-    assert not suppresses(KEY, frozenset({KEY}), mode="nosticky")
-    assert DISSENT_CYCLES == 7
-    assert cycle_is_within_sticky_window(7)
-    assert not cycle_is_within_sticky_window(8)
-
-
 def test_protected_attribute_policy_covers_aliases_multilingual_text_and_code_switching() -> None:
     assert contains_protected_attribute("health preference")
     assert contains_protected_attribute("preferred جنس identity")
@@ -109,5 +93,11 @@ def test_protected_attribute_policy_covers_aliases_multilingual_text_and_code_sw
     assert not contains_protected_attribute({"slot": "feedback_format", "value": "bullets"})
     assert not contains_protected_attribute("preferred tea temperature")
     assert not contains_protected_attribute("I chose bullets for feedback")
+    # Everyday non-demographic engineering and general phrases must not false-positive.
+    assert not contains_protected_attribute("fix the race condition in the worker")
+    assert not contains_protected_attribute("minor bug in the parser")
+    assert not contains_protected_attribute("feature flag disabled in staging")
+    assert not contains_protected_attribute("service health check endpoint")
+    assert not contains_protected_attribute("cache age limit is 60 seconds")
     with pytest.raises(ProtectedAttributeError, match="protected_attribute_refused"):
         require_allowed("goal", "medical history")

@@ -1,4 +1,4 @@
-"""Tenant isolation at the service boundary: restricted role provisioning and scoping guard (RL-071)."""
+"""Tenant isolation at the service boundary: restricted role provisioning and scoping guard."""
 
 from custom_memory_engine.security.provisioning import (
     USER_TABLES,

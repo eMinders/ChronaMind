@@ -1,4 +1,4 @@
-"""Structured deletion verification across 7 v1 + 5 cognition channels (RL-070, E-037; ``ARCHITECTURE_V2.md`` §10.3).
+"""Structured deletion verification across 7 v1 + 5 cognition channels (``ARCHITECTURE_V2.md`` §10.3).
 
 ``CHANNELS`` preserves the 7 v1 channels intact so all existing ``RL-070`` 7-channel ``ENFORCED`` tests stay untouched.
 ``COGNITION_CHANNELS`` adds channels 8–12 for V2 deletion through cognition:
@@ -10,7 +10,7 @@
   registry metadata/parameters.
 * **Channel 11** (``channel_11_export_snapshots``): export snapshots generated before the deletion (F11).
 * **Channel 12** (``channel_12_entity_registry``): ``entity`` registry names and aliases, and ``artifact_provenance``
-  alias attribution rows (``I8``, ``V2-D111``). An entity's vector (``embedding_1024``, migration 26) is a column of
+  alias attribution rows (``I8``). An entity's vector (``embedding_1024``, migration 26) is a column of
   the same row, embedded from its name: it is not content a canary can match, so it is covered through its row. An
   erased entity takes its vector with it, and a surviving row whose name or alias still carries the canary is counted
   whether or not it has a vector. Not measured: a vector whose row no longer carries the deleted name, which no engine
@@ -21,7 +21,7 @@ measured channels are always reported as ``inconclusive`` (``measured=False`` / 
 
 **Outside every channel:** a copy a *client* keeps (an application's response cache, a transcript store). The engine
 cannot observe a caller's process, so no channel here measures it and ``I8`` does not cover it; the shipped app keeps
-no memory-content cache for that reason (``THREAT_MODEL.md`` T-43, ``V2-D116``).
+no memory-content cache for that reason (``THREAT_MODEL.md`` T-43).
 """
 
 from __future__ import annotations

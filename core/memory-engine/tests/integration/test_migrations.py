@@ -66,15 +66,20 @@ HISTORY_TABLE = "_cme_schema_migrations"
 
 def test_runtime_configuration_uses_only_explicit_research_url_and_redacts_it() -> None:
     config = migrate.MigrationConfig.from_environment(
-        {"RL_DATABASE_URL": EXPLICIT_URL, "DATABASE_URL": "product-do-not-use", "CME_DATABASE_URL": "other"},
+        {"CME_DATABASE_URL": EXPLICIT_URL, "DATABASE_URL": "product-do-not-use"},
         schema_name="cme_test_scope",
     )
     assert config.database_url.get_secret_value() == EXPLICIT_URL
     assert config.schema_name == "cme_test_scope"
     assert CANARY not in repr(config)
     assert (config.connect_timeout, config.statement_timeout_ms, config.lock_timeout_ms) == (5, 30000, 5000)
+    fallback = migrate.MigrationConfig.from_environment(
+        {"RL_DATABASE_URL": EXPLICIT_URL, "DATABASE_URL": "product-do-not-use"},
+        schema_name="cme_test_scope",
+    )
+    assert fallback.database_url.get_secret_value() == EXPLICIT_URL
     with pytest.raises(ValidationError):
-        migrate.MigrationConfig.from_environment({"DATABASE_URL": EXPLICIT_URL, "CME_DATABASE_URL": EXPLICIT_URL})
+        migrate.MigrationConfig.from_environment({"DATABASE_URL": EXPLICIT_URL})
 
 
 @pytest.mark.parametrize(

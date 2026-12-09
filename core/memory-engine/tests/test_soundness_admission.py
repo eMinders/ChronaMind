@@ -49,7 +49,7 @@ def test_zero_counter_boundary_is_thirty_six_at_tau_090() -> None:
     assert "zero_counter_opportunity_too_small" in assess(Ledger(35, 0, 0), **clean()).reasons
 
 
-def test_undetermined_observations_count_as_failures_r3_regression() -> None:
+def test_undetermined_observations_count_as_failures_for_conservative_bound() -> None:
     """s=5, k=0, u=45 was admitted at 0.929 when u was treated as success."""
     result = assess(Ledger(5, 0, 45), **clean())
     assert not result.admissible

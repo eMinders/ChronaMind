@@ -1,4 +1,4 @@
-"""The ``change`` query mode: a diff of two temporal views (``V2-D81``; ``API_V2.md`` §4.2).
+"""The ``change`` query mode: a diff of two temporal views (``API_V2.md`` §4.2).
 
 ``TECHNICAL_SPECIFICATION.md`` §3.5 groups change queries with the *window* form of the historical predicate, and §7.3
 labels a change-mode item ``previous`` or ``current``. ``V2-D81`` makes that precise:
@@ -6,7 +6,7 @@ labels a change-mode item ``previous`` or ``current``. ``V2-D81`` makes that pre
 * **The two views.** The *previous* view is what the engine believes now (ρ) was in effect at ``window_start``; the
   *current* view is what it believes now was in effect at ``window_end``. Each is ``historical_as_of`` under ρ, so
   both are answer-context reads: ``status='active'``, read set applied in SQL. Nothing retired, archived, held or
-  rejected can enter either view, which is why ``change`` is not a back door to ``audit_as_of`` (``V2-D73``).
+  rejected can enter either view, which is why ``change`` is not a back door to ``audit_as_of``.
 * **The key.** A row is matched on the identity a belief keeps across versions. For a single-valued predicate that is
   ``(subject_key, predicate_key)``: supersession (``R1``/``R2``) closes one version and opens another under exactly
   that pair, while the API mints a fresh ``memory_key`` per assertion. For a multi-valued predicate it is
@@ -46,7 +46,7 @@ class Change:
 
 
 def change_key(row: ScopedRow) -> tuple[str, ...]:
-    """The identity a belief keeps across its versions (``V2-D81``)."""
+    """The identity a belief keeps across its versions."""
     if row.single_valued:
         return ("single_valued", row.subject_key, row.predicate_key)
     return ("memory_key", row.memory_key)

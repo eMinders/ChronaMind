@@ -1,4 +1,4 @@
-"""The V2 memory axes, the closed lifecycle table, and the v1 mapping (V2-D38, resolves B-05).
+"""The V2 memory axes, the closed lifecycle table, and the v1 mapping.
 
 ``ARCHITECTURE_V2.md`` §1 separates *belief* (``lifecycle``) from *cost* (``retention``);
 §2.3 removes ``archived`` as a lifecycle value; yet §12 ``M7`` kept "``archived`` as a
@@ -7,7 +7,7 @@
 * v1 ``archived`` → ``lifecycle='retired'``, ``retention='durable'``. ``retired`` is
   exactly v1 ``archived``: not believed, excluded from ``facts``/``hypotheses``, still
   visible to ``audit_as_of`` and still inside the deletion closure. Retention is a
-  cost policy and is not used to encode belief (``V2-D04``).
+  cost policy and is not used to encode belief.
 * The remaining v1 statuses map totally and deterministically (``map_v1_version``).
   Nothing is deleted or rewritten by the mapping; the v1 ``status`` column stays as
   the read-compatibility source.
@@ -52,7 +52,7 @@ TRANSITIONS: frozenset[tuple[Lifecycle | None, Lifecycle]] = frozenset(
     }
 )
 
-# Kind-conditioned legality (V2-D48, C-P1). The transition table above is kind-blind; this
+# Kind-conditioned legality (C-P1). The transition table above is kind-blind; this
 # is the set of lifecycles each kind may ever hold. Creation and every transition must land
 # inside it, so ``inferred → contested → asserted`` cannot turn an abstraction into a fact
 # (I1′, I14): an abstraction is never grounded, an episode is never adjudicated, and a
@@ -90,7 +90,7 @@ def require_transition(source: Lifecycle | None, target: Lifecycle, kind: Kind |
     """Raise unless ``source → target`` is in the closed table and, given ``kind``, legal for it.
 
     ``kind=None`` checks the kind-blind table only (used where the operation is kind-generic,
-    e.g. the API contract). Every per-artifact check must pass the kind (``E-016``).
+    e.g. the API contract). Every per-artifact check must pass the kind.
     """
     if source is not None and source not in LIFECYCLES:
         raise AxisError("unknown_lifecycle")
@@ -166,7 +166,7 @@ def map_v1_version(status: object, layer: object, has_derivation: object) -> V2A
 
 # The same mapping for the M1/M7 backfill. ``status``, ``layer`` and ``has_derivation``
 # are the input columns/expressions; the result is a 4-field row (kind, lifecycle,
-# retention, reason_code) suitable for ``UPDATE ... FROM (SELECT ...)``.
+# retention, reason_code) suitable for ``UPDATE... FROM (SELECT...)``.
 V1_BACKFILL_SQL = """
 ROW(
   CASE layer WHEN 'episodic' THEN 'episode' WHEN 'semantic' THEN 'claim'

@@ -52,7 +52,7 @@ def test_ledger_rates_and_partial_identification_bounds() -> None:
     assert undetermined_rate(30, 2, 8) == pytest.approx(reference_undetermined_rate(30, 2, 8))
 
 
-def test_clopper_pearson_and_r3_conservative_lower_confidence() -> None:
+def test_clopper_pearson_and_conservative_lower_confidence() -> None:
     for failures, trials in ((0, 8), (0, 29), (0, 36), (0, 40), (2, 40), (45, 50), (40, 40)):
         lo, hi = clopper_pearson_bounds(failures, trials)
         assert lo == pytest.approx(cp_lower(failures, trials), abs=1e-9)

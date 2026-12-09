@@ -1,6 +1,6 @@
 """The Claude review integration is a control, so its shape is checked like one (``V2-D57``, ``CONTRIBUTING.md`` 1.1).
 
-Why this file exists at all: the review on the Project Owner's behalf used to be an off-the-shelf plugin prompt, and it
+Why this file exists at all: automated PR review used to be an off-the-shelf plugin prompt, and it
 silently degraded. Over 106 pull requests it posted 106 "No issues found" summaries and four inline findings, while the
 defects it was meant to catch were found later by hand (``#228``: a ``SECURITY DEFINER`` helper gated only by a
 forgeable GUC; ``#229``: ``get`` bypassing ``assemble``). Nothing in the repository pinned what the reviewer must read,

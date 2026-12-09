@@ -1,15 +1,8 @@
-"""Handlers for the W1 structure, lifecycle and scope-administration operations (E-039, wired by E-011/E-014/E-016).
+"""Handlers for structure, lifecycle, and scope-administration operations.
 
-Each handler is reached only through :meth:`api.entry.Engine.call`, so authorisation and every condition code have
-already run. A handler still never trusts that: it operates under the caller's row-level security
-(``Runtime.session``), so a row the caller may not write is simply not affected, and it answers with the entry
-point's static errors (``EntryError``) and no identifier, path, scope or content.
-
-Operations wired here: ``register_method``, ``create_entity``, ``link_entity``, ``link``, ``unlink``, ``adjudicate``,
-``retract_own``, ``grant_access``, ``revoke_access`` and ``create_scope``. ``create_scope`` was held back by ``E-011``
-while every scope was the personal root; migration 15 admits a row anywhere inside its owner's namespace
-(``V2-D64``), so a created sub-scope now holds entities, associations and memories like any other (``E-040``).
-``link_entity`` records an explicit identity link between two of the caller's scope-local entities (``E-024``).
+Reached exclusively through :meth:`api.entry.Engine.call`, running under the restricted tenant role with static error
+codes: ``register_method``, ``create_entity``, ``link_entity``, ``link``, ``unlink``, ``adjudicate``, ``retract_own``,
+``grant_access``, ``revoke_access``, ``set_visibility``, ``move``, and ``create_scope``.
 """
 
 import re
@@ -39,7 +32,7 @@ _HASH = re.compile(r"[a-f0-9]{64}")
 _CODE = re.compile(r"[a-z0-9_]{1,64}")
 #: A link relation is a declared word (``same_person``), never content: it is stored and compared, never rendered.
 _ENTITY_RELATION = re.compile(r"[a-z][a-z0-9_]{0,63}")
-_ASSERTABLE_KINDS = frozenset({"claim", "procedure"})  # V2-D48: an abstraction or an episode can only be denied
+_ASSERTABLE_KINDS = frozenset({"claim", "procedure"})  # an abstraction or an episode can only be denied
 #: The scope kinds `create_scope` may mint (`API_V2.md` 4.10). `personal` is the `/u/<user>/` root, which is
 #: created with the user and cannot be minted by this operation.
 _CREATABLE_SCOPE_KINDS = frozenset({"project", "session", "task", "shared"})
@@ -129,7 +122,7 @@ async def _audit(
 
 
 class Handlers:
-    """The W1 handlers, bound to one :class:`Runtime`."""
+    """Structure, lifecycle, and scope handlers bound to one :class:`Runtime`."""
 
     def __init__(self, runtime: Runtime) -> None:
         self.runtime = runtime
@@ -384,9 +377,9 @@ class Handlers:
                 raise EntryError("precondition_failed", "already_retired")
             if lifecycle not in ("asserted", "observed", "inferred"):
                 raise EntryError("precondition_failed", "artifact_not_retractable")  # a contested one is adjudicated
-            # V2-D59: a withdrawal IS the recorded-time close, which is branch (S) of I10; then it is archived.
+            # a withdrawal IS the recorded-time close, which is branch (S) of I10; then it is archived.
             # The close allocates a clock tick like every other writer (R3): `guard_update` requires the new upper
-            # bound to equal `clock_now()`, and `allocate_clock` sets `app.clock` to the allocated instant, so the
+            # bound to equal `clock_now`, and `allocate_clock` sets `app.clock` to the allocated instant, so the
             # close can never land before the row's own opening bound or behind the user's watermark.
             tick = await allocate_clock(connection, user, schema_name=self.runtime.schema_name)
             async with connection.cursor() as cursor:
@@ -432,7 +425,7 @@ class Handlers:
             if (found := await replayed(self.runtime, connection, user, "create_scope", key)) is not None:
                 return found
             await remember(self.runtime, connection, user, "create_scope", key, created)
-            # Counts and a declared word only: a path names a user and a segment, so it is never audited (V2-D54).
+            # Counts and a declared word only: a path names a user and a segment, so it is never audited.
             await _audit(self.runtime, connection, user, "scope_created", {"scope_kind": kind, "depth": child.depth})
         return created
 
@@ -506,7 +499,7 @@ class Handlers:
         )
 
     async def set_visibility(self, call: Call) -> Receipt:
-        """``set_visibility(artifact_id, visibility)`` -> ``Receipt`` (``I7``, ``V2-D113``).
+        """``set_visibility(artifact_id, visibility)`` -> ``Receipt`` (``I7``).
 
         The whole of the writer: one ``UPDATE`` of one artifact row, then one content-free audit row. Raising or
         lowering visibility is therefore an ordinary write that row-level security already governs -- the caller must

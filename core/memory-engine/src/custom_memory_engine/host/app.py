@@ -1,4 +1,4 @@
-"""The HTTP host: ``POST /v1/call`` over the engine's own operations (``E-046``, ``V2-D93``, ``#251``, ``#255``).
+"""The HTTP host: ``POST /v1/call`` over the engine's own operations.
 
 **The contract is the engine's, not the host's.** There is no host-side endpoint per operation, no host-side argument
 validation and no host-side authorisation rule: the body names an operation, the engine's own contract decides whether
@@ -9,7 +9,7 @@ transport concerns:
    comes from the token. A top-level ``tier`` field in the envelope is ignored by :func:`_envelope`, while
    ``arguments["tier"]`` is refused by :meth:`Engine.call` as a reserved argument, so the transport cannot be talked
    into a promotion. A token marked ``delegate`` names the end user in the envelope's ``principal`` field, and that
-   end user is the caller for every engine rule (``V2-D120``, :meth:`HostCredentials.acting_credential`).
+   end user is the caller for every engine rule (:meth:`HostCredentials.acting_credential`).
 2. **A size bound** — a declared maximum body, enforced before parsing. Without it the JSON parser is the DoS surface.
 3. **Rate & concurrency limits** — per-principal token bucket and bounded in-flight concurrency
    (``429 resource_limit``) so one saturated caller cannot monopolize all pool connections.
@@ -286,7 +286,7 @@ def _error(
 def _jsonable(value: Any) -> Any:
     """Serialise an operation's result without inventing a second schema.
 
-    Results are the engine's own frozen dataclasses (``Receipt``, ``QueryResult``, ...), so the wire shape is derived
+    Results are the engine's own frozen dataclasses (``Receipt``, ``QueryResult``,...), so the wire shape is derived
     from them rather than hand-mapped: a field added to a result is on the wire the moment it exists, and cannot be
     forgotten here. ``Decimal`` becomes ``str`` (never ``float``: a cost is money) and a ``datetime`` becomes ISO-8601.
     """

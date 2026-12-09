@@ -1,19 +1,19 @@
-"""Transactional deletion through cognition (RL-070, E-037; ``V2-D09``, ``V2-D50``, ``V2-D51``, ``T-29``/``S-08``).
+"""Transactional deletion through cognition (``T-29``/``S-08``).
 
-One transaction, global lock order (``V2-D51``), one deletion-epoch increment, unbounded closure:
+One transaction, global lock order, one deletion-epoch increment, unbounded closure:
 
 1. Acquire scope locks in global order (``scope.locks.lock_order``) and the per-user advisory lock so concurrent
    deletions serialise without deadlock (F13).
 2. Allocate ``deletion_epoch`` and record ``DELETION_REQUEST`` with ``target_ref`` stored as a **keyed HMAC-SHA256
    digest** (``T-29``), never plaintext — preserving idempotent retries while keeping deleted topics out of receipts.
-3. Walk ``MEMORY_DERIVATION`` upward with **no depth bound** (``WITH RECURSIVE ... UNION``, ``V2-D09``, cycle-safe F9).
+3. Walk ``MEMORY_DERIVATION`` upward with **no depth bound** (``WITH RECURSIVE... UNION``, cycle-safe F9).
 4. **Phase A (classify, sources-first):** read all derivation edges *before* removing any edge (F3), then classify
    every dependent as ``delete``, ``retire``, ``rederive`` or ``alive`` via
    :func:`~custom_memory_engine.deletion.closure.classify_deletion_closure` with parameterized ``threshold``.
 5. **Phase B (apply, dependents-first):** remove edges, clear ``memory_conflict.existing_version_id``, physically
    delete ``to_delete`` dependents-first, tombstone ``to_retire`` via :func:`retire_version` (removing content,
    rendered bounds and vectors in the same transaction, ``V2-D50`` rule 3), rebuild ``to_rederive`` sources-first via
-   :func:`rederive_summary` / :func:`rederive_version`, purge queued ``JOB`` rows, and (when requested, ``S-08``)
+   :func:`rederive_summary` /:func:`rederive_version`, purge queued ``JOB`` rows, and (when requested, ``S-08``)
    delete exclusive evidence ``turn`` rows through ``delete_exclusive_turns`` in the same transaction.
 6. Write one content-free ``AUDIT_EVENT``: counts only, never content, hashes, subjects or predicates.
 """
@@ -102,7 +102,7 @@ def default_receipt_key() -> bytes:
 
 
 def target_ref_digest(key: bytes, user_id: str, scope: DeletionScope, target_ref: str) -> str:
-    """Compute the keyed HMAC-SHA256 digest stored in ``deletion_request.target_ref`` (``T-29``, ``RL-072``).
+    """Compute the keyed HMAC-SHA256 digest stored in ``deletion_request.target_ref`` (``T-29``).
 
     Why a keyed digest instead of plaintext: storing the deleted ``memory_key`` or topic name in ``deletion_request``
     tells anyone reading receipts *what* was erased. A keyed HMAC-SHA256 digest is irreversible without the deployment
@@ -138,7 +138,7 @@ class ExternalExclusion:
 
 @dataclass(frozen=True)
 class DeletionReceipt:
-    """Content-free deletion outcome suitable for receipts and structured logs (``T-29``, ``RL-072``)."""
+    """Content-free deletion outcome suitable for receipts and structured logs (``T-29``)."""
 
     request_id: str
     scope: DeletionScope
@@ -148,13 +148,13 @@ class DeletionReceipt:
     rederived_dependents: int
     purged_jobs: int
     external_exclusions: tuple[ExternalExclusion, ...] = ()
-    # always set; an idempotent replay reports this count only, because the audit log never holds hashes (RL-072)
+    # always set; an idempotent replay reports this count only, because the audit log never holds hashes
     external_exclusion_count: int = 0
     retired_dependents: int = 0
     deleted_turns: int = 0
-    #: Entities this deletion orphaned and erased (V2-D108): a count, never a name.
+    #: Entities this deletion orphaned and erased: a count, never a name.
     deleted_entities: int = 0
-    #: Mention links removed by this deletion (`V2-D111`): a count, never a name.
+    #: Mention links removed by this deletion: a count, never a name.
     deleted_mentions: int = 0
 
 
@@ -179,7 +179,7 @@ async def _verify_user_context(connection: AsyncConnection, user_id: str) -> Non
 async def _acquire_deletion_locks(
     connection: AsyncConnection, user_id: str, scopes: Sequence[str] = ()
 ) -> tuple[tuple[str, ...], frozenset[str]]:
-    """Acquire owner-namespace and per-scope advisory locks in global UTF-8 byte order (``V2-D51``, F13)."""
+    """Acquire owner-namespace and per-scope advisory locks in global UTF-8 byte order (F13)."""
     owner_keys = lock_order([user_scope(user_id).text, *scopes])
     scope_paths = tuple(sorted({s for s in scopes if s}, key=lambda item: item.encode("utf-8")))
     async with connection.cursor(row_factory=tuple_row) as cursor:
@@ -334,7 +334,7 @@ async def _erase_marked(
     jobs: sql.Identifier,
     exclusive_turns_fn: sql.Identifier,
 ) -> _Marked:
-    """Record this request's erasure markers and erase the turns they name (``T-46``, ``V2-D125``).
+    """Record this request's erasure markers and erase the turns they name (``T-46``).
 
     Live (``given is None``) the markers are computed from what the deletion erased. A replay records the journalled
     markers and resolves their turns in the restored database. For ``all``, ``marked_turn_ids`` already contains every
@@ -414,21 +414,21 @@ async def delete_memory(
     """Delete a memory target through its entire unbounded cognitive closure in one transaction.
 
     ``request_id`` and ``stored_target_ref`` exist for one caller, the erasure-journal replay after a restore
-    (``V2-D122``): the replayed request keeps its original id and digest, so a second replay finds it and does nothing.
+    : the replayed request keeps its original id and digest, so a second replay finds it and does nothing.
     With ``stored_target_ref`` a blank ``target_ref`` is allowed (the restored database never held the target, so the
     request is recorded and nothing is erased); a non-blank one must digest to ``stored_target_ref``. Its
-    ``erasure_markers`` are the journalled markers of the request (``V2-D125``). Replay records them except for
+    ``erasure_markers`` are the journalled markers of the request. Replay records them except for
     redundant legacy ``all`` turn markers and erases the selected turns that the restored database still holds.
 
-    * **Erasure markers (``T-46``, ``V2-D125``):** the request records, in this transaction, keyed digests of what it
+    * **Erasure markers (``T-46``):** the request records, in this transaction, keyed digests of what it
       erased besides its target: each recorded idempotency identity whose result it erased (so a resend after a restore
       replays instead of writing it again), and each evidence turn of a physically deleted version. For ``all``,
       the scope itself re-derives every turn of the user, so no turn marker is written. A marked turn loses its queued
       jobs, is erased when nothing surviving cites it, and is flagged against extraction (``erased_turn``) otherwise.
 
-    * **Unbounded closure (``V2-D09``):** traverses ``memory_derivation`` with ``WITH RECURSIVE ... UNION`` and no
+    * **Unbounded closure:** traverses ``memory_derivation`` with ``WITH RECURSIVE... UNION`` and no
       depth limit; terminates even on an injected cycle (F9).
-    * **Two-phase ordering (``V2-D50``):** classifies dependents sources-first after reading all edges (F1, F3),
+    * **Two-phase ordering:** classifies dependents sources-first after reading all edges (F1, F3),
       applies deletes dependents-first, tombstones retired dependents (removing content, bounds and vectors), and
       re-derives surviving dependents sources-first (so transitive dependents see rebuilt content).
     * **Threshold (F8):** parameterized ``threshold >= 1`` (default ``1``); dependents with ``>= threshold``
@@ -670,7 +670,7 @@ async def _delete_memory_once(
             if not seeds:
                 # No memory matched, but an `all` or entity-`topic` deletion still owes the entities it names: a user
                 # who only ever declared entities, or whose claims about one were already deleted, must be able to
-                # erase it (V2-D108). The marker is set and cleared around the one gated call.
+                # erase it. The marker is set and cleared around the one gated call.
                 orphaned = 0
                 await cursor.execute("SELECT pg_catalog.set_config('app.deletion_active', '1', true)")
                 entity_candidates: list[str] = []
@@ -923,7 +923,7 @@ async def _delete_memory_once(
                         (user_id, version_id),
                     )
 
-        # Re-derive surviving dependents sources-first so transitive dependents read rebuilt source content (V2-D50).
+        # Re-derive surviving dependents sources-first so transitive dependents read rebuilt source content.
         for version_id in plan.to_rederive:
             builder = _builder_for(version_id)
             assert builder is not None  # guaranteed by classify_deletion_closure's has_builder predicate
@@ -1017,7 +1017,7 @@ async def _delete_memory_once(
                 mention_entity_row = await cursor.fetchone()
                 deleted_entities += int(mention_entity_row[0]) if mention_entity_row else 0
 
-            # T-46 (V2-D125): record what was erased besides the target, and erase the marked turns this closure did
+            # T-46: record what was erased besides the target, and erase the marked turns this closure did
             # not already reach (every turn, for `all`; on a replay, the ones the journal names).
             marked = await _erase_marked(
                 connection,

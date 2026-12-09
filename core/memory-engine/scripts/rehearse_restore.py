@@ -143,9 +143,9 @@ class RehearsalReport:
     replay_journal_users: int
     replay_restored_epochs_known: int
     # `T-46` (`V2-D125`): a turn the backup holds, whose claim was extracted and deleted after it
-    t46_markers_exported: int
-    t46_turn_erased_by_replay: bool
-    t46_worker_cannot_re_extract: bool
+    erasure_markers_exported: int
+    marked_turn_erased_by_replay: bool
+    worker_blocked_re_extraction: bool
 
 
 def _resolve_pg_tool_mode() -> str:
@@ -566,9 +566,9 @@ async def rehearse_restore(source_dsn: str, *, schema_name: str = "cme_engine") 
                 late_extractor = _FixedExtractor(LATE_TURN_TEXT, LATE_CLAIM)
                 extracted = await _extract_once(src_dsn, schema_name, src_role, late_extractor)
                 if not extracted.startswith("done:job-" + LATE_TURN):
-                    raise RuntimeError(f"t46_extraction_failed:{extracted}")
+                    raise RuntimeError(f"erasure_rehearsal_extraction_failed:{extracted}")
                 if await _claims_of(src_conn, schema_name, like="peanuts") != 1:
-                    raise RuntimeError("t46_extracted_claim_missing")
+                    raise RuntimeError("erasure_rehearsal_claim_missing")
                 async with src_conn.cursor(row_factory=tuple_row) as cursor:
                     await cursor.execute("SELECT set_config('app.user_id', 'alice', false)")
                     await cursor.execute(
@@ -581,14 +581,14 @@ async def rehearse_restore(source_dsn: str, *, schema_name: str = "cme_engine") 
                     peanut_row = await cursor.fetchone()
                     await cursor.execute("RESET app.user_id")
                 if peanut_row is None:
-                    raise RuntimeError("t46_claim_key_missing")
+                    raise RuntimeError("erasure_rehearsal_claim_key_missing")
                 await engine.call(
                     _context("C", admin=True),
                     "delete",
                     {"scope": "memory", "target_ref": str(peanut_row[0]), "deletion_epoch": None},
                 )
                 if await _claims_of(src_conn, schema_name, like="peanuts") != 0:
-                    raise RuntimeError("t46_deletion_failed")
+                    raise RuntimeError("erasure_rehearsal_deletion_failed")
 
                 late_version_id = await _write_claim(src_conn, src_role, schema_name, LATE_TEXT, "reh-late")
                 late_memory_key = await _memory_key(src_conn, schema_name, late_version_id)
@@ -617,7 +617,7 @@ async def rehearse_restore(source_dsn: str, *, schema_name: str = "cme_engine") 
                     src_conn, journal_path, key=DELETION_KEY, schema_name=schema_name
                 )
                 journal = read_journal(journal_path)
-                t46_markers = sum(len(entry.markers) for entry in journal.entries)
+                erasure_markers = sum(len(entry.markers) for entry in journal.entries)
                 source_request_ids = sorted(entry.request_id for entry in journal.entries)
                 # #263 (`V2-D126`): the pairing rule on the artefacts themselves. The journal exported here is newer
                 # than the pre-deletion dump this restore uses, so the pair is accepted; a backup genuinely taken after
@@ -758,17 +758,17 @@ async def rehearse_restore(source_dsn: str, *, schema_name: str = "cme_engine") 
                     )
                     job_row = await cursor.fetchone()
                     await cursor.execute("RESET app.user_id")
-                t46_turn_erased = int(turn_row[0] if turn_row else 0) == 0
-                t46_worker_blocked = int(job_row[0] if job_row else 0) == 0
-                if not (t46_turn_erased and t46_worker_blocked):
-                    raise RuntimeError("t46_marked_turn_survived_the_replay")
+                marked_turn_erased = int(turn_row[0] if turn_row else 0) == 0
+                worker_blocked = int(job_row[0] if job_row else 0) == 0
+                if not (marked_turn_erased and worker_blocked):
+                    raise RuntimeError("erasure_rehearsal_marked_turn_survived_replay")
                 reextracted = await _extract_once(
                     pre_dsn, schema_name, pre_role, _FixedExtractor(LATE_TURN_TEXT, LATE_CLAIM)
                 )
                 if reextracted not in ("idle", "unreconciled") or await _claims_of(
                     pre_conn, schema_name, like="peanuts"
                 ):
-                    raise RuntimeError(f"t46_worker_re_extracted:{reextracted}")
+                    raise RuntimeError(f"erasure_rehearsal_worker_re_extracted:{reextracted}")
 
             if KEEP_TEXT not in post_kept:
                 raise RuntimeError("post_restore_kept_memory_missing")
@@ -818,9 +818,9 @@ async def rehearse_restore(source_dsn: str, *, schema_name: str = "cme_engine") 
                 early_journal_entries=early_entries,
                 replay_journal_users=len(first.journal_newest_epochs),
                 replay_restored_epochs_known=sum(1 for epoch in first.restored_newest_epochs.values() if epoch),
-                t46_markers_exported=t46_markers,
-                t46_turn_erased_by_replay=t46_turn_erased,
-                t46_worker_cannot_re_extract=t46_worker_blocked,
+                erasure_markers_exported=erasure_markers,
+                marked_turn_erased_by_replay=marked_turn_erased,
+                worker_blocked_re_extraction=worker_blocked,
             )
         finally:
             journal_path.unlink(missing_ok=True)

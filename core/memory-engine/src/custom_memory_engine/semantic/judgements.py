@@ -1,7 +1,7 @@
-"""Every model judgement a write needs, asked **before** the write transaction opens (``V2-D106``).
+"""Every model judgement a write needs, asked **before** the write transaction opens.
 
 **The defect this fixes.** ``apply_extraction`` was documented as "pure database work", and the slow lane's whole
-design (``E-047``) rests on that: a worker must not hold a transaction open across a network call. But it received the
+design rests on that: a worker must not hold a transaction open across a network call. But it received the
 embedder and the relation adjudicator and called both *inside* the transaction, after ``allocate_clock`` had locked
 the tenant's watermark row. With the measured extraction model at ~9 s per call, one adjudicated claim held that lock
 for seconds and every other write for the same user — including the fast lane answering a live conversation — queued
@@ -34,9 +34,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import structlog
 
+from custom_memory_engine.semantic.conflict import Neighbour
 from custom_memory_engine.semantic.contracts import (
     AdjudicatedRelation,
     Embedder,
@@ -44,7 +46,7 @@ from custom_memory_engine.semantic.contracts import (
     ExtractionResult,
     RelationAdjudicator,
 )
-from custom_memory_engine.semantic.entities import EntityAdjudicator
+from custom_memory_engine.semantic.entities import EntityAdjudicator, _invoke_entity_adjudicator
 
 logger = structlog.get_logger(__name__)
 
@@ -75,8 +77,11 @@ class AnswerSheet:
     dimensions: int = 0
     vectors: dict[str, tuple[float, ...]] = field(default_factory=dict)
     entity_questions: dict[EntityKey, list[tuple[str, str]]] = field(default_factory=dict)
+    entity_contexts: dict[EntityKey, str | None] = field(default_factory=dict)
     entity_answers: dict[EntityKey, str | None] = field(default_factory=dict)
     relation_questions: dict[ClaimKey, dict[str, str]] = field(default_factory=dict)
+    relation_neighbours: dict[ClaimKey, dict[str, Neighbour]] = field(default_factory=dict)
+    relation_occurred_at: dict[ClaimKey, datetime | None] = field(default_factory=dict)
     relation_answers: dict[RelationKey, AdjudicatedRelation] = field(default_factory=dict)
     #: How many judgements were asked and answered, for the worker's content-free log line.
     asked: dict[str, int] = field(default_factory=dict)
@@ -124,8 +129,13 @@ class _ReplayEmbedder:
 class _RecordingEntities:
     sheet: AnswerSheet
 
-    async def choose(self, mention: str, candidates: Sequence[tuple[str, str]]) -> str | None:
-        self.sheet.entity_questions[_entity_key(mention, candidates)] = list(candidates)
+    async def choose(
+        self, mention: str, candidates: Sequence[tuple[str, str]], *, context: str | None = None
+    ) -> str | None:
+        key = _entity_key(mention, candidates)
+        self.sheet.entity_questions[key] = list(candidates)
+        if context is not None:
+            self.sheet.entity_contexts[key] = context
         return None
 
 
@@ -133,7 +143,10 @@ class _RecordingEntities:
 class _ReplayEntities:
     sheet: AnswerSheet
 
-    async def choose(self, mention: str, candidates: Sequence[tuple[str, str]]) -> str | None:
+    async def choose(
+        self, mention: str, candidates: Sequence[tuple[str, str]], *, context: str | None = None
+    ) -> str | None:
+        del context
         return self.sheet.entity_answers.get(_entity_key(mention, candidates))
 
 
@@ -142,10 +155,20 @@ class _RecordingRelations:
     sheet: AnswerSheet
 
     async def adjudicate(
-        self, claim: ExtractedClaim, existing: Sequence[tuple[str, str]], *, language: str | None = None
+        self,
+        claim: ExtractedClaim,
+        existing: Sequence[tuple[str, str]],
+        *,
+        language: str | None = None,
+        neighbours: Sequence[Neighbour] | None = None,
+        occurred_at: datetime | None = None,
     ) -> Sequence[AdjudicatedRelation]:
-        # The canonical wording may be identical for two claims with different quotes, slots or subjects.
-        self.sheet.relation_questions.setdefault((claim, language), {}).update(existing)
+        key = (claim, language)
+        self.sheet.relation_questions.setdefault(key, {}).update(existing)
+        if neighbours:
+            self.sheet.relation_neighbours.setdefault(key, {}).update({n.version_id: n for n in neighbours})
+        if occurred_at is not None:
+            self.sheet.relation_occurred_at[key] = occurred_at
         return ()
 
 
@@ -154,10 +177,15 @@ class _ReplayRelations:
     sheet: AnswerSheet
 
     async def adjudicate(
-        self, claim: ExtractedClaim, existing: Sequence[tuple[str, str]], *, language: str | None = None
+        self,
+        claim: ExtractedClaim,
+        existing: Sequence[tuple[str, str]],
+        *,
+        language: str | None = None,
+        neighbours: Sequence[Neighbour] | None = None,
+        occurred_at: datetime | None = None,
     ) -> Sequence[AdjudicatedRelation]:
-        # Only neighbours that are still the ones the model judged: a neighbour that appeared since the dry run has
-        # no answer and therefore no opinion, which `commit_strategy` treats as "insert".
+        del neighbours, occurred_at
         return tuple(
             answer
             for version_id, _ in existing
@@ -206,17 +234,32 @@ async def prepare(
     )
     if entity_adjudicator is not None and sheet.entity_questions:
         for key, offered in sheet.entity_questions.items():
-            sheet.entity_answers[key] = await entity_adjudicator.choose(key[0], offered)
+            sheet.entity_answers[key] = await _invoke_entity_adjudicator(
+                entity_adjudicator, key[0], offered, context=sheet.entity_contexts.get(key)
+            )
         sheet.asked["entities"] = len(sheet.entity_questions)
         if adjudicator is not None:
-            # Round 2: the answered entities may move a claim's subject, and with it the neighbours it is compared
-            # against, so the relation questions are re-asked under the answers rather than reused.
             sheet.relation_questions.clear()
+            sheet.relation_neighbours.clear()
+            sheet.relation_occurred_at.clear()
             await dry_run(sheet.embedder(), sheet.recording_relations(), sheet.replay_entities())
     if adjudicator is not None:
+        from custom_memory_engine.semantic.conflict import adjudicate as invoke_adjudicate
+
         for key, existing in sheet.relation_questions.items():
             claim, language = key
-            answers = await adjudicator.adjudicate(claim, tuple(existing.items()), language=language)
+            neighbour_map = sheet.relation_neighbours.get(key, {})
+            if neighbour_map:
+                ordered_neighbours = tuple(neighbour_map[vid] for vid in existing if vid in neighbour_map)
+                answers = await invoke_adjudicate(
+                    claim,
+                    ordered_neighbours,
+                    adjudicator,
+                    language=language,
+                    occurred_at=sheet.relation_occurred_at.get(key),
+                )
+            else:
+                answers = await adjudicator.adjudicate(claim, tuple(existing.items()), language=language)
             for answer in answers:
                 if answer.existing_id in existing:
                     sheet.relation_answers[(key, answer.existing_id)] = answer

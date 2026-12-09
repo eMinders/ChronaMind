@@ -16,11 +16,12 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 from scipy.special import betainccinv
 
+from chronamind_cognition.contracts import PublicEngine
 from custom_memory_engine.api.entry import CallerContext, EntryError
 from custom_memory_engine.soundness.admission import DEFAULT_TAU_CONFIDENCE, TAIL_PROBABILITY
 from custom_memory_engine.soundness.blocks import block_history
@@ -29,10 +30,6 @@ from custom_memory_engine.soundness.blocks import digest as _digest
 type Trigger = Literal["new_data", "staleness", "contradiction", "explicit"]
 _TRIGGERS = frozenset({"new_data", "staleness", "contradiction", "explicit"})
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-
-
-class PublicEngine(Protocol):
-    async def call(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> object: ...
 
 
 @dataclass(frozen=True)
@@ -204,7 +201,7 @@ class ReflectionLook:
 
     @property
     def tail_probability(self) -> float:
-        """Declared W4 lifetime alpha spend at this deterministic completed-block count."""
+        """Declared lifetime alpha spend at this deterministic completed-block count."""
         return TAIL_PROBABILITY / (self.completed_blocks * (self.completed_blocks + 1))
 
     @property

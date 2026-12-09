@@ -1,8 +1,8 @@
 name: Claude Code Review
 
-# Advisory automated review on every non-draft PR (a second pair of eyes, not the review gate itself).
-# The review gate is the AI review on the Project Owner's behalf (V2-D57, PLAN/CONTRIBUTING.md §1.1): no human peer
-# review is a prerequisite for merging. This workflow is belt-and-braces, and a red run here blocks nothing.
+# Advisory automated review on every non-draft PR (a second pair of eyes, not a blocking check).
+# Automated review follows `.claude/skills/review-pr/SKILL.md` (PLAN/CONTRIBUTING.md §1.1); no human
+# approval is fabricated or required to satisfy branch protection. This workflow is advisory.
 #
 # What it runs is `.claude/skills/review-pr/SKILL.md`, a procedure this repository owns, rather than the stock
 # `code-review` plugin. The plugin's own instructions stop as soon as Claude has commented on a PR (so a second push is
@@ -11,7 +11,7 @@ name: Claude Code Review
 # #229). The skill reads REVIEW.md and the engine's CLAUDE.md from the BASE branch, so a pull request cannot edit the
 # standard it is reviewed against. Both behaviours are pinned by core/memory-engine/tests/test_claude_integration.py.
 #
-# Two reviewers must never run on one PR. If Code Review (the managed service, an Owner setting) is enabled for this
+# Two reviewers must never run on one PR. If managed Code Review is enabled for this
 # repository, set the repository variable CLAUDE_REVIEW_MODE=native and this job skips before minting any token.
 # A bounded operational pause is available through CLAUDE_REVIEW_PAUSED_UNTIL, a UTC ISO timestamp repository variable.
 # While that timestamp is in the future, this automatic advisory job reports the pause and skips Claude. The timestamp

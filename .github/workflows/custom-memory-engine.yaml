@@ -1,19 +1,16 @@
 name: Custom Memory Engine safe verification
 
-# Jobs (each check name is a stable identity referenced by issue Definitions of Done):
-#   static          lint, format, type check, unsigned development evidence and plan records (no services)
-#   verify          bounded development-safe PostgreSQL integration + bitemporal SQL
-#   default-install pytest on the default install (no optional extras): proves extras stay optional
-#   dual-profile    both profiles on ONE migrated database: parity, cross-profile isolation, order independence
-#   deploy-smoke    executes deploy/: systemd-analyze verify, the worker image against PostgreSQL, compose healthcheck
-#   changes         decides whether a PR touches engine paths (see below)
-# The five required jobs (`changes`, `static`, `verify`, `default-install`, `deploy-smoke`) and the advisory
-# `dual-profile` job run in parallel after `changes` (`PLAN/CONTRIBUTING.md` 1.2).
+# Jobs (each check name is a stable branch-protection identity):
+#   changes          detects whether a PR touches engine or workflow paths
+#   static           lint, format, type check, source identity, research/plan validation (no services)
+#   verify           PostgreSQL integration, channel-integrity gates, and bitemporal SQL assertions
+#   default-install  pytest on the default install (no optional extras)
+#   dual-profile     both profiles on one migrated database: parity, isolation, order independence
+#   deploy-smoke     executes deploy/ci_smoke.sh (systemd units, worker image, compose healthcheck)
 #
-# Required checks (PLAN/CONTRIBUTING.md 1.2): a workflow skipped by a trigger-level `paths:` filter never reports, so a
-# required check would stay pending forever on a root-only PR. Pull requests therefore always run this workflow; the
-# `changes` job decides, and a job skipped by its `if:` reports success to branch protection. Pushes to main keep the
-# trigger filter (required checks do not apply to them).
+# Pull requests always trigger this workflow (no trigger-level `paths:` filter, which would leave
+# required checks pending). `changes` gates downstream jobs via job-level `if:` so skipped checks
+# report success to branch protection. Pushes to main keep a trigger-level path filter.
 
 on:
   push:
@@ -25,9 +22,8 @@ on:
 permissions:
   contents: read
 
-# One group per PR (a new push cancels the superseded PR run). Pushes to main get one group per commit:
-# GitHub replaces a *pending* run in a shared group even with cancel-in-progress false, so a ref-keyed
-# group let rapid merges evict each other's queued runs and left intermediate commits unverified.
+# One group per PR (a new push cancels the superseded PR run). Pushes to main use one group per
+# commit so rapid merges never evict queued main verification runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -37,29 +33,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      engine: ${{ steps.diff.outputs.engine }}
+      engine: ${{ steps.detect.outputs.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - id: diff
-        name: Engine paths changed?
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          # Fail open: anything other than a pull request with a computable diff runs the full gates.
-          if [ "$EVENT" != "pull_request" ]; then echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if ! changed="$(git diff --name-only "$BASE...$HEAD")"; then echo "engine=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # Any .github/ change counts: the engine suite also tests the CI configuration (tests/test_ci_workflow.py).
-          if grep -qE '^(core/memory-engine/|\.github/)' <<< "$changed"; then
-            echo "engine=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "engine=false" >> "$GITHUB_OUTPUT"
-          fi
-          echo "changed files:"; printf '%s\n' "$changed"
+          filter: blob:none
+          sparse-checkout: .github/actions
+      - id: detect
+        uses: ./.github/actions/detect-changes
 
   static:
     needs: changes
@@ -84,24 +67,19 @@ jobs:
         run: uv run --no-sync pyright
       - name: Engine source identity
         run: uv run --no-sync python -m tests.engine_source_identity
-      - name: Research reference consistency
+      - name: Research and plan consistency
         run: |
           md5sum -c validation/document_hashes.txt
           python3 validation/mechanical_checks.py Graduation_Project_Proposal.md Methodology_and_Consistency_Checklist.md CHANGELOG.md
           diff <(python3 validation/cp_bounds.py) validation/cp_bounds.output.txt
           uv run --no-sync python scripts/check_statistics.py
-          uv run --no-sync python -m evaluation.pilot.review
-          python3 scripts/check_plan_refs.py
-          python3 scripts/audit_status.py --check
-          uv run --no-sync python scripts/plan_coverage.py --check
-      - name: Closure evidence references
-        run: uv run --no-sync python scripts/check_evidence.py --plan-document PLAN/V2/*.md
+          uv run --no-sync python scripts/plan_status.py --check
 
   verify:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12  # about 2 minutes since per-test clones (#178); a hang should fail fast
+    timeout-minutes: 12
     services:
       postgres:
         image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
@@ -111,7 +89,7 @@ jobs:
           POSTGRES_DB: cme_compatibility
         ports: ["5433:5432"]
         options: >-
-          --health-cmd "pg_isready -U cme_test -d cme_compatibility"
+          --health-cmd "pg_isready -U cme_test -d postgres"
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       CME_TEST_DATABASE_URL: postgresql://cme_test:isolated_ci_only@localhost:5433/cme_compatibility  # pragma: allowlist secret
@@ -124,54 +102,38 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-cme
-      - name: Prepare disposable database (extensions; durability off)
-        # The service container holds throwaway data only. fsync, synchronous_commit and full_page_writes are reloadable
-        # settings; switching them off halves a commit- and DDL-bound suite and changes no query result.
-        run: |
-          psql -h localhost -p 5433 -U cme_test -d cme_compatibility -v ON_ERROR_STOP=1 -f tests/init_extensions.sql
-          psql -h localhost -p 5433 -U cme_test -d cme_compatibility -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" \
-            -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
-      - name: Channel-integrity fuzz (E-035 gate)
+      - uses: ./.github/actions/prepare-pg
+      - name: Channel-integrity fuzz
         # Pure tuple and budget invariants with fixed seeds and a replayable sweep (CME_FUZZ_SEED).
         # Run each module separately so empty collection in either fails the gate.
         timeout-minutes: 2
         run: uv run --no-sync pytest -q tests/test_channel_integrity.py --durations=5 && uv run --no-sync pytest -q tests/test_channel_integrity_budget.py --durations=5
-      - name: Channel integrity in change mode (E-035 gate)
+      - name: Channel integrity in change mode
         # The public query cases require migrated PostgreSQL. An unset URL must fail here, not skip the cases.
         timeout-minutes: 2
         run: test -n "$CME_TEST_DATABASE_URL" && uv run --no-sync pytest -q tests/integration/test_change_channel_integrity_db.py --durations=5
       - name: Custody backup tools
         run: pg_dump --version && pg_restore --version
       - name: pytest (full CI scope, PostgreSQL integration and RLS)
-        # One xdist worker per core, each with its own copy of the disposable database (conftest.py, #167). Each DB
-        # test gets a private clone of a template the production migration runner built once per worker
-        # (tests/integration/schema.py), so tests share nothing and work-stealing (pyproject addopts) balances them.
         run: >-
           uv run --no-sync pytest -q -n auto
           tests/integration/test_full_schema.py
-          evaluation/pilot/tests/test_custody.py
-          evaluation/pilot/tests/test_w5_custody_preflight.py
-          evaluation/pilot/tests/test_w5_backup_restore.py
-          evaluation/pilot/tests/test_contextual_dev.py
-          evaluation/pilot/tests/test_contextual_archive.py
           tests/test_contextual_preferences.py
           tests/test_preference_judgement_replay.py
           tests/test_provider_backoff.py
+          tests/test_engine_regressions.py
+          tests/integration/test_engine_regressions_db.py
+          tests/integration/test_channel_and_refine_integrity_db.py
           tests/integration/test_provider_cooldown_db.py
           tests/integration/test_contextual_worker_db.py
           tests/integration/test_self_preference_recall_db.py
           tests/integration/test_semantic_ingestor_db.py
           tests/integration/test_ingest_db.py
-          tests/integration/test_t49_restore_identity_db.py::test_the_rollback_reproduces_version_33_and_an_upgrade_is_not_stamped
-          tests/integration/test_w5_public_runtime_db.py
+          tests/integration/test_restore_identity_witness_db.py::test_the_rollback_reproduces_version_33_and_an_upgrade_is_not_stamped
           tests/integration/test_type_completeness.py::test_infer_enforces_ledger_bounds_and_routes_the_result_to_hypotheses
           tests/integration/test_type_completeness.py::test_verify_moves_an_inference_from_hypotheses_to_facts_through_engine_call
           tests/integration/test_type_completeness.py::test_refute_recovers_a_revision_and_retires_the_refuted_artifact
           tests/integration/test_type_completeness.py::test_dissent_sticks_and_blocks_public_infer_until_lifted
-          tests/integration/test_w5_public_personalization_db.py
-          tests/integration/test_w5_user_publisher_db.py
-          tests/integration/test_w5_pattern_publisher_db.py
           tests/integration/test_cognition_candidates_db.py
           tests/integration/test_cognition_pipeline_db.py
           tests/integration/test_facet_ledger_db.py
@@ -219,13 +181,9 @@ jobs:
       - name: pytest on the default install (no optional vendor/model packages)
         run: >-
           uv run --no-sync pytest -q
-          evaluation/pilot
           evaluation/harness/tests/test_guard.py
           evaluation/harness/tests/test_guard_extended.py
           evaluation/stats/tests
-          tests/test_pilot_rules.py
-          tests/test_pilot_measurement.py
-          tests/test_unsigned_pilot_review.py
           tests/test_boundaries.py
           tests/test_admission_and_dependence.py
           tests/test_cognition_candidates.py
@@ -239,13 +197,9 @@ jobs:
           tests/test_user_model_policies.py
           tests/test_benchmarks_public.py
           tests/test_ci_workflow.py
-      - name: Isolated pre-W6 synthetic release preflight
-        run: uv run --no-sync bash scripts/check_pre_w6.sh
+          tests/test_plan_status.py
 
   dual-profile:
-    # E-023 (G2): migrate once, then run the conversational and coding profiles on that one database. The job is the
-    # joint runtime proof of domain-independence (V2-D08) and isolation (I7, V2-D45); source identity is E-025's
-    # separate check in `static`. A skipped job reports success, so a root-only PR is not blocked (CONTRIBUTING 1.2).
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
@@ -258,15 +212,11 @@ jobs:
           POSTGRES_PASSWORD: isolated_ci_only  # pragma: allowlist secret (disposable service container)
           POSTGRES_DB: cme_compatibility
         ports: ["5433:5432"]
-        # Probe `postgres`, never the database the suites copy as a template: the healthcheck runs for the whole job,
-        # and a probe session attached to a template source fails `CREATE DATABASE ... TEMPLATE` with SQLSTATE 55006.
         options: >-
           --health-cmd "pg_isready -U cme_test -d postgres"
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       CME_TEST_DATABASE_URL: postgresql://cme_test:isolated_ci_only@localhost:5433/cme_compatibility  # pragma: allowlist secret
-      # The suite copies this already-migrated database instead of migrating a template again, so the job's log
-      # carries exactly one migration invocation while every test keeps its private clone.
       CME_TEST_PREMIGRATED_DATABASE: "1"
       PGPASSWORD: isolated_ci_only  # pragma: allowlist secret
     defaults:
@@ -277,43 +227,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-cme
-      - name: Prepare disposable database (extensions; durability off)
-        # Same throwaway-service preparation as `verify`: the data is disposable, so durability settings are off.
-        run: |
-          psql -h localhost -p 5433 -U cme_test -d cme_compatibility -v ON_ERROR_STOP=1 -f tests/init_extensions.sql
-          psql -h localhost -p 5433 -U cme_test -d cme_compatibility -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" \
-            -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
+      - uses: ./.github/actions/prepare-pg
       - name: Migrate once through the production runner
-        # The only migration in this job: `apply` builds the schema, `status` prints the version both profiles run on.
-        # `status` exits 0 for every state it can report, so the step gates on the state itself; redirecting instead of
-        # piping keeps the command's own exit status as the step's. The version both profiles run on is asserted
-        # against the runner's `VERSION` in `test_dual_profile_db.py`.
         env:
-          RL_DATABASE_URL: ${{ env.CME_TEST_DATABASE_URL }}
+          CME_DATABASE_URL: ${{ env.CME_TEST_DATABASE_URL }}
         run: |
           uv run --no-sync python -m custom_memory_engine.schema.migrate apply --schema cme_engine
           uv run --no-sync python -m custom_memory_engine.schema.migrate status --schema cme_engine > /tmp/migrate-status.json
           cat /tmp/migrate-status.json
           jq -e '.state == "applied"' /tmp/migrate-status.json
       - name: Both profiles on one schema (parity, isolation, order independence)
-        # -rP prints the parity line and the cross-profile exposure count from the passing tests.
         run: uv run --no-sync pytest -q -rP tests/integration/test_dual_profile_db.py
-      # The two profile suites are separate processes on private clones of the one migrated schema, so their order
-      # cannot matter (they share the migration set, never a row). Where order could matter — interleaved tenancy in
-      # one schema — the module above runs both orders.
       - name: Conversational suite (System P adapter)
         run: uv run --no-sync pytest -q tests/integration/test_engine_adapter_db.py
       - name: Coding suite (six fixtures through Engine.call)
         run: uv run --no-sync pytest -q tests/integration/test_coding_profile_db.py
       - name: Restricted-role isolation and Suite I exposure bound
-        # -rP prints the Suite I line: 0 exposures and its one-sided 97.5% Clopper-Pearson upper bound.
         run: uv run --no-sync pytest -q -rP tests/integration/test_rls_isolation.py
 
   deploy-smoke:
-    # #253: run the deployment artefacts instead of only reading them. The logic is deploy/ci_smoke.sh, so a local run
-    # and this job are the same command. The runner's own Docker daemon builds and runs the worker image with the host
-    # network, which is how the containers reach the service database on localhost:5433.
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04

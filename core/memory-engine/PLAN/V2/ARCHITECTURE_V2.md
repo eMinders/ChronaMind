@@ -52,8 +52,8 @@ a table of kinds:
 
 | Requested type | Expresses as | Notes |
 |---|---|---|
-| **Working memory** | `retention='working'`, any kind | Bounded size, TTL-expired, still inspectable, still evidence-bearing. Not a special table. |
-| **Short-term memory** | `retention='session'` plus the scope's session | Promotion to `durable` is an explicit, recorded operation. |
+| **Working memory** | `retention='working'`, `episode` or `procedure` kinds (`V2-D29`, `I6`) | Bounded size, TTL-expired, still inspectable, still evidence-bearing. Not a special table. `claim` and `abstraction` kinds enforce a minimum `durable` retention floor. |
+| **Short-term memory** | `retention='session'` (`episode` or `procedure`) plus the scope's session | Promotion to `durable` is an explicit, recorded operation. |
 | **Episodic memory** | `kind='episode'` | The actual experience: turn, tool call, observation, with event time. |
 | **Semantic memory** | `kind='claim'`, `lifecycle IN ('observed','asserted')` | Decontextualised, grounded propositions. |
 | **Procedural memory** | `kind='procedure'` | A *how-to* with preconditions, steps, outcome statistics. Not a claim about the world. |
@@ -127,12 +127,7 @@ flowchart TB
     VER -->|new grounded evidence contradicts| CONT
 ```
 
-> **r7 (`V2-D40`, resolves B-06).** The CP bound gates **verification**, not creation. The
-> earlier diagram listed it as `G2d` under the creation gate with `fail → rejected`, which
-> contradicted `STATISTICS.md` §4.1–4.2 (an abstraction must be stored to be tested; a
-> below-τ result renders as "hypothesis only"). G2 now rejects only on structural failures
-> (`G2a`–`G2c`). **r7 (`V2-D41`, resolves B-07):** `G1a`'s declared source types are
-> `turn`, `external` and — never as evidence — `artifact`; see `DECISIONS_V2.md`.
+> **`V2-D40` / `V2-D41`:** The Clopper–Pearson bound gates **verification**, not initial creation (G2 rejects creation only on structural failures `G2a`–`G2c`; below-τ hypotheses stay in `hypotheses`). `G1a` validates evidence against the declared source types admitted by PostgreSQL (`turn`, `external`, `tool`, `file`, `event`; `artifact` is never direct evidence; `paper` is reserved for a future research-profile migration).
 
 **The invariant that replaces v1 Invariant 1 (traceability):**
 
@@ -159,6 +154,7 @@ cannot accidentally render a hypothesis as fact.
 | `contested` | `asserted` | user confirmation or adjudication | adjudication record |
 | `contested` | `retired` | user denial, or supersession by a newer asserted claim | reason code |
 | `asserted`/`observed` | `retired` | explicit withdrawal or supersession | recorded-time close |
+| `inferred` | `contested` | grounded evidence contradicts it (`C-P4`) | contradiction edge |
 | `inferred` | `retired` | sources deleted; verification failed; or superseded | reason code |
 | `inferred` | `inferred` (verified=true) | held-out verification passed | verification record |
 | any | *deleted* | deletion request | content-free audit event |
@@ -177,7 +173,7 @@ cannot accidentally render a hypothesis as fact.
 
 **Removed from v1:** `archived` as a lifecycle value. Retention handles cost;
 lifecycle handles belief. A durable-`retired` claim is still auditable; a
-`working`-`asserted` claim is still believed.
+`working`-`observed` episode or `working`-`asserted` procedure is still active within its TTL (`V2-D29`, `I6`: claims and abstractions require `retention='durable'`).
 
 ---
 
@@ -218,9 +214,9 @@ semantics under deletion:
 | **Attestation** | `EVIDENCE (artifact → source_reference)` | Cascades with the source's deletion. | Not for scoring. |
 | **Association** | `ASSOCIATION (from, to, type, weight, created_by)` | Does **not** cascade (an association is a claim about relatedness, not a dependency); it is deleted if either endpoint is deleted. | Yes — this is the traversal graph. |
 
-Association types (closed set, extensible by profile):
+Association types (10 built-in types enforced by `010_structural_tables.sql`):
 `related_to`, `contradicts`, `refines`, `specialises`, `instance_of`, `caused_by`,
-`precedes`, `part_of`, `corroborated_by`, `supersedes`.
+`precedes`, `part_of`, `corroborated_by`, `supersedes`. Self-loops are rejected, and per-artifact association degree is capped (`V2-D13`: default `32`, configurable range `1..1024`, overflow mapped to `resource_limit` / `ERRCODE 54000` under sorted-endpoint advisory locking).
 
 **Why this matters.** "What did I try before that failed" needs `instance_of` +
 `precedes` traversal. "Is this preference contradicted" needs `contradicts`. Neither
@@ -245,41 +241,31 @@ scope.path   -- materialised path, e.g. /u/42/p/repo-chronamind/
 scope.kind   -- personal | project | session | task | shared
 ```
 
-**Trailing separator is mandatory.** Every path ends with `/`. This is not cosmetic:
-it makes prefix matching unambiguous, and without it `/u/4/` matches `/u/42/…` — a
-cross-tenant read. The original V2 draft specified ``LIKE 'S%'`` and would have leaked
-data between users whose ids share a prefix. `CHECK (path LIKE '/%') AND
-(path = '/' OR path LIKE '%/')` plus a generated `path_with_prefix` are required.
+**Trailing separator is mandatory (`V2-D27`).** Every path ends with `/`. This makes prefix matching unambiguous — without it `/u/4/` matches `/u/42/…` (a cross-tenant read). Paths are validated with `CHECK (scope_path LIKE '/%') AND (scope_path = '/' OR scope_path LIKE '%/')` and indexed directly with `text_pattern_ops` (`011_scope.sql`).
 
 Rules:
 
-1. **Write** lands in exactly one scope. Writes into a scope the caller cannot read are
-   rejected before the row is constructed. **r9 (`V2-D53`):** writes and deletions land only in the
-   caller's own namespace; a grant is read membership only.
+1. **Write** lands in exactly one scope inside the caller's own namespace (`V2-D53`). Cross-user grants confer read membership only; writes and deletions into another principal's namespace are rejected before the row is constructed.
 2. **Read authority is a declared set, not a prefix guess.** A request carries
    `read_scopes: list[ScopeSelector]` where each selector is one of
    `exact(path)`, `subtree(path)`, `with_visibility(path, {project, shared})`.
    The effective read set is the **union of selectors, intersected with the caller's
    ACL and with `visible_to_user`**. Ancestors are *not* implicitly readable; they must
-   be named. This resolves the V2 ambiguity "+ any ancestor the query explicitly
-   names" — the rule is now: nothing is implicit. **ACL storage (`V2-D36`, r7):**
-   membership is a row in `scope_grant` (migration 2); a cross-user selector is authorized
-   only by an active grant whose subtree contains it, and is denied — not narrowed — if
-   broader.
+   be named. ACL membership lives in `scope_grant` (`002_scope_grants.sql`, `V2-D36`);
+   a cross-user selector is authorized only by an active grant whose subtree contains it,
+   and is denied — not narrowed — if broader.
 3. **Visibility is `private | project | shared`, and it is evaluated against the scope
    being read, not the scope where the row lives.** A `private` row is returned only
    when the reading selector's path equals the row's own scope path. A `project` row
    is returned to any selector whose subtree contains it **and** whose ACL grants the
    caller membership. This matters because a personal row *shared into* a project must
    not thereby become readable from a sibling project.
-4. **RLS is defence in depth, not the primary check.** The application computes and
-   validates the read set; RLS enforces the same predicate in SQL with
-   `pg_catalog.starts_with(scope_path, prefix)` over canonical paths and a
-   `text_pattern_ops` index. **`LIKE` is forbidden for scope matching** (`V2-D35`, r7): the
-   approved text said `path_with_prefix LIKE ANY(...)`, under which `_`/`%` inside an id act
-   as wildcards and `/u/a_b/` matched tenant `/u/aXb/` (reproduced on PostgreSQL 16). A bug in either
-   layer is caught by the isolation suite; neither layer is trusted alone (v1's
-   Invariant 7 principle, preserved).
+4. **Independent two-layer isolation (`V2-D35`, `V2-D45`).** The application computes and
+   validates the selector read set (`scope.access.resolve_read_set`); PostgreSQL RLS independently
+   enforces the caller's full ACL from `app.user_id` alone (`scope.access.rls_read_using`) using
+   `pg_catalog.starts_with(scope_path, prefix)` over a `text_pattern_ops` index. **`LIKE` is
+   forbidden for scope matching** because `_` and `%` act as wildcards (`/u/a_b/` would match
+   `/u/aXb/`). Neither layer is trusted alone (`Invariant 7`).
 5. **Scope identity is immutable** (enforced by migration 32, `guard_scope_identity`). A change of scope is a new
    artifact: *copy + retract* with a recorded `supersedes` association, so provenance history is never rewritten.
    Tier C can re-file a current memory version within its owner's namespace (`API_V2.md` §4.10, `V2-D129`).
@@ -303,22 +289,9 @@ own it, an org-membership ACL, and a policy resolving two principal kinds, becau
 references `app_user` and the read policy matches `/u/<caller>/`. Organisational sharing therefore uses `scope_grant`
 on the owner's `/u/<owner>/o/<org>/` subtree - the same mechanism as any project scope, and no schema change.
 
-### 5.1 Known limitation, stated rather than hidden
+### 5.1 Selector cap & independent RLS enforcement (`V2-D45`)
 
-PostgreSQL RLS policies cannot parameterise over a set-valued selector without a
-session variable per selector. We therefore set a single `app.read_scope_prefixes`
-session GUC (array of text) at transaction start and compare with `ANY`. This caps the
-number of selectors per transaction at a declared limit (default 16); exceeding it is a
-resource error, not a security bypass. A caller needing more must decompose the query —
-which is the correct behaviour for a memory engine whose batches should be scoped.
-
-> **r9 amendment (`V2-D45`).** RLS does **not** take the selector set. It enforces the caller's
-> **ACL** (own namespace at any visibility; `project`/`shared` rows inside an active
-> `scope_grant`), computed inside PostgreSQL from `app.user_id` alone
-> (`scope.access.rls_read_using`). The selector set, its 16-selector cap and the
-> resource error stay in the application layer (`scope.access.resolve_read_set`). This makes
-> the two layers independent, as rule 4 requires: a compromised or buggy application cannot
-> widen RLS by sending broader prefixes. The `app.read_scope_prefixes` GUC is not used.
+RLS does **not** take a caller-supplied selector list or session prefix GUC. Instead, RLS enforces the caller's ACL (own namespace at any visibility; `project`/`shared` rows inside an active `scope_grant`) computed inside PostgreSQL from `app.user_id` alone (`scope.access.rls_read_using`), so a buggy or compromised application layer can never widen RLS by sending broader prefixes. Selector narrowing and the per-request selector limit (default `16`, overflow returning `resource_limit`; see `V2-D141` for HTTP host alignment) live in the application layer (`scope.access.resolve_read_set`).
 
 ### 5.2 Entity opacity across scopes
 
@@ -394,8 +367,7 @@ the only shape that can be verified:
 > slice, (d) `coverage ≥ τ_coverage`, and (e) at least three refutation attempts are
 > recorded. Until then it is a hypothesis and is rendered as one.
 
-That rule is what prevents "reflection" from becoming a confabulation factory. It is
-also what makes the research contribution in `RESEARCH_PROGRAM_V2.md` measurable.
+That rule is what prevents "reflection" from becoming a confabulation factory and keeps abstraction precision falsifiable (`STATISTICS.md`).
 
 ---
 
@@ -431,9 +403,7 @@ operation, so that sentence was self-contradictory. The precise rule is: Tier B 
 `refute` when the refutation is evidenced, and has **no** operation that moves anything
 to `asserted`.
 
-> **r9 (`V2-D46`, `V2-D47`).** Six operations close gaps other sections relied on: `dissent` (§5 of
-> `USER_MODEL.md`: a user rejecting an inference), `create_entity` (§5.2), `register_method` (§4,
-> `I3`) and the Scope class. The updated matrix includes 33 operations, 19 for Tier B. See `API_V2.md` §3. Admin is a role within Tier C.
+> **`V2-D46`, `V2-D47`, `V2-D105`, `V2-D129`:** The full public API comprises **33 operations** (**19** accessible to Tier B), including `dissent` (`USER_MODEL.md` §3), `lift`, `constraints`, `create_entity`, `register_method`, and the Scope class (`move` within the owner's namespace). Admin is a role within Tier C. See [`API_V2.md`](API_V2.md) §3.
 
 ### 8.2 `stats` is the only way Tier B sees evidence
 
@@ -445,7 +415,7 @@ evidence as well.
 
 ### 8.3 What Tier B implements
 
-1. **Candidate generation** (cheap, replayable heuristics).
+1. **Candidate generation** (bounded, replayable candidate proposals over grounded public API reads).
 2. **Statistical verification** — *using* `evaluation/stats` as a library, posting
    results through `verify`.
 3. **Rendering** — natural language only; the support summary is attached by the
@@ -492,7 +462,7 @@ DESC` scan. Exact ranking was left to a v1 module (`engine/retrieval.py`) that t
 | sub-stage | what runs | why it is here |
 |---|---|---|
 | filter | compiled temporal predicate ∧ typed-artifact guard ∧ the caller's read predicate, **one statement, before `LIMIT`** | `V2-D73` decision 3: the limit must count rows the caller may read, and the temporal predicate is a filter, never a score |
-| arms | dense cosine in the version's embedding slot (HNSW, `halfvec`); full-text over a `to_tsvector` generated column in the `simple` configuration; `pg_trgm` substring on the longest query token | three arms with incomparable score scales, each covering a case the others do not: paraphrase, lexicon, spelling |
+| arms | dense cosine in the version's embedding slot (HNSW, `halfvec`); full-text over a `to_tsvector` generated column in the `simple` configuration; `pg_trgm`-indexed substring (`ILIKE`) over up to three query tokens | three arms with incomparable score scales covering paraphrase, lexical stems, and substring tokens (fuzzy `similarity()` ranking is tracked as a future retrieval enhancement) |
 | fuse | Reciprocal Rank Fusion, `k = 60` | rank-based, so no normalisation is needed between cosine distance, `ts_rank_cd` and trigram similarity |
 | fetch | the fused ids composed into the **same** statement's filter (`m.id = ANY(…)`) beside the temporal and read predicates, then re-ordered by fused rank | relevance decides the *order* of authorized rows, never their membership; a second, unscoped statement could return a row recall never authorized |
 | optional | a caller-supplied reranker over the fused page | a cross-encoder is deterministic code over fixed weights; **no generative model is on this path** (`charged_calls = 0`) |
@@ -539,9 +509,9 @@ is wrong is therefore detectable rather than trusted — which is the strongest 
 | Channel | Contains | Never contains |
 |---|---|---|
 | **`facts`** | `lifecycle ∈ {observed, asserted}` with valid provenance and **no open contradiction**, and `verified`, fresh abstractions presented **as verified summaries with their bound** | `inferred` claims/procedures (even verified), `contested`, `retired`, anything with an open contradiction |
-| **`hypotheses`** | `lifecycle='inferred'` (verified or not), each with confidence lower bound, coverage, and support summary | anything asserted |
+| **`hypotheses`** | `lifecycle='inferred'` items not eligible for `facts` (all unverified inferences, verified inferred claims/procedures, and stale verified abstractions), each with confidence lower bound, coverage, and support summary | anything asserted, or fresh verified abstractions |
 | **`procedures`** | `kind='procedure'` with preconditions matched by the planner, plus `outcome_stats` | claims, abstractions |
-| **`conflicts`** | artifacts in `contested`, or `asserted` artifacts with an open `contradicts` association | anything settled |
+| **`conflicts`** | artifacts in `contested`, or `asserted` artifacts with an open grounded `contradicts` association | uncontested artifacts with no open grounded contradiction |
 
 > **r9 (`V2-D48`, `CHANNELS.md` §5).** Membership is exactly the function in `CHANNELS.md` §1: a grounded
 > artifact with an open contradiction is in `conflicts`, not `facts` (C-P6); only a `contradicts` edge between
@@ -648,15 +618,16 @@ needing a per-level touch. This is what makes depth a performance parameter rath
 than a correctness cliff: a depth-9 abstraction is stale because its hash changed, not
 because a walk reached it.
 
-4. **Channels scanned goes from v1's 7 to 11.** Added: (8) hypothesis-channel rendering,
+4. **Channels scanned goes from v1's 7 to 12.** Added: (8) hypothesis-channel rendering,
 (9) abstraction statements **including their rendered bounds**, (10) verification
 records and method parameters, (11) export snapshots generated before the deletion
-(the only place an export can leak is if it is served after).
+(the only place an export can leak is if it is served after), and (12) entity registry
+and mention-erasure verification (`schema/027_entity_erasure.sql`, `schema/030_entity_mentions_and_erasure.sql`,
+`deletion/scanner.py::entity_registry_db_probe`).
 
 The user model needs **no extra channel**, and that is the design payoff: because it is
 a view over artifacts (`USER_MODEL.md` §2) rather than its own store, there is nothing
-extra to scan. If the model had been a table, this section would need a 12th channel and
-a second closure.
+extra to scan beyond the 12 substrate and entity channels above.
 
 **The honest ceiling, restated.** A deletion test measures the enumerated channels and
 probes. It never proves erasure. V2 keeps the Clopper–Pearson scenario-level bound and
@@ -699,11 +670,11 @@ Additive, so the v1 regression suite keeps running.
 | M2 | `user_id` → `scope` hierarchy; backfill `path='/u/<user_id>/'` (trailing separator mandatory), `visibility='private'`. Keep `user_id` **stored**, with `CHECK (scope_path = '/u/' \|\| user_id \|\| '/')`, for v1 compatibility (r9 `V2-D49`: a generated column breaks every v1 `INSERT` naming it); `app_user.id` constrained to a valid user segment (`V2-D45`). | yes |
 | M3 | `valid_range` → `event_range`; add `observed_at`, `event_basis`. **Apply as one transaction:** drop `no_bitemporal_overlap`, rename, recreate the exclusion constraint on `event_range`, replay `validation/bitemporal_checks.sql`. | yes (view) |
 | M4 | `memory_evidence.turn_id` → `SOURCE (type, ref, span, content_hash)`, permitting `type='external'`. Backfill `('turn', turn_id, span)`. | yes |
-| M5 | `predicate_schema` becomes **optional metadata**; `predicate_key` nullable. When absent, the conflict detector is the sole single-valued arbiter and its accuracy is logged. **Deferred past W1 (`V2-D43`, r7)**; revisit with `E-021`. | yes |
+| M5 | `predicate_schema` becomes **optional metadata** with open semantic slots (`013_generic_predicates.sql`, `024_semantic_slot.sql`). | yes |
 | M6 | Add `ASSOCIATION`, `ENTITY` (principal-scoped), `METHOD`, `ABSTRACTION_STATS`, `VERIFICATION`, `NEGATIVE_CONSTRAINT` (sticky dissent). | new tables |
-| M7 | ~~`archived` status retained as a *retention* value for compatibility~~ **(r7, `V2-D38`):** v1 `archived` → `lifecycle='retired'`, `retention='durable'`; the v1 `status` column stays as the read-compatibility source. Owner `E-010` (`model.axes.V1_BACKFILL_SQL`). | yes |
+| M7 | v1 `archived` maps to `lifecycle='retired'`, `retention='durable'` (`V2-D38`, `model.axes.V1_BACKFILL_SQL`); the v1 `status` column stays as the read-compatibility source. | yes |
 | M8 | Add `um_facet` nullable tag + index; backfill `NULL`. `claim`/`abstraction` retention forced to `durable` (`CHECK`), existing `working`-like rows unaffected because v1 had no such value. | yes |
-| M9 | `scope.path` `CHECK` for trailing separator + `path_with_prefix` generated column + `text_pattern_ops` index (fixes the `/u/4` vs `/u/42` leak). | yes |
+| M9 | `scope_path` `CHECK` for trailing separator + direct `text_pattern_ops` index on `scope_path` (`011_scope.sql`; fixes the `/u/4` vs `/u/42` leak without a redundant generated column). | yes |
 
 **Fairness requirement:** `suite T/G/D/I` must run **unchanged** against v2 through
 the same `MemorySystemAdapter`. If a v2 change alters suite results materially for
@@ -713,16 +684,15 @@ reasons unrelated to the feature under test, that is a regression, not an improv
 
 ## 13. The four agent profiles (generality proof)
 
-Profiles are config, and this table is the W2 exit test.
+Profiles are pure configuration (`V2-D08`); conversational and coding profiles already run against one migrated schema in the `dual-profile` CI job, and research/enterprise profiles extend the same registry (`ROADMAP_V2.md`).
 
 | | Conversational (PDT) | Coding agent | Research agent | Enterprise assistant |
 |---|---|---|---|---|
-| Episode source | chat turns | tool calls, diffs, test runs | paper spans, notebook cells | tickets, emails, docs |
+| Episode source | chat turns | tool calls, diffs, test runs | paper spans *(pending `paper` source migration)*, notebook cells | tickets, emails, docs |
 | Claims | user facts & preferences | repo facts, build invariants | findings, citations | policies, entities |
 | Procedures | conversation norms | fix patterns, CI recipes | repro recipes | escalation paths |
 | Abstractions | preferences, tendencies | recurring failure modes | methodological patterns | institutional norms |
-| Scope root | `/u/<id>` | `/u/<id>/p/<repo>` | `/u/<id>/p/<topic>` | `/u/<id>/o/<org>` (`V2-D64`) |
+| Scope root | `/u/<id>/` | `/u/<id>/p/<repo>/` | `/u/<id>/p/<topic>/` | `/u/<id>/o/<org>/` (`V2-D64`) |
 | Retention default | durable | session→durable on promotion | durable | durable + policy TTL |
 
-No row of this table requires a schema change. That is the claim; W2 proves it or
-the plan is amended.
+No row of this table requires profile-specific code branches in `src/custom_memory_engine/`.

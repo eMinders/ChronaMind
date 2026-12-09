@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from custom_memory_engine.engine.transactions import CandidateVersionInput
 from custom_memory_engine.model.axes import FACETS, V1_LAYERS, map_v1_version
 from custom_memory_engine.profile import (
-    PLACEHOLDER_V2_D14,
+    PLACEHOLDER_DEFAULT,
     Profile,
     ProfileError,
     conversational,
@@ -211,7 +211,7 @@ def test_legacy_expiry_documents_keep_their_placeholder_status() -> None:
     document = base()
     document["facets"] = ["preference"]
     document["abstraction_expiry"] = {"days_by_facet": {"preference": 180}}
-    assert parse_profile(document).abstraction_expiry.status == PLACEHOLDER_V2_D14
+    assert parse_profile(document).abstraction_expiry.status == PLACEHOLDER_DEFAULT
 
 
 # --- expressiveness: the other rows of the profile table need no schema change ----------------------
@@ -227,7 +227,7 @@ def other_profile(name: str, root: str, retention: dict[str, str], promote: bool
         extractors=[{"name": "tool_trace", "version": "1", "source_types": ["tool", "file", "event"]}],
         facets=["preference", "constraint"],
     )
-    document["retention"] = {"defaults": retention, "promote_to_durable": promote, "status": PLACEHOLDER_V2_D14}
+    document["retention"] = {"defaults": retention, "promote_to_durable": promote, "status": PLACEHOLDER_DEFAULT}
     document["render"]["channel_budget_share"] = {"facts": 0.5, "hypotheses": 0.2, "procedures": 0.2, "conflicts": 0.1}
     return document
 

@@ -1,4 +1,4 @@
-"""The Anthropic Messages protocol, over ``httpx`` and nothing else (``V2-D94``).
+"""The Anthropic Messages protocol, over ``httpx`` and nothing else.
 
 The gateway this project evaluates against speaks **one protocol per model family**: Claude models answer on
 ``/v1/messages`` and refuse the OpenAI shape with ``400 protocol_mismatch``, while the GPT models do the reverse. A

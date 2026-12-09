@@ -1,4 +1,4 @@
-"""Preconditions matching: is this procedure applicable to this request? (E-030, ``ARCHITECTURE_V2.md`` §6, §9.)
+"""Preconditions matching: is this procedure applicable to this request? (``ARCHITECTURE_V2.md`` §6, §9.)
 
 A pure function of its arguments: no database, no clock, no profile. It answers **applicability** and nothing else. It
 never runs a step, checks a side effect or sequences anything (``ARCHITECTURE_V2.md`` §6: "the engine stores and

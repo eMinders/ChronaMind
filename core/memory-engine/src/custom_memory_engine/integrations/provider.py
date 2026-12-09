@@ -1,4 +1,4 @@
-"""One selector for two wire protocols (``V2-D94``).
+"""One selector for two wire protocols.
 
 The gateway this project evaluates against routes by *model family*, not by path: Claude models answer on
 ``/v1/messages`` and refuse the OpenAI shape with ``400 protocol_mismatch``; GPT models answer on
@@ -6,7 +6,7 @@ The gateway this project evaluates against routes by *model family*, not by path
 here — one function, one table, no branching on a profile or a vendor inside the engine.
 
 ``protocol`` is explicit when the deployment knows, and the default guesses from the model id (``claude*`` is
-Messages). A guess is best-effort by design: :func:`client_for` never *probes*, because a probe is a billed request;
+Messages). A guess is best-effort by design::func:`client_for` never *probes*, because a probe is a billed request;
 when the guess is wrong the first call fails with ``protocol_mismatch`` and the deployment sets ``CME_LLM_PROTOCOL``.
 That is a better failure than a silent, charged retry against the wrong endpoint.
 """

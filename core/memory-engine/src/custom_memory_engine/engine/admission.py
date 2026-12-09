@@ -1,12 +1,12 @@
-"""The two admission policies: ``ground()`` and ``assess_soundness()`` (E-015; V2-D02, V2-D40, V2-D41).
+"""The two admission policies: ``ground`` and ``assess_soundness``.
 
 V2 admits two kinds of artifact under two different rules, replacing v1's single gate:
 
-* :func:`ground` is for ``observed``/``asserted`` artifacts: the v1 write gate (``engine/gate.py::evaluate``)
+*:func:`ground` is for ``observed``/``asserted`` artifacts: the v1 write gate (``engine/gate.py::evaluate``)
   generalised from chat turns to any *declared* source type. For ``turn`` evidence it returns exactly the v1
   verdicts (``tests/test_admission.py`` proves it); non-turn evidence is judged by ``grounding.sources`` and fails
   closed with a specific, static reason code.
-* :func:`assess_soundness` is for ``inferred`` artifacts. Nothing is grounded; admission rests on structural checks
+*:func:`assess_soundness` is for ``inferred`` artifacts. Nothing is grounded; admission rests on structural checks
   plus the three-state ledger ``(support, counter, undetermined)`` and the finite-sample bound
   ``confidence_lower = 1 - CP_upper(k + u, o)`` (the r3 correction: undetermined outcomes count as failures).
 
@@ -18,7 +18,7 @@ candidate must be *stored* to be tested against held-out data, so the bound gate
 ``facts``**, not creation. The structural checks gate *creation*. Both verdicts are separate outputs of
 :class:`SoundnessAssessment`, so a change of that decision changes wiring, not formulas.
 
-``tau_confidence`` and ``tau_coverage`` have **no defaults here**: they are decided in ``V2-D30`` (open until W4), so
+``tau_confidence`` and ``tau_coverage`` have **no defaults here**: the caller supplies the deployment thresholds, so
 a caller must say which it is using. (``soundness.admission.assess`` keeps documented defaults for its own tests;
 this entry point does not inherit them.)
 """
@@ -132,7 +132,7 @@ def ground(
 ) -> GroundingVerdict:
     """Run the five v1 checks over any declared source type.
 
-    ``A3`` (``enabled=()``) and ``A4`` (individual checks disabled) stay available, because hypothesis ``S3`` is
+    ``A3`` (``enabled=``) and ``A4`` (individual checks disabled) stay available, because hypothesis ``S3`` is
     ``P - A3``. The evidence check runs first, as in v1; the remaining four checks are the v1 gate unchanged.
     """
     if candidate.kind not in GROUNDED_KINDS:
@@ -178,7 +178,7 @@ def ground(
 
 @dataclass(frozen=True, slots=True)
 class MethodRef:
-    """A reference to a registered inference method (``METHOD``, ``E-014``)."""
+    """A reference to a registered inference method (``METHOD``)."""
 
     method_id: str
     version: str
@@ -362,7 +362,7 @@ async def record_soundness_assessment(
             "counter": candidate.ledger.counter,
             "undetermined": candidate.ledger.undetermined,
             "opportunity": assessment.opportunity,
-            # floats are not audit-safe values (RL-072); six decimals as an identifier-shaped token
+            # floats are not audit-safe values; six decimals as an identifier-shaped token
             "coverage": _fixed6(assessment.coverage),
             "confidence_lower": _fixed6(assessment.confidence_lower),
             "tau_confidence": f"{tau_confidence:.6f}",

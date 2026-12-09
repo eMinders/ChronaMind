@@ -1,19 +1,11 @@
-"""Wire one :class:`~custom_memory_engine.api.entry.Engine` the way a deployment wires it (``E-039``, ``E-011``).
-
-The entry point takes injected collaborators so tests can drive every branch. That also means a deployment could wire
-it *incompletely* - most importantly without a ``ScopeReadRecorder``, which would silently disable the cross-scope
-audit of ``ARCHITECTURE_V2.md`` section 5 rule 6. This function is the one place that builds a complete engine, and
-:func:`tests/test_api_wiring.py` asserts it wires every collaborator a read path needs.
-
-Handlers are registered by their owning tasks (``api.handlers``, ``api.ingest_handlers``); an operation whose task has
-not landed stays unwired and answers ``forbidden``, which is the fail-closed behaviour ``E-039`` specifies.
-"""
+"""Composition root for the public engine: wires all 33 contract operations onto :class:`Engine`."""
 
 from custom_memory_engine.api.entry import Engine, Handler
 from custom_memory_engine.api.refine import ResultStore
 from custom_memory_engine.api.runtime import DbMethods, DbTargets, ForeignKeyPrincipals, Runtime
 from custom_memory_engine.engine.cost import CostStore
 from custom_memory_engine.engine.hybrid import JUDGE_RELEVANCE_FLOOR, RelevanceJudge
+from custom_memory_engine.engine.staleness import ClosureCache
 from custom_memory_engine.profile import Profile
 from custom_memory_engine.scope.audit import ConnectionScopeReads
 from custom_memory_engine.semantic.contracts import Embedder
@@ -55,8 +47,10 @@ def wire_engine(
     judge_floor: float = JUDGE_RELEVANCE_FLOOR,
     results: ResultStore | None = None,
     costs: CostStore | None = None,
+    closure_cache: ClosureCache | None = None,
+    enqueue_extraction: bool = False,
 ) -> Engine:
-    """Build the engine and register **every** handler that exists (``E-046``).
+    """Build the engine and register **every** handler that exists.
 
     Before this function a deployment had to call six ``register_*`` functions by hand, in the right order, with the
     right profile — and forgetting one produced a live service where an operation answers ``forbidden``, which reads
@@ -75,12 +69,19 @@ def wire_engine(
 
     engine = build_engine(runtime)
     structure: Handlers = register_structure_handlers(engine, runtime)
-    register_ingest_handlers(engine, runtime, profile, embedder=embedder)
+    register_ingest_handlers(engine, runtime, profile, embedder=embedder, enqueue_extraction=enqueue_extraction)
     # `results`/`costs` are the two pieces of read state that live *between* calls: a `refine` resolves a handle a
     # previous `query` issued, and `cost` reports earlier queries. A deployment that wires a fresh engine per request
     # (the host does) must pass process-lived stores, or every `refine` is `forbidden` and every report empty.
     register_read_handlers(
-        engine, runtime, embedder=embedder, judge=judge, judge_floor=judge_floor, results=results, costs=costs
+        engine,
+        runtime,
+        embedder=embedder,
+        judge=judge,
+        judge_floor=judge_floor,
+        results=results,
+        costs=costs,
+        closure_cache=closure_cache,
     )
     register_infer_handlers(engine, runtime, tau_confidence=tau_confidence, tau_coverage=tau_coverage, profile=profile)
     register_delete_handlers(engine, runtime)

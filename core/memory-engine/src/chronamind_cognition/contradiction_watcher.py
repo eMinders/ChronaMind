@@ -1,4 +1,4 @@
-"""C-025. Consume a budgeted stream of link receipts supplied by the reflection scheduler."""
+"""Consume a budgeted stream of link receipts supplied by the reflection scheduler."""
 
 import asyncio
 import hashlib

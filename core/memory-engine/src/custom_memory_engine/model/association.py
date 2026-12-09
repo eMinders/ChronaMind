@@ -1,6 +1,6 @@
-"""Association types and the per-artifact degree cap (V2-D13, resolves B-08).
+"""Association types and the per-artifact degree cap.
 
-The cap is enforced by the database function ``enforce_association_cap()`` (migration 3);
+The cap is enforced by the database function ``enforce_association_cap`` (migration 3);
 this module is the only sanctioned way to attach it, so a profile's declared value is
 validated before it reaches DDL. See ``003_association_cap.sql`` for the semantics.
 """
@@ -17,7 +17,7 @@ type AssociationType = Literal[
 ]  # fmt: skip
 ASSOCIATION_TYPES: tuple[AssociationType, ...] = get_args(AssociationType.__value__)
 
-DEFAULT_ASSOCIATION_CAP = 32  # V2-D13: the plan's recorded default; profile-overridable
+DEFAULT_ASSOCIATION_CAP = 32  # the plan's recorded default; profile-overridable
 MIN_ASSOCIATION_CAP = 1
 MAX_ASSOCIATION_CAP = 1024  # mirrors the trigger's range check
 

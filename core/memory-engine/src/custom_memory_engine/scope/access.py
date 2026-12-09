@@ -1,4 +1,4 @@
-"""Read-set authorization over scope grants (V2 §5 rules 2–3; V2-D36, resolves B-02).
+"""Read-set authorization over scope grants (V2 §5 rules 2–3).
 
 The effective read set is the union of the caller's selectors, intersected with the
 caller's grants (§5 rule 2). The rules, each fail-closed:
@@ -17,12 +17,12 @@ caller's grants (§5 rule 2). The rules, each fail-closed:
 
 5. **Exact selectors** (``exact(path)``, API §6) match rows whose scope equals the path,
    at every requested visibility; a subtree selector also matches descendants.
-6. **Writes** (§5 rule 1, ``V2-D53``): a write into ``(scope, visibility)`` is authorized only
+6. **Writes** (§5 rule 1): a write into ``(scope, visibility)`` is authorized only
    inside the caller's own namespace ``/u/<caller>/``. A grant confers **read** membership
-   only (``V2-D36``): a grantee can neither write nor delete in the owner's namespace.
+   only: a grantee can neither write nor delete in the owner's namespace.
    Anything else is ``forbidden``, before any row is constructed (:func:`authorize_write`).
 
-Two independent layers (§5 rule 4, ``V2-D45``):
+Two independent layers (§5 rule 4):
 
 * the **application layer** computes the read set from the request's selectors
   (:func:`resolve_read_set`); ``row_visible`` is its reference semantics and
@@ -156,7 +156,7 @@ def resolve_read_set(
 
 
 def covers(held: ReadSet, needed: ReadSet) -> bool:
-    """Whether ``held`` grants everything ``needed`` grants, entry by entry (read-set containment, ``E-034``).
+    """Whether ``held`` grants everything ``needed`` grants, entry by entry (read-set containment).
 
     This is the "never widen" rule of ``V2-D83``: a handle records the read set of the call that produced its result,
     and a drill-down may execute only while the caller still holds at least that. An entry is covered when one held
@@ -312,9 +312,9 @@ def acl_readable(
 def authorize_write(
     caller_user_id: object, scope: object, visibility: object, active_grants: Iterable[object] = ()
 ) -> ScopePath:
-    """§5 rule 1 (``V2-D53``): return the target scope if it lies in the caller's own namespace.
+    """§5 rule 1: return the target scope if it lies in the caller's own namespace.
 
-    ``active_grants`` is accepted and deliberately ignored: grants are read-only (``V2-D36``), so
+    ``active_grants`` is accepted and deliberately ignored: grants are read-only, so
     holding one never authorizes a write or a deletion. Raises ``ScopeError('forbidden')`` otherwise
     (the API maps it to ``forbidden``); it runs before any row is constructed and reveals nothing about
     why. The written row is always readable back by its writer, which keeps rule 1 satisfied.
@@ -339,7 +339,7 @@ def rls_read_using(
     visibility_column: str = "visibility",
     grant_table: tuple[str, ...] = ("scope_grant",),
 ) -> sql.Composed:
-    """The RLS ``USING`` expression that ``E-011`` attaches to every scoped table (``V2-D45``).
+    """The RLS ``USING`` expression that ``E-011`` attaches to every scoped table.
 
     Static SQL (a policy cannot take bind parameters). It reads the caller only from
     ``app.user_id`` (set by ``security.tenant_scope``) and grants only from ``scope_grant``,
@@ -371,11 +371,11 @@ def rls_read_using(
 
 
 def rls_parent_read(table: str, parent_table: str, join_column: str, *, parent_key: str = "id") -> sql.Composed:
-    """The RLS ``USING`` expression of a child row that inherits its parent artifact's readability (``V2-D113``).
+    """The RLS ``USING`` expression of a child row that inherits its parent artifact's readability.
 
     A child table's own ``scope_path``/``visibility`` must never be a second copy of "is this artifact shared": two
     copies drift, and the failing direction of that drift is a private artifact leaking its evidence. The policy
-    therefore asks the parent, and the parent's own ``*_scope_read`` policy (``E-011``) answers -- PostgreSQL applies
+    therefore asks the parent, and the parent's own ``*_scope_read`` policy answers -- PostgreSQL applies
     the policies of every relation a policy expression references. A ``private`` parent is then invisible to a
     grantee, so its children are too; a ``shared`` one exposes exactly its own children. The join is on
     ``(id, user_id)``, which cannot cross a tenant (``test_tenant_integrity_db``).

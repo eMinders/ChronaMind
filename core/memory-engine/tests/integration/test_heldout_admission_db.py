@@ -7,7 +7,7 @@ import pytest
 from psycopg import AsyncConnection
 
 from chronamind_cognition.facets import infer_facet
-from chronamind_cognition.pipeline import DevelopmentSplit, Verify, run_development_reflection
+from chronamind_cognition.pipeline import VerificationSplit, Verify, run_reflection_pipeline
 from chronamind_cognition.scheduler import CompletedBlock, ReflectionLimits, ReflectionQueue
 from custom_memory_engine.api.entry import Engine
 from custom_memory_engine.api.read_handlers import Artifact
@@ -247,7 +247,7 @@ async def test_scheduled_verification_binds_the_entire_held_out_history(database
             method_family=stats.method_family,
             predicate_key=stats.predicate_key,
             blocks=blocks,
-            split=DevelopmentSplit(
+            split=VerificationSplit(
                 held_out_split_id="development",
                 negative_control_slice_id="controls",
                 support_window=(start, start + timedelta(weeks=1)),
@@ -263,14 +263,14 @@ async def test_scheduled_verification_binds_the_entire_held_out_history(database
         wrong_queue = ReflectionQueue(tmp_path / "wrong", limits)
         wrong = (CompletedBlock(week_fingerprint(start.isocalendar()[:2], held[:1]), False), *blocks[1:])
         for history in (wrong[:1], wrong):
-            result = await run_development_reflection(
+            result = await run_reflection_pipeline(
                 engine, ctx, work.model_copy(update={"blocks": history}), queue=wrong_queue, clock=lambda: 0
             )
             assert result.state == "suppressed"
         before = await engine.call(ctx, "get", {"artifact_id": target.id})
         assert isinstance(before, Artifact) and before.channel == "hypotheses"
         queue = ReflectionQueue(tmp_path / "correct", limits)
-        result = await run_development_reflection(engine, ctx, work, queue=queue, clock=lambda: 0)
+        result = await run_reflection_pipeline(engine, ctx, work, queue=queue, clock=lambda: 0)
         assert result.state == "completed"
         after = await engine.call(ctx, "get", {"artifact_id": target.id})
         assert isinstance(after, Artifact) and after.channel == "facts"

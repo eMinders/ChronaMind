@@ -1,4 +1,4 @@
-"""The wire primitives both protocol clients share (``V2-D94``).
+"""The wire primitives both protocol clients share.
 
 Both clients share the physical POST, retry policy, completion accounting and JSON parser.
 """
