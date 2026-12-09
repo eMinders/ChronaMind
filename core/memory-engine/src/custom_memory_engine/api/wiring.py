@@ -1,4 +1,4 @@
-"""Composition root for the public engine: wires all 33 contract operations onto :class:`Engine`."""
+"""Composition root for the public engine: wires all 34 contract operations onto :class:`Engine`."""
 
 from custom_memory_engine.api.entry import Engine, Handler
 from custom_memory_engine.api.refine import ResultStore

@@ -42,10 +42,15 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` Â
 | `036_cost_accounting.sql` | Migration 36 (`C-027`, #328): durable, tenant-scoped, content-free provider-attempt accounting with bounded dimensions, idempotency and RLS |
 | `037_negative_control_pins.sql` | Migration 37 extends verification provenance to negative-control artifacts. The existing primary key prevents sharing artifacts between roles. Rollback refuses while any negative-control pins remain. |
 | `038_clock_audit_index.sql` | Migration 38 indexes clock allocation receipts by tenant (`A-014`). |
+| `039_external_authority_rank.sql` | Migration 39 (`V2-D140`): extends `memory_evidence.authority_rank` so authenticated `external` sources carrying `evidence_role` (`user`/`system`/`assistant`) preserve their speaker rank instead of demoting to `THIRD_PARTY`. |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
 [`migrate.py`](migrate.py) implements the `RL-041` migration runner described below. `RL-042` owns transactional supersession and `archive_version`. `RL-043` owns retrieval functions as engine APIs. `bitemporal_on_full.sql` still defines the design-check query helpers locally so the 43 assertions can run before those tasks.
+
+## External speaker authority (migration 39, `V2-D140`)
+
+Migration 24 forced `memory_evidence.authority_rank = 3` (`THIRD_PARTY`) whenever `source_type <> 'turn'`, which demoted authenticated `external` writes carrying `evidence_role = 'user'` (or `'system'` / `'assistant'`) to third-party authority. Migration 39 updates the generated column expression so `source_type IN ('turn', 'external')` maps `user -> 0`, `system -> 1`, `assistant -> 2`, while unattributed `external` rows (e.g. `'primary'`) and all `tool`, `file`, and `event` rows remain `3` (`THIRD_PARTY`). `authority_rank` stays a stored generated column so no runtime statement can forge it. Rollback (`rollback/039_external_authority_rank.sql`) restores migration 24's turn-only expression and removes the version 39 history row.
 
 ## Clock allocation (migration 38)
 

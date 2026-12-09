@@ -186,20 +186,6 @@ class Settings:
         # `adjudicate`, `delete`, `export` and `audit_as_of` require. The agent never uses it: it keeps the Tier B
         # `MEMORY_ENGINE_TOKEN` above. Empty disables the inspector routes (503), not the agent's memory.
         self.MEMORY_ENGINE_USER_TOKEN = os.getenv("MEMORY_ENGINE_USER_TOKEN", "")
-        # The semantic slot classifier (`apps/api/app/services/memory_slots.py`, `V2-D121`): `llm` (default) asks a language model
-        # whether the newest user message states the speaker's current residence, employer or name, in any language;
-        # `off` records every claim as multi-valued. An empty model name uses the default model.
-        # `llm` enables the semantic slot classifier; anything else (including `off`, a typo or a falsy word) disables
-        # it, so an unrecognized value can never switch on the risky direction.
-        self.MEMORY_SLOT_CLASSIFIER = os.getenv("MEMORY_SLOT_CLASSIFIER", "llm").strip().lower()
-        self.MEMORY_SLOT_CLASSIFIER_MODEL = os.getenv("MEMORY_SLOT_CLASSIFIER_MODEL", "").strip()
-        # Opt-in only: route the classifier's temporal result through the engine's public assertion gate.
-        self.MEMORY_SLOT_TEMPORAL_ROUTING = os.getenv("MEMORY_SLOT_TEMPORAL_ROUTING", "off").strip().lower() == "on"
-        # Opt-in only: the same structured classifier may capture explicit speaker-wide feedback and caption defaults.
-        self.MEMORY_SLOT_PREFERENCE_CAPTURE = (
-            os.getenv("MEMORY_SLOT_PREFERENCE_CAPTURE", "off").strip().lower() == "on"
-        )
-        self.MEMORY_SLOT_PREFERENCE_PROFILE = os.getenv("MEMORY_SLOT_PREFERENCE_PROFILE", "literal-v1").strip().lower()
         self.LONG_TERM_MEMORY_COLLECTION_NAME = os.getenv("LONG_TERM_MEMORY_COLLECTION_NAME", "longterm_memory")
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")

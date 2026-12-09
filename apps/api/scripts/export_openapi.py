@@ -27,7 +27,6 @@ TARGET = WORKSPACE / "docs" / "api" / "openapi.json"
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("JWT_SECRET_KEY", secrets.token_hex(32))
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-used")
-os.environ.setdefault("MEMORY_SLOT_CLASSIFIER", "off")
 if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 

@@ -111,6 +111,9 @@ VALUES: dict[str, object] = {
     "counter_evidence": [{"type": "turn"}],
     "idempotency_key": "k1",
     "source": {"type": "turn"},
+    "session_ref": "session-1",
+    "sequence_no": 0,
+    "role": "user",
     "content": "x",
     "event_time": None,
     "event_range": None,
@@ -622,7 +625,7 @@ def test_no_creation_operation_accepts_a_caller_chosen_identifier() -> None:
         "session_id",
         "result_id",
     }
-    creating = ("assert", "infer", "create_entity", "register_method", "create_scope")
+    creating = ("ingest_turn", "assert", "infer", "create_entity", "register_method", "create_scope")
     offenders = [
         (op.name, name) for op in OPERATIONS if op.name in creating for name in set(op.inputs) & identifier_names
     ]

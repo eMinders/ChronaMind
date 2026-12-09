@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 TEXT = "I am vegetarian and I do not eat fish"
 HASH = canonical_hash(TEXT)
 EXTERNAL = {"type": "external", "ref": "ci://run/42", "span": "lines 1-2", "content_hash": canonical_hash("log text")}
-WIRED = {"ingest_episode", "assert", "ingest_artifact"}
+WIRED = {"ingest_episode", "ingest_turn", "assert", "ingest_artifact"}
 T0 = datetime(2026, 3, 10, tzinfo=UTC)
 
 

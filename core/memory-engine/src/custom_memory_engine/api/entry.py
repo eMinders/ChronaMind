@@ -1,6 +1,6 @@
 """The public API entry point (``API_V2.md``).
 
-``api.contract`` enumerates the 33 operations as data. This module is the one runtime door to them. Without it each
+``api.contract`` enumerates the 34 operations as data. This module is the one runtime door to them. Without it each
 operation would re-implement authorisation, or none would. For every call it, in this order and before any resolver
 or handler runs a statement:
 

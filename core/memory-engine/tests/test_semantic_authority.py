@@ -26,17 +26,25 @@ from custom_memory_engine.semantic.authority import (
     weakest_authority,
 )
 
-#: The table migration 24's generated column must produce, and `test_migration_m24` asserts directly.
+#: The table migration 39's generated column must produce, and `test_migration_m39_external_authority_db` asserts.
 CASES: list[tuple[str, str | None, int]] = [
     ("turn", "user", USER),
     ("turn", "system", SYSTEM),
     ("turn", "assistant", ASSISTANT),
+    # authenticated external sources carrying a speaker role preserve authority (V2-D140)
+    ("external", "user", USER),
+    ("external", "system", SYSTEM),
+    ("external", "assistant", ASSISTANT),
+    ("external", "primary", THIRD_PARTY),
+    ("external", "external", THIRD_PARTY),
+    ("external", None, THIRD_PARTY),
     ("tool", "tool", THIRD_PARTY),
     ("file", "file", THIRD_PARTY),
     ("event", "event", THIRD_PARTY),
-    ("external", "external", THIRD_PARTY),
-    # the source type wins: a claimed user role on third-party content proves nothing
+    # tool/file/event never carry speaker authority even if a caller declares a role
     ("tool", "user", THIRD_PARTY),
+    ("file", "user", THIRD_PARTY),
+    ("event", "user", THIRD_PARTY),
     # an unrecognised role is untrusted, not trusted by default
     ("turn", "root", THIRD_PARTY),
     ("turn", None, THIRD_PARTY),

@@ -504,7 +504,7 @@ async def _ingest_claim(
         assertion_mode=claim.assertion_mode,
         confidence=claim.confidence,
         extractor_version=extractor_version,
-        evidence=(EvidenceInput(turn_id=turn.turn_id, evidence_span=claim.verbatim_quote),),
+        evidence=(EvidenceInput(turn_id=turn.turn_id, evidence_span=claim.verbatim_quote, evidence_role=turn.role),),
     )
     if resolution.strategy == "quarantine":
         # A weaker-authority claim cannot supersede a higher-authority belief, but it is still staged as a

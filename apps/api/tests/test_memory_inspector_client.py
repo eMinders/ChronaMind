@@ -14,7 +14,6 @@ import pytest
 
 from app.core.config import settings
 from app.services.memory_engine import EngineCallError, MemoryEngineClient, memory_engine, memory_inspector
-from app.services.memory_slots import NullSlotClassifier
 
 AGENT_TOKEN = "agent-token-tier-b"  # pragma: allowlist secret
 INSPECTOR_TOKEN = "inspector-token-tier-c"  # pragma: allowlist secret
@@ -37,7 +36,6 @@ def inspector(handler: Any) -> MemoryEngineClient:
     """An inspector client, configured like the module's, over a mock transport."""
     return MemoryEngineClient(
         transport=httpx.MockTransport(handler),
-        slot_classifier=NullSlotClassifier(),
         token_setting="MEMORY_ENGINE_USER_TOKEN",
         read_timeout=15.0,
     )
@@ -74,7 +72,7 @@ async def test_the_inspector_sends_the_tier_c_token_and_the_end_user_as_principa
 async def test_the_agents_client_never_sends_the_inspector_token() -> None:
     """Regression guard: the Tier C token can delete and export for every user; the agent must stay on Tier B."""
     handler = answer(200, {"result": {}})
-    client = MemoryEngineClient(transport=httpx.MockTransport(handler), slot_classifier=NullSlotClassifier())
+    client = MemoryEngineClient(transport=httpx.MockTransport(handler))
     await client.search("42", "anything")
 
     assert handler.seen[0].headers["Authorization"] == f"Bearer {AGENT_TOKEN}"

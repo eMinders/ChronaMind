@@ -25,8 +25,8 @@ sequenceDiagram
 
     Note over G: After the LLM response (background)
     G-)C: add(user_id, messages)
-    C->>H: ingest_episode (every turn)
-    C->>H: assert (user turns admitted as claims by the configured classifier)
+    C->>H: ingest_turn (dialogue turns; persists turn + episode & enqueues slow lane)
+    C->>H: ingest_episode (non-dialogue roles such as system/tool)
 ```
 
 Every call is `POST {MEMORY_ENGINE_URL}/v1/call` with `Authorization: Bearer {MEMORY_ENGINE_TOKEN}` and the body
@@ -46,83 +46,23 @@ memory.
 | `Open contradictions (unresolved)` | contested beliefs, shown as unresolved |
 | `Earlier conversation (verbatim; may be outdated; not confirmed facts)` | recorded turns (user or assistant), minus any text already rendered above |
 
-## Single-valued facts
+## Two-lane turn ingestion & semantic convergence (`V2-D140`)
 
-A user message that states the speaker's *current* value of a single-valued attribute is written with
-`cardinality: "single"` and a `semantic_slot`, so the engine supersedes the previous value: "I live in Berlin" then
-"I moved to Paris" (or "أنا ساكن في برلين" then "انتقلت إلى باريس") leaves one known fact. The slots are `residence`,
-`employer` and `name` (`V2-D121`).
+`MemoryEngineClient.add()` writes each dialogue turn (`user` / `assistant`) through the engine's public `ingest_turn`
+operation over `POST /v1/call` with a deterministic epoch-scoped `session_ref`, `sequence_no`, and `idempotency_key`:
 
-The classifier (`apps/api/app/services/memory_slots.py`) is semantic and language-independent: a language model reads the
-message in whatever language or mix of languages it is written and reports the slot, whether the statement is the
-speaker's current value (not a past fact, a plan, a hypothetical, a denial or a question), and the value as written.
-The app then accepts it only if the value occurs verbatim in the message (after Unicode normalization) and the other
-checks pass. There is no keyword or grammar rule for any language. Each user message is classified once per client
-and its typed decision is retained in a bounded identity cache, so whole-history resends do not repeat model calls. A
-fresh client classifies replayed history in session order before asserting, including after a process restart or cache
-eviction. Any model failure, and `MEMORY_SLOT_CLASSIFIER=off`, gives `cardinality: "multi"` with no slot: the claim is
-recorded and supersedes nothing.
+- **Fast lane (synchronous):** the engine persists the verbatim `turn` row and its `observed` episode under PostgreSQL
+  RLS with `USER` (`authority_rank = 0`) or `ASSISTANT` (`authority_rank = 2`) authority, and enqueues a
+  `semantic_extraction` job when `CME_ENQUEUE_SLOW_LANE=1`. Whole-history resends replay idempotently without
+  duplicating turns or jobs; clearing chat history advances `history_epoch` so later repeats start a new session epoch.
+- **Slow lane (asynchronous):** the engine worker (`core/memory-engine/scripts/run_worker.py`, `worker/loop.py`) claims
+  queued `semantic_extraction` jobs under the tenant's runtime role and performs open-slot extraction, cascaded entity
+  resolution, and three-stage conflict adjudication end-to-end.
 
-**A question is not a claim** (#320): when that same answer confidently says the message only asks something ("Where do
-I live?", "أين أسكن؟"), the message is recorded as an episode and never asserted, so it appears in the Conversation
-record and never under Known facts. A failed or disabled classifier still asserts it as `multi`, so a statement is
-never dropped. The classification cache belongs to one client process and stores only message identities and typed
-outcomes. It is bounded and is not a source of durable idempotency. The engine's idempotency keys remain authoritative
-when episode and claim writes are replayed.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `MEMORY_SLOT_CLASSIFIER` | `llm` | `llm`: the semantic classifier; `off`: every claim is multi-valued |
-| `MEMORY_SLOT_CLASSIFIER_MODEL` | *(default model)* | the model the classifier asks; one the app's LLM registry does not serve turns the classifier off with a start-up warning |
-| `MEMORY_SLOT_TEMPORAL_ROUTING` | `off` | `on` asks the same classifier to distinguish temporary exceptions from standing changes and routes grounded hypothetical slot values to the engine for confirmation |
-| `MEMORY_SLOT_PREFERENCE_CAPTURE` | `off` | `on` extends that classifier to recognize the speaker's standing defaults for feedback format and caption language |
-| `MEMORY_SLOT_PREFERENCE_PROFILE` | `literal-v1` | Selects `literal-v1` or `literal-v2` when preference capture is on |
-
-With temporal routing enabled, the classifier sees recent user and assistant messages labelled by speaker. System and
-tool output stays outside its context. A stay or assignment classified as temporary is stored with its full wording as a
-multi-valued claim. A confident, grounded hypothetical value for one of the speaker's three slots is held by the
-engine via `assertion_mode="hypothetical"`. Its episode remains available in the conversation record. This uses the
-existing model call and Tier B token. Changing the setting affects new assertions. Replaying existing assertions
-returns their original receipts.
-
-### Feedback and caption defaults
-
-Set `MEMORY_SLOT_CLASSIFIER=llm` and `MEMORY_SLOT_PREFERENCE_CAPTURE=on` in the API deployment environment and restart
-its processes. Set `MEMORY_ENGINE_URL` and the delegating Tier B `MEMORY_ENGINE_TOKEN`. The classifier model must be
-registered and available with structured output. `MEMORY_SLOT_TEMPORAL_ROUTING` is independent. With capture off,
-the app uses the original prompt, schema and write behavior.
-
-With capture on, ordinary chat calls `MemoryEngineClient.add()` after the assistant replies. The same model call can
-classify residence, employer and name, or one of two preferences. The language and the format may take any literal
-value the speaker supplies. A confident current default or reversal is written with `um_facet="preference"` in
-`app_preference_feedback_format` or `app_preference_caption_language` under the authenticated user's root scope.
-Each correction supersedes only the previous value of its own slot.
-
-The original profile (`literal-v1`) classifies the scope and identifies the complete supporting statement, its value, the words expressing a
-standing choice, and any restriction. The app checks that the quoted value and cue occur literally in that statement,
-that the statement covers the entire current user message apart from outer whitespace and final punctuation, and that
-the classifier found no limiting context. Scope interpretation depends on the selected model. A project-wide habit or
-a recurring choice for one genre still has a limiting context. Recent user and assistant messages may reveal such a
-restriction. Only the current user message can supply evidence.
-
-For `literal-v2`, set `MEMORY_SLOT_PREFERENCE_PROFILE=literal-v2` alongside `MEMORY_SLOT_PREFERENCE_CAPTURE=on`
-and restart the API. The response contains one proposal. For a preference, the model supplies the slot, owner,
-scope and literal value. The app accepts a value only for `owner="speaker"` and `scope="standing"`, checks that the
-value occurs in the current message, and takes the whole supporting statement directly from the transcript. A bare
-value is insufficient. The personal-attribute branch uses the original residence, employer, name and question checks.
-Both branches share one model call and the same retry policy. An unknown profile disables preference capture.
-
-The complete user text remains a verbatim episode. For an admitted preference the public `assert` cites the complete
-trimmed statement as its external span, the full original text's hash, and the episode's `app://session/` reference.
-The app declares `role="user"` on the request. The persisted source remains external with authority rank 3. Recognized
-temporary, contextual, uncertain, hypothetical, or mixed preferences stay in the conversation record alone. The same
-applies when a proposed preference fails grounding or exceeds the host's 512-character span limit. The existing
-1,000-character classifier input limit, unavailable classifier, and model failure use the legacy multi-valued fallback.
-
-The app keeps its existing per-turn keys, session write ordering, bounded decision cache, and structured-output retry.
-A deployment change does not migrate historical claims. Replaying an existing assertion returns its original receipt.
-The engine worker processes extraction jobs for engine-owned `turn` rows. This app path uses public `ingest_episode`
-and `assert` with external evidence and needs no worker configuration.
+The legacy app-side 3-slot classifier (`apps/api/app/services/memory_slots.py`) has been retired under `V2-D140` so all
+open-slot extraction, entity resolution, and semantic supersession live inside the memory engine. Authenticated
+`external` writes that declare `source.role` (`user`/`system`/`assistant`) also preserve their speaker authority rank
+(`0`/`1`/`2`) via migration `039_external_authority_rank.sql`.
 
 ## No cache
 
@@ -230,20 +170,17 @@ an anonymous session gets no long-term memory at all.
 
 ## Tests
 
-- `apps/api/tests/test_memory_engine_boundary.py`: the request shapes and the rendering, without a server.
-- `apps/api/tests/test_memory_slots.py`: the classifier's language-independent checks, in Arabic, English and mixed text.
-- `apps/api/tests/live/test_memory_slots_live.py`: the classifier against a real model (opt-in, `MEMORY_SLOT_LIVE_EVAL=1`):
-  Arabic, English, mixed-language, corrections, historical facts and Berlin → Paris → Berlin.
+- `apps/api/tests/test_memory_engine_boundary.py`: the request shapes (`ingest_turn`, `ingest_episode`, `query`) and the rendering, without a server.
 - `apps/api/tests/test_memory_inspector_client.py`: the inspector client's token, envelope and error surfacing, without a server.
 - `apps/api/tests/test_memory_view.py`: the mapping from engine results to the inspector's models.
 - `apps/api/tests/test_memory_router.py`: every inspector route against a scripted host: principal, arguments, error codes,
   the facts and conversation split, and Forget's order and checks.
 - `apps/api/tests/test_openapi_export.py`: `apps/api/docs/api/openapi.json` equals the application.
-- `apps/api/tests/integration/test_app_engine_boundary.py` drives the client against a real engine host and PostgreSQL.
-  From `apps/api`, run `uv run pytest -q tests/integration/test_app_engine_boundary.py -k preference_defaults` for
-  the English, Spanish and French regression. A recorded provider answer drives the configured classifier. The test
-  checks repeated history, the two revised defaults, preserved episodes, and their committed evidence.
-- `apps/api/tests/integration/test_memory_router_live.py`: the inspector routes against a real host holding both tokens.
+- `apps/api/tests/integration/test_app_engine_boundary.py`: drives `MemoryEngineClient` against the real engine host,
+  `worker/loop.py` slow-lane worker, and PostgreSQL (`ingest_turn` -> open-slot extraction -> entity resolution ->
+  conflict adjudication -> `USER` authority rank).
+- `apps/api/tests/integration/test_memory_router_live.py`: the inspector routes against a real host and slow-lane worker
+  holding both tokens.
 
   The two integration modules need `../../core/memory-engine/.venv` (`uv sync --locked --extra host` in
   `../../core/memory-engine/`) and `CME_TEST_DATABASE_URL`, and skip with the reason otherwise. CI's `app-engine-boundary`
