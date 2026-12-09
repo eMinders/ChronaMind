@@ -1,5 +1,6 @@
 """Development-only contract tests for the C-022 controlled renderer."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -92,8 +93,8 @@ class FakeEngine:
         self.result = result
         self.calls: list[tuple[str, dict[str, object]]] = []
 
-    async def call(self, _ctx: object, operation: str, arguments: dict[str, object]) -> object:
-        self.calls.append((operation, arguments))
+    async def call(self, _ctx: object, operation: str, arguments: Mapping[str, object]) -> object:
+        self.calls.append((operation, dict(arguments)))
         return self.result
 
 

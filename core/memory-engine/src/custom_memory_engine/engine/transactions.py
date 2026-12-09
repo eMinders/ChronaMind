@@ -154,7 +154,7 @@ class CandidateVersionInput(_TransactionModel):
     #: in the caller's own scope.
     subject_entity_id: str | None = None
     predicate_key: str
-    #: The open semantic slot (migration 24, ``V2-D87``): a soft grouping key, normalized by
+    #: The open semantic slot (migration 24): a soft grouping key, normalized by
     #: ``semantic.slots.normalize_slot`` before it reaches here. It is part of the exclusion key
     #: (``COALESCE(semantic_slot, predicate_key)``) and of the supersession comparison, so two unrelated single-valued
     #: facts about the same subject can each be current.
@@ -513,7 +513,7 @@ async def _insert_version(
     )
 
 
-#: The columns that place a row rather than describe a version of it (``V2-D82``). A close-then-insert re-issues the
+#: The columns that place a row rather than describe a version of it. A close-then-insert re-issues the
 #: *same belief*, so it must carry these from the row it re-issues; the axes trigger derives them for a new one.
 _PLACEMENT_COLUMNS = (
     "scope_path, visibility, kind, method_id, subject_entity_id, semantic_slot, cardinality_hint, um_facet"
@@ -521,9 +521,9 @@ _PLACEMENT_COLUMNS = (
 
 
 async def _placement_of(cursor: Any, schema_name: str, version_id: str, user_id: str) -> dict[str, Any]:
-    """Where ``version_id`` sits, so a re-issued copy stays there (``V2-D82``).
+    """Where ``version_id`` sits, so a re-issued copy stays there.
 
-    ``R1`` makes every revision a new row; without this, ``fill_scope_path()`` fills the personal root and a belief
+    ``R1`` makes every revision a new row; without this, ``fill_scope_path`` fills the personal root and a belief
     stored at ``/u/alice/p/chrona/`` silently moves out of its project scope the first time it is superseded -- out of
     sight of every reader holding only that scope, and reported as removed by a scoped ``change`` query.
     """
@@ -540,7 +540,7 @@ async def _placement_of(cursor: Any, schema_name: str, version_id: str, user_id:
 
 
 def _successor_placement(candidate: CandidateVersionInput, prior: dict[str, Any]) -> dict[str, Any]:
-    """Where a value that supersedes ``prior`` goes (``V2-D82``).
+    """Where a value that supersedes ``prior`` goes.
 
     A candidate that names no scope (every v1 writer, the extraction pipeline) replaces the belief *in place*: same
     scope, same visibility. A candidate that names the prior's own scope keeps its visibility too. A candidate that
@@ -939,8 +939,10 @@ async def supersede_single(
     target_filter = sql.SQL("COALESCE(semantic_slot, predicate_key) = COALESCE(%s, predicate_key)")
     target_params = (candidate.semantic_slot,)
     if alias_version_id is not None:
-        target_filter = sql.SQL("id = %s AND scope_path = %s AND lifecycle = 'asserted' AND um_facet = 'preference'")
-        target_params = (alias_version_id, candidate.scope_path)
+        target_filter = sql.SQL(
+            "id = %s AND scope_path = %s AND lifecycle = 'asserted' AND um_facet IS NOT DISTINCT FROM %s"
+        )
+        target_params = (alias_version_id, candidate.scope_path, candidate.um_facet)
     v_new_range = _tstzrange(candidate.valid_from, candidate.valid_until)
     r_open_range = _tstzrange(tick.instant, None)
 

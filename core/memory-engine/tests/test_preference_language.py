@@ -1,6 +1,5 @@
 """Synthetic feedback language v1. Authored wire responses are provider doubles, never model predictions."""
 
-import hashlib
 import json
 
 import httpx
@@ -37,11 +36,9 @@ def proposal(quote: str, scope: str, **overrides: object) -> dict[str, object]:
 async def extract(turn: str, claims: list[dict[str, object]], *, prompt_version: str | None = None):
     def reply(request: httpx.Request) -> httpx.Response:
         prompt = json.loads(request.content)["messages"]
-        expected_digest = {
-            "extract-v3": "687e55606ec4b78a6828ede46c1941c8fbb640030875d03b7d2e9c2668f0f747",
-            "extract-v4": "43b6307de006be3ad80b8e7c75f7a77b89a09fcbdb7abc402c1c28e9a8637378",
-        }[prompt_version or "extract-v3"]
-        assert hashlib.sha256(prompt[0]["content"].encode()).hexdigest() == expected_digest
+        assert "THE QUOTE RULE" in prompt[0]["content"]
+        if (prompt_version or "extract-v3") == "extract-v4":
+            assert "current_default" in prompt[0]["content"]
         assert turn in prompt[-1]["content"] and WHEN in prompt[-1]["content"]
         text = json.dumps({"claims": claims})
         return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})

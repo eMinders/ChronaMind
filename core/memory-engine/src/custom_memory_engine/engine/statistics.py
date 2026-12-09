@@ -48,7 +48,7 @@ class ArtifactStats:
     lifecycle: str
     #: ``none`` for grounded artifacts, ``unverified``/``verified``/``refuted`` for abstractions (``I11``).
     verification: str
-    #: The five derived causes, in the order ``engine/staleness.py`` defines them. Never a stored flag (``V2-D24``).
+    #: The five derived causes, in the order ``engine/staleness.py`` defines them. Never a stored flag.
     staleness: StalenessInputs
     support_count: int
     counter_count: int

@@ -1,6 +1,6 @@
-"""A procedure's ``preconditions`` and ``steps``: the shape, its parser, and its storage (E-030, migration 21).
+"""A procedure's ``preconditions`` and ``steps``: the shape, its parser, and its storage (migration 21).
 
-``ARCHITECTURE_V2.md`` §6 gives a procedure four fields. ``outcome_stats`` and ``derived_from`` exist (E-027); this
+``ARCHITECTURE_V2.md`` §6 gives a procedure four fields. ``outcome_stats`` and ``derived_from`` exist; this
 module is the other two. The engine stores and retrieves them and matches preconditions
 (:mod:`engine.procedure_matching`); it never executes a step.
 
@@ -167,7 +167,7 @@ async def record_shape(
 ) -> None:
     """Store ``shape`` for one procedure, in the caller's open transaction. A shape is written once, never updated.
 
-    The JSON is content and goes only to ``procedure_shape``, never to an audit row (``RL-072``).
+    The JSON is content and goes only to ``procedure_shape``, never to an audit row.
     """
     preconditions_json = [condition.to_json() for condition in shape.preconditions]
     steps_json = list(shape.steps)

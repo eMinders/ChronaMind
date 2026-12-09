@@ -122,20 +122,19 @@ async def allocate_clock(
         async with connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 "SELECT NULLIF(pg_catalog.current_setting('app.user_id', true), ''), "
-                "pg_catalog.current_setting('transaction_isolation')"
+                "pg_catalog.current_setting('transaction_isolation'), "
+                "pg_catalog.transaction_timestamp(), pg_catalog.pg_current_xact_id()::text"
             )
             context = await cursor.fetchone()
             if context is None or context[0] != user_id:
                 raise InsufficientPrivilege("clock_user_context_mismatch")
             if context[1] != "read committed":
                 raise ClockError("clock_read_committed_required")
-            await cursor.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (user_id,))
-            await cursor.execute("SELECT pg_catalog.transaction_timestamp(), pg_catalog.pg_current_xact_id()::text")
-            current = await cursor.fetchone()
-            if current is None or not isinstance(current[0], datetime) or not isinstance(current[1], str):
+            if not isinstance(context[2], datetime) or not isinstance(context[3], str):
                 raise ClockError("clock_database_instant_required")
-            raw = _instant(current[0]) if replay is None else replay
-            transaction_id = current[1]
+            raw = _instant(context[2]) if replay is None else replay
+            transaction_id = context[3]
+            await cursor.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (user_id,))
 
             await cursor.execute(
                 ALLOCATION_EXISTS.format(audit=sql.Identifier(schema_name, "audit_event")),
@@ -169,13 +168,17 @@ async def allocate_clock(
             tick = ClockTick(
                 instant=instant, raw_instant=raw, mode="live" if replay is None else "replay", advanced=instant > raw
             )
-            await cursor.execute("SELECT pg_catalog.set_config('app.clock', %s, true)", (instant.isoformat(),))
-            await cursor.execute(sql.SQL("SELECT {}.clock_now()").format(sql.Identifier(schema_name)))
+            await cursor.execute(
+                sql.SQL("SELECT pg_catalog.set_config('app.clock', %s, true), {}.clock_now()").format(
+                    sql.Identifier(schema_name)
+                ),
+                (instant.isoformat(),),
+            )
             synchronized = await cursor.fetchone()
             if (
                 synchronized is None
-                or not isinstance(synchronized[0], datetime)
-                or _instant(synchronized[0]) != instant
+                or not isinstance(synchronized[1], datetime)
+                or _instant(synchronized[1]) != instant
             ):
                 raise ClockError("clock_database_synchronization_failed")
             await cursor.execute(

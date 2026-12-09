@@ -1,4 +1,4 @@
-"""Pure user-model facet policy primitives for W5.
+"""Pure user-model facet policy primitives.
 
 Facets remain tags on general artifacts. This module owns the consequence ladder and
 facet decay arithmetic without storing a stale flag or changing an artifact lifecycle.
@@ -12,13 +12,13 @@ from typing import Literal
 from custom_memory_engine.engine.channels import Bound
 from custom_memory_engine.engine.expiry import expiry_instant
 from custom_memory_engine.model.axes import FACETS, Facet
-from custom_memory_engine.profile import V2_D14_EXPIRY_DAYS
+from custom_memory_engine.profile import DEFAULT_FACET_EXPIRY_DAYS
 from custom_memory_engine.scope.provenance import ProvenanceReference, VisibleReference
 
 Trust = Literal["provisional", "verified"]
 Use = Literal["form", "recommendation", "decision_support"]
 
-HALF_LIFE_DAYS = V2_D14_EXPIRY_DAYS
+HALF_LIFE_DAYS = DEFAULT_FACET_EXPIRY_DAYS
 
 
 class FacetPolicyError(ValueError):

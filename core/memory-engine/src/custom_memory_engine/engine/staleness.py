@@ -1,16 +1,16 @@
-"""Derived staleness: the closure hash, its cache, and the wiring that feeds ``StalenessInputs`` (E-038; ``V2-D24``).
+"""Derived staleness: the closure hash, its cache, and the wiring that feeds ``StalenessInputs``.
 
 ``stale`` is **computed, never stored** (``ARCHITECTURE_V2.md`` 9.2). A stored flag can disagree with the provenance
 graph and deletion is exactly what creates the disagreement, so there is no column for it and every read derives it:
 
-    stale(a)  <=>  a is verified  and  any of the five causes of ``CHANNELS.md`` 2.3 holds
+    stale(a) <=> a is verified and any of the five causes of ``CHANNELS.md`` 2.3 holds
 
 ``engine.channels`` keeps the pure ``stale_of`` over explicit :class:`StalenessInputs`; this module is the only place
 in ``src/`` that builds them (``tests/integration/test_staleness_db.py`` scans for any other construction site).
 
 **What the closure hash covers.** ``closure_hash`` is a SHA-256 over the *transitive source set* of an artifact: for
 every ancestor reachable through ``memory_derivation`` (any depth, cycle-safe), its id and the canonical content
-digest (``grounding.sources.canonical_hash``, ``V2-D41``). The lines are sorted by id, so insertion order cannot
+digest (``grounding.sources.canonical_hash``). The lines are sorted by id, so insertion order cannot
 manufacture staleness. An artifact with no sources hashes the empty set (total, no exception).
 
 **What it deliberately excludes, and why.** Lifecycle, status and ``recorded_range`` (a retirement is its own cause,
@@ -118,7 +118,7 @@ class ClosureCache:
     """A bounded, process-local cache of closures. ``max_entries=0`` disables caching (every read recomputes).
 
     ``computations`` counts the hash walks this cache has performed, so a test can prove repeated reads of an unchanged
-    artifact compute once (``W9``). :meth:`clear` empties it honestly.
+    artifact compute once. :meth:`clear` empties it honestly.
     """
 
     max_entries: int = DEFAULT_CACHE_ENTRIES

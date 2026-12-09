@@ -1,4 +1,4 @@
-"""Content-free ``scope_read`` audit events for cross-scope reads (``ARCHITECTURE_V2.md`` 5, rule 6; ``E-011``).
+"""Content-free ``scope_read`` audit events for cross-scope reads (``ARCHITECTURE_V2.md`` 5, rule 6).
 
 A read that reaches outside the caller's own namespace, through a grant, leaves one audit row holding counts
 only: how many selectors the read set had and how many of them lie outside the caller's namespace. It never
@@ -7,9 +7,9 @@ records a path, a principal, a grant id or any content, because audit rows outli
 
 Two writers, one shape:
 
-* :func:`record_scope_read` takes an application :class:`~custom_memory_engine.scope.access.ReadSet` (the resolved
+*:func:`record_scope_read` takes an application :class:`~custom_memory_engine.scope.access.ReadSet` (the resolved
   selectors) and is what a read path that computed a read set calls;
-* :class:`ConnectionScopeReads` is the ``api.entry.ScopeReadRecorder`` the public entry point uses. It receives the
+*:class:`ConnectionScopeReads` is the ``api.entry.ScopeReadRecorder`` the public entry point uses. It receives the
   scope paths a call actually *resolved* outside the caller's namespace - not the selectors it was allowed to name -
   so the audit reflects reads that happened, and it counts each distinct path once.
 

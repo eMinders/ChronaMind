@@ -1,4 +1,4 @@
-"""Per-stage retrieval cost records, monotonic measurement and reporting (E-036; ``ARCHITECTURE_V2.md`` §9).
+"""Per-stage retrieval cost records, monotonic measurement and reporting (``ARCHITECTURE_V2.md`` §9).
 
 Retrieval executes in five named stages fixed by ``E-031`` (:data:`custom_memory_engine.engine.planning.STAGES`):
 
@@ -20,7 +20,7 @@ counts from ``assemble`` (``tokens_considered`` / ``tokens_rendered``) are assem
 billing tokens. :class:`QueryCost` enforces that ``charged_calls == 0`` requires zero charged token counts and
 ``cost_usd == Decimal(0)``, so ``cost_usd`` can never be fabricated for uncharged local work.
 
-**Process-local reporting.** :class:`CostStore` holds a bounded, time-limited, principal-isolated ring of recent
+**Process-local reporting.**:class:`CostStore` holds a bounded, time-limited, principal-isolated ring of recent
 :class:`QueryCost` entries in memory (no per-query database write amplification) to serve ``cost(ctx, window)``.
 """
 
@@ -144,7 +144,7 @@ class QueryCost:
     """Immutable per-stage cost record for one ``query`` or ``refine`` execution.
 
     ``stages`` is always in exact :data:`planning.STAGES` order. ``mode`` and ``hop_budget`` come from the executed
-    :class:`~custom_memory_engine.engine.planning.Plan` so the record names the depth that actually ran (``V2-D79``).
+    :class:`~custom_memory_engine.engine.planning.Plan` so the record names the depth that actually ran.
     Charged provider usage fields (``input_tokens``, ``output_tokens``, ``embedding_tokens``, ``cost_usd``) are
     structurally constrained to zero whenever ``charged_calls == 0``.
     """
@@ -328,7 +328,7 @@ class CostReport:
     Contains only latency, candidate counts, context token counts and charged usage for the authenticated caller's
     own queries in ``[window_start, window_end]``. Never exposes another principal's counts or any memory content.
 
-    ``report_scope`` says what the numbers cover: the records live in this process (``V2-D83``, ``T-47``), so a report
+    ``report_scope`` says what the numbers cover: the records live in this process (``T-47``), so a report
     describes this process's recent queries, not a ledger. A restart, a second replica or a second worker starts a new,
     empty one. It is a constant, never an input: no caller can enlarge the scope it is told about.
     """
@@ -347,7 +347,7 @@ class CostReport:
     cost_usd: Decimal
     stages: tuple[StageAggregate, ...]
     cognition: CostLedgerReport | None = None
-    #: What the counts cover. Always ``"process"``: the store is process-local (``V2-D83``), so this is a constant
+    #: What the counts cover. Always ``"process"``: the store is process-local, so this is a constant
     #: statement about the report's scope and never a caller-controlled value.
     report_scope: Literal["process"] = field(default="process", init=False)
 
@@ -544,7 +544,7 @@ class CostStore:
                 del self._records[principal]
 
     def _largest_surplus(self) -> tuple[str, list[_RecordedCost]] | None:
-        """The principal holding the most surplus records; ties go to the least recently used (`V2-D127`).
+        """The principal holding the most surplus records; ties go to the least recently used.
 
         Admission reissues the largest surplus so the caller with most to spare is the one that gives, not whichever
         holder happens to be oldest. Iteration is least-recently-used first and ``>`` is strict, so an equal surplus

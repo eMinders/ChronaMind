@@ -1,9 +1,9 @@
-"""Public ``delete`` handler wired through :meth:`~custom_memory_engine.api.entry.Engine.call` (E-037; ``API_V2.md``).
+"""Public ``delete`` handler wired through :meth:`~custom_memory_engine.api.entry.Engine.call` (``API_V2.md``).
 
 Tier C only, ``scope_writable`` enforced by the entry point (``api/contract.py``). Every deletion runs inside
 :meth:`Runtime.session` as the authenticated caller under the restricted ``NOSUPERUSER NOBYPASSRLS`` role, computes
 ``deletion_request.target_ref`` with ``runtime.deletion_key`` (``T-29``), and traverses the unbounded cognitive
-closure with two-phase ordering (``V2-D09``, ``V2-D50``).
+closure with two-phase ordering.
 """
 
 from __future__ import annotations
@@ -95,12 +95,12 @@ class DeleteHandlers:
         deletion_epoch: int,
         erasure_markers: Sequence[ErasureMarker] = (),
     ) -> DeletionReceipt:
-        """Re-apply one journalled deletion after a restore, with this handler's own configuration (``V2-D122``).
+        """Re-apply one journalled deletion after a restore, with this handler's own configuration.
 
         Not an API operation: only :func:`custom_memory_engine.deletion.journal.replay_journal` calls it. The request
         keeps its original id, digest and epoch, so the restored database ends in the state the journal records.
         Replay records the write markers and erases the journalled turns with their jobs. For ``all``, the scope
-        selects every restored turn of the user, including turns absent from a legacy entry (``V2-D125``).
+        selects every restored turn of the user, including turns absent from a legacy entry.
         """
         async with self.runtime.session(user) as connection:
             return await delete_memory(
@@ -132,7 +132,7 @@ def register_delete_handlers(
     delete_exclusive_sources: bool = True,
     ablation: AblationMode = "P",
 ) -> DeleteHandlers:
-    """Wire ``delete`` onto ``engine`` (``E-037``, ``E-039``)."""
+    """Wire ``delete`` onto ``engine``."""
     handlers = DeleteHandlers(
         runtime,
         summary_builder=summary_builder,

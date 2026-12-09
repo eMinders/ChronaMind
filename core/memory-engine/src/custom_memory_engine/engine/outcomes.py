@@ -1,4 +1,4 @@
-"""Procedure outcome persistence: the counters ``record_outcome`` maintains (E-027, ``V2-D75``).
+"""Procedure outcome persistence: the counters ``record_outcome`` maintains.
 
 ``record_outcome`` is **retrospective**: the agent executed the procedure outside the engine, and reports what
 happened (``API_V2.md`` 4.5, ``ARCHITECTURE_V2.md`` section 6). There is no execution, no planning and no precondition

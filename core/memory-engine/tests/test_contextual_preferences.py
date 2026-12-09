@@ -27,7 +27,7 @@ def decode(claims, *, text=CHANGE):
 def test_context_is_present_only_in_the_opt_in_prompt_and_uses_opaque_handles():
     req = ExtractionRequest(CHANGE, WHEN, preference_offers=(OFFER,))
     v6 = extraction_messages(req, prompt_version=VERSION)
-    for version in ("extract-v3", "extract-v4", "extract-v4-anchored", "extract-v5"):
+    for version in ("extract-v3", "extract-v4", "extract-v5"):
         assert extraction_messages(req, prompt_version=version) == extraction_messages(
             replace(req, preference_offers=()), prompt_version=version
         )

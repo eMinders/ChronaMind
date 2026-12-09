@@ -31,7 +31,7 @@ principal's retained W5 attempts in PostgreSQL across processes.
 Run one reflection from the engine directory with an authorized development principal and a persistent queue file.
 
 ```bash
-uv run --env-file .env python scripts/run_development_reflection.py --principal alice --queue dev.db < work.json
+uv run --env-file .env python scripts/run_reflection.py --principal alice --queue reflection.db < work.json
 ```
 
 `CME_WORKER_USERS` must include the principal. `CME_DATABASE_URL`, `CME_RUNTIME_ROLE` and `CME_SCHEMA` select the
@@ -71,10 +71,11 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_HOST_RATE_LIMIT_RPS`, `CME_HOST_RATE_LIMIT_BURST` | host | per-principal token-bucket rate limiter (`0.0` disables by default; burst default `20`; `V2-D117`) |
 | `CME_HOST_MAX_INFLIGHT`, `CME_HOST_PER_PRINCIPAL_MAX_INFLIGHT`, `CME_HOST_INFLIGHT_TIMEOUT_SECONDS` | host | global & per-principal in-flight semaphores (`pool_max >= max_inflight + 1` enforced at startup so `/healthz` and `/metrics` always retain a connection; per-principal defaults to `max(1, max_inflight - 1)` when unset so one caller cannot starve another; timeout default `0.05`s, returning `429 resource_limit`) |
 | `CME_TAU_CONFIDENCE`, `CME_TAU_COVERAGE` | host | soundness admission defaults (`0.90` and `0.60`, `V2-D30`) |
-| `CME_WORKER_USERS` | worker, maintenance, probe | the principals served — the queue is tenant-scoped, so this is the workers' and scheduler's whole remit |
+| `CME_ENQUEUE_SLOW_LANE` | host | set `1` to automatically enqueue a slow-lane `semantic_extraction` job on turn-backed `ingest_episode` writes (default `0`) |
+| `CME_WORKER_USERS` | worker, maintenance, probe | comma-separated principals served (explicit list required; wildcard `*` is rejected because `job` and `app_user` enforce RLS) |
 | `CME_LLM_REQUIRE_EXACT_MODEL` | worker | Set `1` when the deployment requires pinned model identities. A missing or different returned identity refuses the model output. Default `0` permits provider aliases. |
 | `CME_LLM_BASE_URL`, `CME_LLM_API_KEY`, `CME_LLM_PROTOCOL` | worker | the provider (credential from env file only) and wire protocol: Claude on `/v1/messages`, GPT on `/v1/chat/completions` |
-| `CME_EXTRACTOR_PROMPT_VERSION` | worker | defaults to `extract-v3`. Set `extract-v4` for the v4 prompt, `extract-v4-anchored` for that prompt with anchored date decoding, or `extract-v5` for the evaluated effective-now and qualification instructions. The worker records the model and selected version on extracted claims. |
+| `CME_EXTRACTOR_PROMPT_VERSION` | worker | defaults to `extract-v3`. Set `extract-v4` for the v4 prompt, `extract-v5` for the effective-now and qualification instructions, or enable `CME_CONTEXTUAL_PREFERENCE_EXTRACTION=1` for `extract-v6-contextual-preference`. Legacy `extract-v4-anchored` was retired and fails fast with a migration diagnostic. The worker records the model and selected version on extracted claims. |
 | `CME_EXTRACTOR_MODEL`, `CME_ADJUDICATOR_MODEL`, `CME_ENTITY_ADJUDICATOR_MODEL` | worker | measured selection per capability (`reports/model_selection/README.md`); entity adjudicator falls back to relation adjudicator when unset |
 | `CME_CONTEXTUAL_PREFERENCE_EXTRACTION` | worker | Set `1` to select `extract-v6-contextual-preference`. One extraction request includes up to three current, same-scope speaker preferences. The model can link a literal new default to an offered version. The worker checks that exact version again before writing. Defaults to `0`. |
 | `CME_SELF_PREFERENCE_RECALL` | worker | Set `1` to include current in-scope speaker preferences in the bounded shortlist when relation adjudication is enabled. Default `0` uses the similarity-based shortlist. |
@@ -89,14 +90,6 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_EMBEDDING_MODEL`, `CME_EMBEDDING_DIMENSIONS` | host, worker | Gemini model ID (default `gemini-embedding-2`) and requested vector width (default `1024`). Startup checks the pgvector slot. Each response must have the configured width and unit L2 norm within `1e-5`. |
 | `CME_EMBEDDING_ASSET`, `CME_EMBEDDING_DIR` | host, worker | local model for `onnx`. An unset asset selects lexical-only retrieval. |
 | `CME_MODEL_CACHE` | compose | optional host directory mounted read-only at `/models` in `deploy/compose.worker.yaml` (default `../.model-cache`) |
-
-The anchored decoder checks two English expressions in grounded affirmative current-default clauses. `Starting today`
-requires the UTC date of the aware turn timestamp. `From this week onward` requires that UTC week's Monday. Both
-write validity from the turn instant. The date waiver accepts the narrow forms `I want a/an … for my regular …` and
-`my normal … is a/an …` after the temporal phrase. Earlier clauses must have grounded proposals. A separate `I used to prefer …` sentence may stand aside when its proposed
-end matches the turn date and its span is disjoint from the current choice and any temporary exception. The model
-still supplies the scope classification. These rules were developed post hoc from the CoArena delivery microphone
-(v4) and serial calendar (v3) documents. Their replay tests exercise the decoder on known development examples.
 
 Secrets live in `/etc/chronamind/worker.env` (mode `0600`, owned by `chronamind`) and in the host's equivalent. They
 are never in units, never in container images, and never in the repository — `.env`, `.env.*`, and `.model-cache/` are
@@ -359,7 +352,7 @@ user (`DynamicUser=yes`, never the worker's `chronamind`) from `/etc/chronamind/
    refused because recovery to a point in time ends on a new timeline (and a cluster still in recovery reports none).
    A clone of a reconciled database stays reconciled, because `CREATE DATABASE ... TEMPLATE` copies those rows as they
    are. Measured on real PostgreSQL for the data-only path
-   (`tests/integration/test_t49_restore_identity_db.py`); the PITR promotion itself is stated in `V2-D128` as
+   (`tests/integration/test_restore_identity_witness_db.py`); the PITR promotion itself is stated as
    unmeasured here, with the predicate it turns on asserted.
 
    **What it does not cover.** A deletion made after both the backup and the newest journal copy is outside the pair's

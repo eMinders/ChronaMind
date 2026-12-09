@@ -68,7 +68,7 @@ def test_longmemeval_manifest_and_oracle_s_verification() -> None:
         assert s_summary.replay_schedules_verified == 500
 
 
-def test_longmemeval_d23_s_replay_schedule_and_timestamp_anomaly_audit() -> None:
+def test_longmemeval_replay_schedule_and_timestamp_anomaly_audit() -> None:
     synthetic_s_item: dict[str, object] = {
         "question_id": "q_synth_s_01",
         "question_type": "temporal-reasoning",

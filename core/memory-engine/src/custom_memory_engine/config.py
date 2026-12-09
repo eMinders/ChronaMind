@@ -8,7 +8,7 @@ from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
-#: The disposable test database, one pytest-xdist worker's copy of it (``conftest.py``, issue #167), and that
+#: The disposable test database, one pytest-xdist worker's copy of it (``conftest.py``), and that
 #: database's migrated template (``_tpl``) and per-test clones (``_c<n>``, ``tests/integration/schema.py``). Nothing
 #: else: the guard exists so a misconfigured URL can never point destructive test code at a product database.
 TEST_DATABASE_NAME = re.compile(r"cme_compatibility(?:_gw[0-9]{1,3})?(?:_tpl|_c[0-9]{1,7})?")
@@ -41,6 +41,6 @@ class TestDatabaseConfig(BaseModel):
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> "TestDatabaseConfig":
-        """Read exported environment only; never implicitly load product .env files."""
+        """Read exported environment only; never implicitly load product.env files."""
         values = os.environ if environ is None else environ
         return cls(database_url=SecretStr(values.get("CME_TEST_DATABASE_URL", "")))

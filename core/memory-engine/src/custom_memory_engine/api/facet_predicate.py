@@ -1,4 +1,4 @@
-"""Conservative facet proposals over scoped, chronological public observations (UM-010).
+"""Conservative facet proposals over scoped, chronological public observations.
 
 The vocabulary bounds which decision-relevant propositions this operator can propose.
 An unrecognised value in a known opportunity counts as undetermined. Each proposal

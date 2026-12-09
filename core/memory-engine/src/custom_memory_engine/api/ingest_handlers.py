@@ -1,25 +1,12 @@
-"""Handlers for the W1 write operations: ``ingest_episode``, ``assert``, ``ingest_artifact`` (E-039; E-013, E-015).
+"""Handlers for grounded write operations: ``ingest_episode``, ``assert``, and ``ingest_artifact``.
 
-Same contract as :mod:`api.handlers`: reached only through :meth:`api.entry.Engine.call`, run as the caller under
-the restricted role, static errors only.
+* ``ingest_episode`` records an ``observed`` episode of a declared source (``turn``, ``external``, ``tool``, ``file``,
+  or ``event``) under the requested scope path. No validation gate runs because an episode records an observation.
+* ``assert`` / ``ingest_artifact`` send a claim or procedure through the validation gate
+  (``engine.ingest.apply_candidate``) and return ``asserted``, ``contested``, or ``Rejected``; procedures may carry
+  ``preconditions`` and ``steps``.
 
-* ``ingest_episode`` records an ``observed`` episode of a declared source: a ``turn`` of the caller's own, an
-  ``external`` reference, or one of the coding-profile source types ``tool``, ``file``, or ``event`` (V2-D66,
-  V2-D41 extension). No gate runs: an episode asserts nothing, it records that a source said something at a time
-  (``ARCHITECTURE_V2.md`` 2.3). The optional ``scope`` argument (``API_V2.md`` §4) is propagated to
-  ``CandidateVersionInput.scope_path`` so repository-scoped episodes persist under the requested path (issue #155).
-* ``assert`` / ``ingest_artifact`` send a claim or procedure through the **v1 validation gate**
-  (``engine.ingest.apply_candidate``) and answer ``asserted``, ``contested`` or a ``Rejected`` result; the
-  decision is recorded either way. ``kind='procedure'`` is now accepted in addition to ``kind='claim'``
-  (V2-D66, issue #157); a procedure may carry ``preconditions`` and ``steps`` (E-030, migration 21), stored once with
-  it and refused on any other kind. Only ``turn`` evidence can be grounded through the gate;
-  ``external``/``tool``/``file``/``event`` evidence carries a hash, not captured text. The ``scope`` argument is
-  propagated as above.
-
-Under a bound profile, a source or evidence type that no extractor of the profile declares is refused
-(``validation_error/source_type_not_enabled_by_profile``, ``V2-D69``); without one, the declared types above apply.
-
-Both write under the generic predicates of migration 13 (multi-valued), so they never supersede one another.
+Under a bound profile, any source or evidence type not declared by the profile's extractors is refused.
 """
 
 from collections.abc import Mapping, Sequence
@@ -50,15 +37,17 @@ from custom_memory_engine.engine.transactions import CandidateVersionInput, Evid
 from custom_memory_engine.grounding.sources import canonical_hash
 from custom_memory_engine.model.axes import FACETS, Kind, Retention
 from custom_memory_engine.profile import Profile
+from custom_memory_engine.queue.worker import enqueue
 from custom_memory_engine.scope.paths import ScopeError, parse_scope
 from custom_memory_engine.semantic.contracts import Embedder
 from custom_memory_engine.semantic.slots import SlotError, normalize_slot
+from custom_memory_engine.semantic.slow_lane import enqueue_slow_lane
 
 logger = structlog.get_logger(__name__)
 
-# V2-D41 + V2-D66: tool/file/event are the coding-profile source types; turn and external are the W1 originals.
+# tool/file/event are coding-profile source types; turn and external are general source types.
 _SOURCE_TYPES = ("turn", "external", "tool", "file", "event")
-# Kinds that the assert / ingest_artifact path accepts.  Abstractions come from `infer` (C-021).
+# Kinds that the assert / ingest_artifact path accepts. Abstractions come from `infer`.
 _ASSERTABLE_KINDS = frozenset({"claim", "procedure"})
 #: The roles a non-`turn` source may declare (see :func:`_source`). Deliberately the same vocabulary as a turn's role:
 #: one ladder, expressed either by a cited row or by the application's own record of who spoke.
@@ -68,7 +57,7 @@ _CONTENT_LIMIT = 20_000
 #: value is a static ``validation_error`` before any statement runs.
 _ASSERTION_MODES = ("asserted", "hedged", "hypothetical", "planned", "quoted", "third_party", "joking")
 _CARDINALITIES = ("single", "multi", "event")
-#: Who may read an artifact beyond its owner (`I7`, `V2-D113`): set at insertion here, or later by `set_visibility`.
+#: Who may read an artifact beyond its owner (`I7`): set at insertion here, or later by `set_visibility`.
 _VISIBILITIES = ("private", "project", "shared")
 
 
@@ -96,7 +85,7 @@ def _when(value: object, field: str) -> datetime | None:
 
 
 def _scope_path(raw: object, user: str) -> str | None:
-    """The canonical text of the caller's explicit ``scope`` argument (``V2-D68``: full paths, never expanded).
+    """The canonical text of the caller's explicit ``scope`` argument (full paths, never expanded).
 
     The path is used exactly as given: no profile ``scope_root`` is applied and nothing is constructed from it.
     Through :meth:`Engine.call` the argument is always present, because the entry point's ``scope_writable``
@@ -129,7 +118,7 @@ def _source(raw: object) -> Mapping[str, object]:
 
     A non-``turn`` source may declare ``role``: ``user``, ``assistant`` or ``system``. It exists for the one case the
     engine cannot see by itself -- an application that keeps its own transcript and cites *that* as the evidence (the
-    ChronaMind app's session log, ``V2-D93``). Without it every such claim would be quarantined as third-party, which
+    ChronaMind app's session log). Without it every such claim would be quarantined as third-party, which
     would make the engine unusable for the only deployment it has. A ``turn`` source may **not** declare a role: there
     the role is a column of the row being cited, and a caller-supplied copy of it would be a second source of truth.
     """
@@ -173,7 +162,7 @@ def _evidence_for_source(source: Mapping[str, object], span: str) -> EvidenceInp
 
 
 def _procedure_shape(kind: object, preconditions: object, steps: object) -> ProcedureShape | None:
-    """The validated shape of a procedure write, or ``None`` when the caller gave neither field (E-030).
+    """The validated shape of a procedure write, or ``None`` when the caller gave neither field.
 
     Validated once, here, before any statement runs. A shape on any other kind is refused rather than dropped: a caller
     who sent preconditions believes they were stored. Both refusals are ``validation_error`` (``API_V2.md`` 4.3).
@@ -255,15 +244,20 @@ async def _original_answer(
 
 
 class IngestHandlers:
-    """The W1 write handlers, bound to one :class:`Runtime`."""
+    """Write handlers bound to one :class:`Runtime`."""
 
-    def __init__(self, runtime: Runtime, profile: Profile | None = None, embedder: Embedder | None = None) -> None:
+    def __init__(
+        self,
+        runtime: Runtime,
+        profile: Profile | None = None,
+        embedder: Embedder | None = None,
+        *,
+        enqueue_extraction: bool = False,
+    ) -> None:
         self.runtime = runtime
         self.profile = profile
-        # The deployment's embedder (``V2-D98``), used here as the *document* side: the vector stored with a row must
-        # come from the same model that will encode the questions that read it. ``None`` writes no vector, and the row
-        # is then findable by the lexical arms only -- which is the pre-W3.5 behaviour, not a silent failure.
         self.embedder: Embedder | None = embedder
+        self.enqueue_extraction = enqueue_extraction
 
     async def _document_vector(self, content: str) -> tuple[tuple[float, ...], str] | None:
         """The row's vector and model id, or ``None`` when the deployment embeds nothing.
@@ -293,14 +287,14 @@ class IngestHandlers:
             return None
         return vector, self.embedder.model
 
-    # -- profile configuration (E-019): data, never a branch on the profile's name ------------------------------
+    # -- profile configuration: data, never a branch on the profile's name ------------------------------
 
     def _require_kind(self, kind: Kind) -> None:
         if self.profile is not None and kind not in self.profile.kinds:
             raise EntryError("validation_error", "kind_not_enabled_by_profile")
 
     def _require_source_type(self, source_type: object) -> None:
-        """A bound profile admits only the source types its extractors declare (``V2-D69``, #164).
+        """A bound profile admits only the source types its extractors declare.
 
         Without a profile nothing is narrowed: the declared ``SourceRef`` types of ``_SOURCE_TYPES`` apply, as before.
         """
@@ -380,6 +374,15 @@ class IngestHandlers:
                 if visibility is not None and visibility != "private":
                     await change_visibility(connection, version_id, visibility, schema_name=self.runtime.schema_name)
                 await remember(self.runtime, connection, user, "ingest_episode", key, version_id)
+                if self.enqueue_extraction and source["type"] == "turn":
+                    job = enqueue_slow_lane(
+                        job_id=new_id("job"),
+                        user_id=user,
+                        turn_id=str(source["ref"]),
+                        extractor_version="default",
+                        candidate_fingerprint=canonical_hash(content),
+                    )
+                    await enqueue(connection, job, schema_name=self.runtime.schema_name)
                 answer = await _original_answer(self.runtime, connection, user, version_id, "observed")
                 assert isinstance(answer, Receipt)
                 return answer
@@ -407,7 +410,7 @@ class IngestHandlers:
             semantic_slot = normalize_slot(options.get("semantic_slot"))
         except SlotError as error:
             raise EntryError("validation_error", error.code) from None
-        # `subject_entity` (E-024): the entity this claim is about. Optional: absent keeps the v1 shape
+        # `subject_entity`: the entity this claim is about. Optional: absent keeps the v1 shape
         # (`subject_key='self'`), and `targets_readable` has already proved the entity is in the caller's read set.
         if entity_id is not None and (not isinstance(entity_id, str) or not entity_id.strip()):
             raise EntryError("validation_error", "entity_id_invalid")
@@ -427,7 +430,7 @@ class IngestHandlers:
         if kind not in _ASSERTABLE_KINDS:
             raise EntryError(
                 "validation_error", "kind_not_supported"
-            )  # abstractions come from `infer` (C-021); episodes are never asserted
+            )  # abstractions come from `infer`; episodes are never asserted
         self._require_kind(kind)  # type: ignore[arg-type]
         shape = _procedure_shape(kind, *shape_fields)
         if not isinstance(evidence, Sequence) or isinstance(evidence, str | bytes) or not evidence:
@@ -436,10 +439,10 @@ class IngestHandlers:
         for source in sources:
             self._require_source_type(source["type"])
         spans = [_text(source.get("span"), "source_span") for source in sources]
-        # `V2-D87`: third-party evidence is accepted and structurally quarantined. A claim resting only on sources the
+        # third-party evidence is accepted and structurally quarantined. A claim resting only on sources the
         # engine did not hear from the user cannot be *asserted* as fact -- the caller's mode is overridden, not
         # trusted, because presenting retrieved text as truth is what the channel router exists to prevent. A source
-        # that declares `role` is the exception: the application is saying who spoke (`V2-D93`), the only way a
+        # that declares `role` is the exception: the application is saying who spoke, the only way a
         # deployment with its own transcript can assert the user's own words.
         if all(source["type"] != "turn" and source.get("role") is None for source in sources):
             assertion_mode = "third_party"
@@ -476,7 +479,7 @@ class IngestHandlers:
                 cardinality_hint=cardinality,
                 um_facet=um_facet,
                 # `single_valued` is what switches the conflict pipeline on: only a single-valued claim can supersede
-                # another, and only it is exclusive within its slot (migration 24). `multi` keeps the pre-W3.5 shape.
+                # another, and only it is exclusive within its slot. `multi` remains non-exclusive.
                 single_valued=cardinality == "single",
                 content=content,
                 valid_from=start or recorded,
@@ -506,7 +509,7 @@ class IngestHandlers:
                 embedding_model=None if document is None else document[1],
             )
             if shape is not None and await _stored(self.runtime, connection, user, version_id):
-                # E-030: the procedure's preconditions and steps, in the same transaction as the procedure itself. The
+                # the procedure's preconditions and steps, in the same transaction as the procedure itself. The
                 # gate may store no row for this candidate (it reinforces an identical existing version instead);
                 # then there is no procedure to attach a shape to, and the existing version keeps its own.
                 await record_shape(
@@ -552,13 +555,10 @@ def register_ingest_handlers(
     profile: Profile | None = None,
     *,
     embedder: Embedder | None = None,
+    enqueue_extraction: bool = False,
 ) -> IngestHandlers:
-    """Wire ``ingest_episode``, ``assert`` and ``ingest_artifact`` onto ``engine``.
-
-    ``profile`` decides the enabled kinds and the retention defaults; ``embedder`` is the deployment's model, used for
-    the **document** side of the dense arm so a row written here is findable by the vector the read path computes.
-    """
-    handlers = IngestHandlers(runtime, profile, embedder)
+    """Wire ``ingest_episode``, ``assert`` and ``ingest_artifact`` onto ``engine``."""
+    handlers = IngestHandlers(runtime, profile, embedder, enqueue_extraction=enqueue_extraction)
     table: Mapping[str, Handler] = {
         "ingest_episode": handlers.ingest_episode,
         "assert": handlers.assert_,

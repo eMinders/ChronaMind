@@ -1,4 +1,4 @@
-"""Profile schema: configuration, never forks (E-019, V2-D08).
+"""Profile schema: configuration, never forks.
 
 A *profile* is data that says how one application (conversational, coding, research, enterprise)
 uses the single engine: which kinds it stores, which extractors feed it, which inference operators
@@ -31,9 +31,9 @@ from custom_memory_engine.model.association import ASSOCIATION_TYPES, validate_c
 from custom_memory_engine.model.axes import FACETS, KINDS, RETENTIONS, SHORT_RETENTION_KINDS, Kind, Retention
 from custom_memory_engine.scope.paths import ScopeError, parse_scope
 
-PLACEHOLDER_V2_D14 = "placeholder:V2-D14"
-#: Default per-facet abstraction expiry windows from ``DECISIONS_V2.md`` ``V2-D14``.
-V2_D14_EXPIRY_DAYS: dict[str, int] = {
+PLACEHOLDER_DEFAULT = "placeholder:default"
+#: Default per-facet abstraction expiry windows (in days).
+DEFAULT_FACET_EXPIRY_DAYS: dict[str, int] = {
     "preference": 180,
     "goal": 90,
     "constraint": 365,
@@ -93,7 +93,7 @@ class RetentionPolicy(_Strict):
 
     defaults: dict[Kind, Retention]
     promote_to_durable: bool = False
-    status: Literal["v1_semantics", "placeholder:V2-D14", "decided"] = PLACEHOLDER_V2_D14
+    status: Literal["v1_semantics", "placeholder:default", "placeholder:V2-D14", "decided"] = PLACEHOLDER_DEFAULT
 
     @model_validator(mode="after")
     def _floors(self) -> Self:
@@ -108,10 +108,10 @@ class RetentionPolicy(_Strict):
 
 
 class ExpiryPolicy(_Strict):
-    """Abstraction expiry in days, per facet. Profiles can override the V2-D14 defaults."""
+    """Abstraction expiry in days, per facet. Profiles can override the default windows."""
 
     days_by_facet: dict[str, Annotated[int, Field(ge=1, le=3650)]] = Field(default_factory=dict)
-    status: Literal["placeholder:V2-D14", "decided"] = PLACEHOLDER_V2_D14
+    status: Literal["placeholder:default", "placeholder:V2-D14", "decided"] = PLACEHOLDER_DEFAULT
 
     @field_validator("days_by_facet")
     @classmethod
@@ -157,7 +157,7 @@ class AssociationTypeExtension(_Strict):
 
 
 class AssociationPolicy(_Strict):
-    """The per-artifact association degree cap (V2-D13) and any extra association types."""
+    """The per-artifact association degree cap and any extra association types."""
 
     degree_cap: int = 32
     extensions: tuple[AssociationTypeExtension, ...] = ()
@@ -252,7 +252,7 @@ class Profile(_Strict):
 
 def facet_expiry_days(profile: Profile | None) -> dict[str, int]:
     """Approved facet windows with the deployment's explicit overrides."""
-    return {**V2_D14_EXPIRY_DAYS, **(profile.abstraction_expiry.days_by_facet if profile else {})}
+    return {**DEFAULT_FACET_EXPIRY_DAYS, **(profile.abstraction_expiry.days_by_facet if profile else {})}
 
 
 def parse_profile(document: object) -> Profile:
@@ -304,7 +304,8 @@ def conversational() -> Profile:
 __all__ = [
     "CHANNELS",
     "MAX_ASSOCIATION_EXTENSIONS",
-    "PLACEHOLDER_V2_D14",
+    "DEFAULT_FACET_EXPIRY_DAYS",
+    "PLACEHOLDER_DEFAULT",
     "SCHEMA_VERSION",
     "SOURCE_TYPES",
     "AssociationPolicy",

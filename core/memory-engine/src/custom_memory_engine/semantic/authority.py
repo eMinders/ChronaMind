@@ -1,4 +1,4 @@
-"""Deterministic authority: `USER > SYSTEM > ASSISTANT > THIRD_PARTY`, derived, never declared (``V2-D88``).
+"""Deterministic authority: `USER > SYSTEM > ASSISTANT > THIRD_PARTY`, derived, never declared.
 
 Veracium's contribution to the 2026 state of the art is not a prompt instruction -- it is the observation that a
 memory engine which lets retrieved text influence what it believes has no trustworthy beliefs at all. The mechanism is
@@ -73,11 +73,10 @@ def rank_for(source_type: str, evidence_role: str | None = None) -> Authority:
     return TURN_ROLES.get(evidence_role, THIRD_PARTY)
 
 
-def strongest(ranks: Iterable[Authority]) -> Authority:
-    """The weakest (numerically greatest) rank in a set: a claim is only as authoritative as its weakest support.
+def weakest_authority(ranks: Iterable[Authority]) -> Authority:
+    """Return the weakest (numerically greatest) rank: a claim is only as authoritative as its weakest support.
 
-    Overflow is the right default, because the alternative -- taking the strongest -- lets a claim attach one user
-    quote as cover for nine web pages. An empty set is third-party for the same reason.
+    An empty set defaults to third-party.
     """
     found = list(ranks)
     if not found:
@@ -87,7 +86,7 @@ def strongest(ranks: Iterable[Authority]) -> Authority:
 
 def version_authority(evidence: Sequence[tuple[str, str | None]]) -> Authority:
     """The rank of an artifact from its ``(source_type, evidence_role)`` pairs."""
-    return strongest(rank_for(source_type, role) for source_type, role in evidence)
+    return weakest_authority(rank_for(source_type, role) for source_type, role in evidence)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +155,6 @@ __all__ = [
     "may_supersede",
     "quarantine",
     "rank_for",
-    "strongest",
     "version_authority",
+    "weakest_authority",
 ]

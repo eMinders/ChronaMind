@@ -1,4 +1,4 @@
-"""Deterministic grounding of an extracted claim: the quote exists, and the specifics appear (``V2-D88``).
+"""Deterministic grounding of an extracted claim: the quote exists, and the specifics appear.
 
 A model that produces a plausible sentence and a fabricated citation is the single most dangerous failure mode in a
 memory engine, because the result is indistinguishable from a true memory *after* storage. Two checks make it
@@ -147,23 +147,30 @@ MIN_QUOTE_CHARACTERS = 3
 type SourcedText = tuple[str, Literal["user", "assistant", "system", "tool", "file", "event", "external"]]
 
 
-def ground_text(claim_text: str, quote: str, sources: Sequence[SourcedText]) -> GroundingVerdict:
-    """Ground a quote and its specifics against a *set* of source fragments.
+def ground_text(
+    claim_text: str,
+    quote: str,
+    sources: Sequence[SourcedText],
+    *,
+    declared_specifics: Sequence[str] = (),
+) -> GroundingVerdict:
+    """Ground a quote and its specifics against a set of source fragments.
 
-    Multiple sources matter for non-turn evidence: a claim assembled from a tool's output and a file's diff must be
-    licensed by one of them, and its specifics must appear in the **same** fragment as the quote -- a number taken from
-    a different document would otherwise be "present" for the wrong reason.
+    Every specific (number, date, identifier, or model-declared specific) must appear in the same source
+    fragment that licenses the verbatim quote.
     """
     if not sources:
         return GroundingVerdict(False, ("no_source",))
     if len(normalize(quote)) < MIN_QUOTE_CHARACTERS:
         return GroundingVerdict(False, ("quote_too_short",))
+    declared = tuple(normalize(item) for item in declared_specifics if item)
     quoted_anywhere = False
     for text, _role in sources:
         if not quote_grounded(quote, text):
             continue
         quoted_anywhere = True
-        if not specifics_in(claim_text, text):
+        haystack = normalize(text)
+        if not specifics_in(claim_text, text) and all(item in haystack for item in declared):
             return GroundingVerdict(True, ())
     return GroundingVerdict(False, ("specifics_not_in_source" if quoted_anywhere else "quote_not_in_source",))
 

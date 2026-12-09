@@ -1,1 +1,1 @@
-"""Grounding policy per declared source type (V2-D41)."""
+"""Grounding policy per declared source type."""

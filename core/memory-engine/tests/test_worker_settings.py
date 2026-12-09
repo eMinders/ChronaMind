@@ -32,7 +32,7 @@ def test_an_existing_positional_poll_interval_keeps_its_meaning() -> None:
     assert not settings.include_current_self_preferences
 
 
-@pytest.mark.parametrize("version", [None, "extract-v4", "extract-v4-anchored", "extract-v5"])
+@pytest.mark.parametrize("version", [None, "extract-v4", "extract-v5", "extract-v6-contextual-preference"])
 def test_the_selected_extractor_prompt_is_part_of_its_version(version: str | None) -> None:
     environment = BASE if version is None else {**BASE, "CME_EXTRACTOR_PROMPT_VERSION": version}
     extractor = settings_from_environment(environment).extractor

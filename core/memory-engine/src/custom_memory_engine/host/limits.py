@@ -1,4 +1,4 @@
-"""Transport-layer rate limits and concurrency bounds for the HTTP host (``#251``, ``V2-D117``).
+"""Transport-layer rate limits and concurrency bounds for the HTTP host.
 
 Both guards are keyed by the authenticated principal (never by IP, header, or body field), so one saturated
 caller cannot exhaust the shared database pool or starve another caller's reads. Refusals raise

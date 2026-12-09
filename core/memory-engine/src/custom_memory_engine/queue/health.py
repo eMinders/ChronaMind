@@ -1,4 +1,4 @@
-"""Queue health for the slow-lane worker (``V2-D103``).
+"""Queue health for the slow-lane worker.
 
 The *rule* lives here — engine code, no model imports, no HTTP — and `scripts/worker_healthcheck.py` is the CLI a
 container or a systemd unit runs. That split is not cosmetic: `tests/` may not import `scripts/` (a boundary rule

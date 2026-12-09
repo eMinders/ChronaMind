@@ -46,7 +46,7 @@ from custom_memory_engine.deletion.closure import guard_verification_commit
 from custom_memory_engine.engine.expiry import expiry_instant
 from custom_memory_engine.engine.heldout_admission import evaluate_heldout
 from custom_memory_engine.engine.staleness import compute_closure
-from custom_memory_engine.profile import V2_D14_EXPIRY_DAYS
+from custom_memory_engine.profile import DEFAULT_FACET_EXPIRY_DAYS
 from custom_memory_engine.scope.access import ReadSet, row_visible
 from custom_memory_engine.security.audit_guard import content_free_details
 from custom_memory_engine.soundness.admission import (
@@ -216,7 +216,7 @@ async def record_verification(
     expected_blocks: tuple[int, int] | None = None,
     expected_block_history: str | None = None,
     family_size_bound: int | None = None,
-    expiry_days: Mapping[str, int] = V2_D14_EXPIRY_DAYS,
+    expiry_days: Mapping[str, int] = DEFAULT_FACET_EXPIRY_DAYS,
 ) -> str:
     """Record a held-out verification, pin support/held-out artifacts, and enforce admission bounds (``I11``).
 
@@ -440,7 +440,7 @@ async def record_verification(
                 user_id,
                 artifact_id,
                 "verification_recorded",
-                # Content-free (V2-D54): the outcome code and pinning status only.
+                # Content-free: the outcome code and pinning status only.
                 Jsonb(content_free_details({"reason_code": record.outcome, "pinning_status": "pinned"})),
             ),
         )

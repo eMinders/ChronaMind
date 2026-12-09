@@ -1,11 +1,9 @@
 # ChronaMind V2 — Inference Verification Statistics
 
-**Status:** Normative and binding. V2 was approved as the canonical plan on 2026-10-31 (see `APPROVAL.md`). *Until r4.2 this read "within the V2 proposal (V2 overall: Proposed)".* Replaces the inference-verification prose in
-`ARCHITECTURE_V2.md` §7 and `RESEARCH_PROGRAM_V2.md` §3.3–§3.5, and supersedes
-`V2-D02` (in part), `V2-D03` (in part), and the `V2-D15` suggestion.
-**Written after independently reassessing the user's three concerns.** Two of them
-were right, one was right about the problem and wrong about the recommended fix, and
-my own V2 got three things wrong. All corrections are recorded in §8.
+**Status:** Normative and binding (`V2-D18`–`V2-D23`, `V2-D30`, `V2-D31`, `V2-D40`). Governs inference
+verification (`custom_memory_engine.soundness.admission`, `custom_memory_engine.engine.heldout_admission`,
+`evaluation/stats/`) and supersedes `V2-D02` (in part), `V2-D03` (in part), and `V2-D15`. All numerical
+examples in this document are verified in CI by `scripts/check_statistics.py`.
 
 ---
 
@@ -33,10 +31,9 @@ censored, with unknown base rates.** That combination breaks most textbook tools
 
 ## 2. Counter-support: the three-state evidence ledger
 
-### 2.1 The decision the user challenged, and my reassessment
+### 2.1 Why mandatory non-empty counter-sets were superseded (`V2-D18`)
 
-V2-D03 required a **non-empty counter-set** for every abstraction. That is wrong, and
-the user is right to flag it. Three reasons:
+`V2-D03` originally required a **non-empty counter-set** for every abstraction. That requirement is superseded by `V2-D18` for three reasons:
 
 1. **It conflates two different things.** "Observed a counterexample" and "had no
    opportunity to observe one" are not the same evidence. Mandating non-empty forces
@@ -231,10 +228,9 @@ document carries a checked numerical table instead of prose approximations.
 > ("at one-sided 97.5%") and its own verdict. The system-convention value is
 > **0.1194** (`1 − 0.025^{1/29}`), giving `confidence_lower = 0.8806`. The verdict is
 > unchanged — still not admissible at `τ = 0.90` — but the row was arithmetically wrong.
-> `scripts/check_statistics.py` now asserts every row of this table, so the class of
-> error cannot recur silently. Recorded in `audits/PLAN_CORRECTION_REGISTER.md` (A1).
+> `scripts/check_statistics.py` asserts every row of this table in CI so arithmetic errors cannot recur silently.
 
-> **Application point (r7, `V2-D40`).** This rule gates the `inferred → inferred(verified)`
+> **Application point (`V2-D40`).** This rule gates the `inferred → inferred(verified)`
 > transition, together with held-out verification; it does not gate creation. A
 > non-admissible abstraction is stored as an unverified hypothesis (the "hypothesis only"
 > rows above). The engine implementation is `custom_memory_engine.soundness.admission`,
@@ -262,9 +258,7 @@ decides admission. This resolves `V2-D15`.
 
 ## 5. Conformal methods: valid, but only in the right variant
 
-The user asked whether conformal methods are appropriate. Answer: **yes for interval
-predictions, no in the naive form, and it is the wrong tool for the binary admission
-decision.**
+Conformal methods are appropriate **for interval predictions in blocked/adaptive form, never in naive split form, and never for binary admission decisions (`V2-D23`).**
 
 | Question | Verdict |
 |---|---|
@@ -290,8 +284,7 @@ Use:
 
 ### 5.2 The sparse-user problem: hierarchy, not a bigger test
 
-The deepest issue the user raised is not "which test" but "**there is not enough data
-about this one person.**" No single-user method fixes that; the fix is structural:
+The core statistical challenge for sparse users is **limited per-user sample size**. No single-user test resolves that; the solution is structural:
 
 > **Per-user estimates are shrunk toward a population prior over users, with partial
 > pooling, and the amount of shrinkage is itself estimated from the data.**
@@ -304,8 +297,7 @@ p_i ~ Beta(μ_facet · κ_facet, (1 − μ_facet) · κ_facet)      # user i's r
 k_i | o_i, p_i ~ Binomial(o_i, p_i)                          # observed
 ```
 
-- `μ_facet`, `κ_facet` are learned across users within the profile (the *only*
-  legitimate use of cross-user data, and it is aggregate, never per-item).
+- `μ_facet`, `κ_facet` are learned across users within the profile (aggregate only, never per-item) over a **90-day rolling window** requiring a **cohort minimum of `>= 10` users**, falling back conservatively to a uniform `Beta(1, 1)` prior when below floor (`V2-D31`; currently implemented in `evaluation/stats/pooling.py`).
 - A new user with `o = 3` inherits the facet prior: the posterior is wide and
   **honestly** so — which means few user-model claims are admissible early. That is
   the correct behaviour, and it is what "cold start" should feel like.
@@ -389,8 +381,7 @@ wide intervals rather than narrow lies.
 
 ## 6. Held-out verification: what it must actually be
 
-The user asked to distinguish "actual counterevidence" from "absence of observed
-counterevidence." Applied to held-out verification, the requirement becomes:
+Distinguishing actual counterevidence from absence of opportunity requires strengthening held-out verification beyond simple item disjointness:
 
 | V2 said | Problem | Now |
 |---|---|---|
@@ -416,24 +407,18 @@ anti-conservative — the exact issue v1's sign-flip test handled by clustering.
 
 ---
 
-## 8. Corrections to my own V2 (recorded, not hidden)
+## 8. Statistical corrections & superseded rules
 
-| Item | V2 said | Status | Why |
+| Item | Prior rule | Status | Why |
 |---|---|---|---|
 | `V2-D03` mandatory non-empty counter-set | required | **AMENDED** (§2.2) | Conflated absence-of-opportunity with counterevidence; unsatisfiable for stable preferences; incentivised fabrication. |
 | `ARCHITECTURE_V2.md` §2.2 "ECE gate" | admission requirement | **REPLACED** (§4.2) | ECE is a batch statistic, circular as an admission rule, and gameable. |
 | `ARCHITECTURE_V2.md` §8 "split-conformal check" | verification method | **REPLACED** (§5) | Split conformal assumes exchangeability, which time-ordered user data violates. |
 | `V2-D15` (conformal vs Platt vs isotonic) | open decision | **RESOLVED** (§4.3, §5) | Different tools for different questions; conformal is for intervals, CP bounds are for admission. |
-| `RESEARCH_PROGRAM_V2.md` §3.3 held-out verification | item-disjoint only | **STRENGTHENED** (§6) | Item disjointness admits near-duplicate leakage. |
-| **r3:** `1 − CP_upper(k, o)` used `u` as success | admission bound | **CRITICAL FIX** (§2.2, §4.2) | Unknown observations were treated as successes. `s=5,k=0,u=45` was admitted at τ=0.90; correct bound is 0.033. |
-| **r3:** one-sided 95% and two-sided 95% mixed | convention | **FIXED** (§4.2) | Moved the zero-counter threshold from 36 to 29; made inference and deletion incommensurable. |
-| **r3:** "exact" claimed for CP under temporal correlation | guarantee wording | **FIXED** (§5.4) | CP is only exchangeability-exact; under autocorrelation it is anti-conservative. Qualifiers now mandatory. |
-
-The user's three concerns: **counter-support → right problem, wrong fix** (opportunity
-ledger instead of mandatory counters); **ECE → correct diagnosis** (removed as gate);
-**conformal → right instinct, must be the block/adaptive variant, and it is not the
-admission tool**. Net: two of my decisions were genuinely wrong, and the third needed
-specification rather than reversal.
+| Held-out verification disjointness | item-disjoint only | **STRENGTHENED** (§6) | Item disjointness admits near-duplicate leakage; temporal + contextual disjointness required. |
+| `1 − CP_upper(k, o)` treating `u` as success | admission bound | **FIXED** (§2.2, §4.2) | Unknown observations must count as non-support in the upper failure bound (`s=5,k=0,u=45` gives 0.033, not admissible at τ=0.90). |
+| Mixed one-sided 95% and two-sided 95% | convention | **FIXED** (§4.2) | Standardized on one-sided 97.5% (`α = 0.05` two-sided) so inference and deletion bounds are commensurable. |
+| "Exact" claimed for CP under temporal correlation | guarantee wording | **FIXED** (§5.4) | CP is exact under exchangeability only; under autocorrelation conservative dependence bounds are mandatory. |
 
 ---
 
@@ -452,8 +437,7 @@ specification rather than reversal.
 
 ## 10. Reproducible numerical validation
 
-Every number quoted in this document is produced by one script, and the script is part of
-the reproducibility pack (`R-031`). Required before `SD-002` is accepted:
+Every number quoted in this document is verified in CI by `scripts/check_statistics.py`:
 
 ```python
 # scripts/check_statistics.py — run: uv run python scripts/check_statistics.py

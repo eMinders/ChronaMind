@@ -1,4 +1,4 @@
-"""Atomic, checksum-bound provisioning of the independent RL-040 schema."""
+"""Atomic, checksum-bound schema migration runner for the memory engine."""
 
 import argparse
 import asyncio
@@ -93,16 +93,16 @@ TABLES = (
     "negative_constraint",
     "api_idempotency",
     "entity_link",
-    "outcome_stats",  # migration 20 (E-027): the minimal procedure-stats substrate E-030 extends
-    "procedure_shape",  # migration 21 (E-030): a procedure's preconditions and steps
-    "export_snapshot",  # migration 25 (E-038/F11): the durable, epoch-bound export manifest
-    "artifact_provenance",  # migration 29 (I2, V2-D110): provenance for non-memory structural artifacts
-    "entity_mention",  # migration 30 (I8, V2-D111): claim-to-entity mentions inside deletion closure
-    "verification_artifact",  # migration 31 (I11, V2-D112): pinned support & held-out artifacts
-    "erasure_marker",  # migration 33 (T-46, V2-D125): what a deletion erased besides its target, as keyed digests
-    "erased_turn",  # migration 33 (T-46, V2-D125): stored turns a deletion marked, never extracted again
-    "restore_reconciliation",  # migration 33 (T-46, V2-D125): the database the erasure journal was last replayed into
-    "cost_event",  # migration 36 (C-027): content-free cognition accounting events
+    "outcome_stats",
+    "procedure_shape",
+    "export_snapshot",
+    "artifact_provenance",
+    "entity_mention",
+    "verification_artifact",
+    "erasure_marker",
+    "erased_turn",
+    "restore_reconciliation",
+    "cost_event",
 )
 FUNCTIONS = (
     "clock_now",
@@ -129,24 +129,24 @@ FUNCTIONS = (
     "fill_scope_path",
     "guard_creator_fixed",
     "enforce_entry_records",
-    "guard_outcome_stats",  # migration 20 (E-027)
-    "guard_procedure_shape",  # migration 21 (E-030): kind, immutability and the precondition grammar
-    "guard_export_snapshot_append_only",  # migration 25 (E-038/F11): a manifest is evidence of what was exported
-    "prevent_derivation_cycle",  # migration 22 (E-037): acyclic memory_derivation at write time (F9)
-    "delete_exclusive_turns",  # migration 22 (E-037): S-08 exclusive turn deletion inside a deletion transaction
-    "clear_retired_tombstone_content",  # migration 22 (E-037): V2-D50 rule 3 tombstone vector/shape removal
-    "deletion_in_this_transaction",  # migration 22 (E-037): the gate of the two helpers and the tombstone exception
-    "delete_orphaned_entities",  # migration 27 (V2-D108) / 30 (V2-D111): a deletion erases the entities it orphans
-    "enforce_artifact_provenance",  # migration 29 (I2, V2-D110): deferred provenance check on association/entity/link
-    "mark_artifact_provenance_source_deleted",  # migration 29 (I2, V2-D110): source-deleted tombstoning on MV delete
-    "cascade_artifact_provenance_delete",  # migration 29 (I2, V2-D110): cleanup on artifact deletion
-    "delete_orphaned_mention_entities",  # migration 30 (I8, V2-D111): memory-scope erasure of mention entities
-    "guard_verification_artifact_append_only",  # migration 31 (I11, V2-D112): append-only verification artifacts
-    "enforce_verification_artifacts",  # migration 31 (I11, V2-D112): pinned verification requires both sides
-    "guard_scope_identity",  # migration 32 (I7, V2-D113): scope_path is immutable on the three artifact tables
-    "guard_verification_pinning_status",  # migration 31 (I11, V2-D124): the legacy status is not caller-settable
+    "guard_outcome_stats",
+    "guard_procedure_shape",
+    "guard_export_snapshot_append_only",
+    "prevent_derivation_cycle",
+    "delete_exclusive_turns",
+    "clear_retired_tombstone_content",
+    "deletion_in_this_transaction",
+    "delete_orphaned_entities",
+    "enforce_artifact_provenance",
+    "mark_artifact_provenance_source_deleted",
+    "cascade_artifact_provenance_delete",
+    "delete_orphaned_mention_entities",
+    "guard_verification_artifact_append_only",
+    "enforce_verification_artifacts",
+    "guard_scope_identity",
+    "guard_verification_pinning_status",
 )
-# Parameterized SQL argument lists for non-zero-arg functions in FUNCTIONS so reset() drops them cleanly.
+# Parameterized SQL argument lists for non-zero-arg functions in FUNCTIONS so reset drops them cleanly.
 FUNCTION_ARG_TYPES: Mapping[str, str] = {
     "delete_exclusive_turns": "text, text[]",
     "clear_retired_tombstone_content": "text, text[]",
@@ -196,7 +196,8 @@ class MigrationConfig(BaseModel):
         cls, environ: Mapping[str, str] | None = None, *, schema_name: str = "cme_engine"
     ) -> "MigrationConfig":
         values = os.environ if environ is None else environ
-        return cls(database_url=SecretStr(values.get("RL_DATABASE_URL", "")), schema_name=schema_name)
+        url = values.get("CME_DATABASE_URL") or values.get("RL_DATABASE_URL", "")
+        return cls(database_url=SecretStr(url), schema_name=schema_name)
 
 
 class MigrationStatus(BaseModel):
@@ -363,7 +364,7 @@ class MigrationRunner:
         """Lift ``FORCE ROW LEVEL SECURITY`` on this schema's own relations; return them for restoration.
 
         ``FORCE`` binds the table owner, and a migration is applied by that owner, so a backfill's unqualified
-        ``UPDATE``/``INSERT ... SELECT`` matches zero rows and a following ``SET NOT NULL`` then fails. Migrations 5, 8
+        ``UPDATE``/``INSERT... SELECT`` matches zero rows and a following ``SET NOT NULL`` then fails. Migrations 5, 8
         and 9 backfill that way, so a populated schema could not be upgraded by any role that does not bypass RLS. The
         migration sources are checksum-bound and cannot carry the fix, so the runner lifts ``FORCE`` around each
         migration body and restores it before recording the catalog. Only this schema's relations are touched.
@@ -477,7 +478,7 @@ class MigrationRunner:
         return MigrationStatus(**fields, state="applied")
 
     async def _record_reconciliation(self, connection: AsyncConnection) -> None:
-        """Stamp a database this runner created from nothing as reconciled by its own history (`T-46`, `V2-D125`).
+        """Stamp a database this runner created from nothing as reconciled by its own history (`T-46`).
 
         Only a fresh install: an *upgrade* is not stamped, because a dump taken before migration 33 is upgraded too,
         and stamping it would silently mark a restored copy as reconciled. That case is reconciled by the journal
@@ -525,7 +526,7 @@ class MigrationRunner:
         #
         # `pg_trgm` is here for the same reason as `vector` and `btree_gist`, and migration 23 depends on it: the
         # migration runs with the managed schema first on `search_path`, so an extension it created itself would land
-        # *inside* the schema -- where `reset`'s `DROP SCHEMA ... RESTRICT` refuses to run and where the catalog
+        # *inside* the schema -- where `reset`'s `DROP SCHEMA... RESTRICT` refuses to run and where the catalog
         # fingerprint would start carrying another project's functions. Bootstrapping it here keeps every extension in
         # `public`, which is what the postcondition below asserts.
         for extension in EXTENSIONS:
@@ -578,7 +579,7 @@ class MigrationRunner:
             else:
                 raise MigrationError(status.reason or "schema_not_applicable")
             if fresh:
-                # a schema created from nothing is reconciled by construction; an upgraded one is not (V2-D125)
+                # a schema created from nothing is reconciled by construction; an upgraded one is not
                 await self._record_reconciliation(connection)
             status = await self._status(connection, sources)
             if status.state != "applied":

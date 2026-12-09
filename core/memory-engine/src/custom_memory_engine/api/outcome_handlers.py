@@ -1,4 +1,4 @@
-"""The ``record_outcome`` handler (E-027; ``API_V2.md`` 4.5, ``V2-D75``).
+"""The ``record_outcome`` handler (``API_V2.md`` 4.5).
 
 Same contract as :mod:`api.handlers`: reached only through :meth:`api.entry.Engine.call`, run as the caller under the
 restricted role, static errors only. ``targets_readable`` has already required the procedure to be in the caller's read

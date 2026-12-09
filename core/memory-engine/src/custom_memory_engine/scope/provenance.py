@@ -1,10 +1,10 @@
-"""Privacy-preserving provenance references (I17; V2-D37, resolves B-03).
+"""Privacy-preserving provenance references (I17).
 
 ``ARCHITECTURE_V2.md`` §9.3 rendered an unreadable source as "id + scope + type".
 ``I17`` requires that such a reference expose "no content and no existence oracle",
 and §5.2 forbids the equivalent entity oracle. The scope path names the other
 tenant and its project structure, and the raw source id is a probe handle, so both
-are withheld. The decision (V2-D37):
+are withheld. The decision:
 
 * **Readable source** (the caller's read set covers its scope and visibility):
   the full reference — source id, scope, source type, derivation type.

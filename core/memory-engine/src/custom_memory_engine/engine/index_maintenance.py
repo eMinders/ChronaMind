@@ -1,4 +1,4 @@
-"""Index maintenance: ``rebuild_index``'s plan, its worker, and its two execution shapes (``A-014``).
+"""Index maintenance: ``rebuild_index``'s plan, its worker, and its two execution shapes.
 
 ``API_V2.md`` §4.7 gives ``rebuild_index(ctx, index: fts|vector|closure_hash) -> JobId``. Nothing implemented it, so an
 operator whose full-text or vector index had bloated had no supported way to rebuild it — and ``closure_hash`` is not
@@ -7,7 +7,7 @@ touch, because it is computed by Python over the lineage graph.
 
 Three logical indexes, two execution shapes, and the difference is not cosmetic:
 
-* ``fts`` — the GIN indexes on ``content_fts`` and ``content_fts_simple``. ``REINDEX ... CONCURRENTLY``, therefore
+* ``fts`` — the GIN indexes on ``content_fts`` and ``content_fts_simple``. ``REINDEX... CONCURRENTLY``, therefore
   **outside** any transaction.
 * ``vector`` — the HNSW graph of every embedding slot (``vector(384)`` and the four ``halfvec`` slots). Same shape.
 * ``closure_hash`` — no catalog object at all: recompute ``abstraction_stats.closed_over_hash`` for the tenant, row by
@@ -25,7 +25,6 @@ which is exactly the kind of difference that only shows up in production.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -97,7 +96,7 @@ class RebuildOutcome:
 async def reindex_concurrently(connection: AsyncConnection, index: str, *, schema_name: str) -> RebuildOutcome:
     """``REINDEX INDEX CONCURRENTLY`` every physical index of ``index``.
 
-    The connection must be **idle and autocommit**: PostgreSQL refuses ``REINDEX ... CONCURRENTLY`` inside a
+    The connection must be **idle and autocommit**: PostgreSQL refuses ``REINDEX... CONCURRENTLY`` inside a
     transaction
     block, and the pool's autocommit connection is the only shape that satisfies that. It is checked rather than
     assumed,
@@ -153,10 +152,14 @@ async def reseal_closure_hashes(
     versions = sql.Identifier(schema_name, "memory_version")
     stats = sql.Identifier(schema_name, "abstraction_stats")
     async with connection.cursor(row_factory=tuple_row) as cursor:
+        # Never overwrite a non-null closed_over_hash on a verified abstraction: changing it without
+        # re-verification would silently clear staleness after an ancestor change or deletion.
         await cursor.execute(
             sql.SQL(
                 "SELECT v.id FROM {v} AS v JOIN {s} AS s ON s.version_id = v.id AND s.user_id = v.user_id"
-                " WHERE v.user_id = %s AND v.kind = 'abstraction' ORDER BY v.id LIMIT %s"
+                " WHERE v.user_id = %s AND v.kind = 'abstraction'"
+                " AND (s.closed_over_hash IS NULL OR s.verification_status <> 'verified')"
+                " ORDER BY v.id LIMIT %s"
             ).format(v=versions, s=stats),
             (user_id, limit),
         )
@@ -186,11 +189,6 @@ async def perform_inline(connection: AsyncConnection, job: Job, *, schema_name: 
     return await reseal_closure_hashes(connection, job.user_id, schema_name=schema_name)
 
 
-def name_is_safe(name: str) -> bool:
-    """A physical index name is interpolated into DDL, so it is checked to be an identifier before it is used."""
-    return re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", name) is not None
-
-
 __all__ = [
     "JOB_KIND",
     "LOGICAL_INDEXES",
@@ -201,7 +199,6 @@ __all__ = [
     "RebuildOutcome",
     "job_for",
     "logical_index",
-    "name_is_safe",
     "perform_inline",
     "reindex_concurrently",
     "reseal_closure_hashes",

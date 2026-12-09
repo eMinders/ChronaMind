@@ -1,4 +1,4 @@
-"""A local sentence-embedding model over ``onnxruntime`` (``V2-D94``).
+"""A local sentence-embedding model over ``onnxruntime``.
 
 The dense retrieval arm needs vectors, and the model provider this deployment uses does not serve an ``/embeddings``
 endpoint (it answers ``404 Endpoint not supported``). Rather than leave the arm unmeasurable — or hand the engine's
@@ -203,19 +203,10 @@ __all__ = [
 
 
 def model_fingerprint(assets: EmbeddingAssets) -> str:
-    """A short digest of the model bytes: what a re-embedding rollout compares to decide a slot is stale.
+    """Content-addressed digest of the model weights and tokenizer bytes."""
+    from custom_memory_engine.integrations.onnx_assets import fingerprint_files
 
-    Content-addressed on the two files that determine the vector (`model.onnx` and `tokenizer.json`), not on the
-    directory name: renaming a cached directory must not look like a different model.
-    """
-    import hashlib
-
-    digest = hashlib.sha256()
-    for name in ("model.onnx", "tokenizer.json"):
-        with (assets.directory / name).open("rb") as handle:
-            for block in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(block)
-    return digest.hexdigest()[:32]
+    return fingerprint_files(assets.directory, ("model.onnx", "tokenizer.json"))
 
 
 def describe(assets: EmbeddingAssets) -> str:

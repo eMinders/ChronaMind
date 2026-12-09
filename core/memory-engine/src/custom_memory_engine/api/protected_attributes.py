@@ -9,26 +9,31 @@ from collections.abc import Mapping
 # Versioned vocabulary. Matching is deliberately performed before inference and is
 # independent of the selected facet or operator. These are policy categories and
 # common surface forms, rather than a classifier or a claim about the input.
-POLICY_VERSION = "protected-attributes-v2"
+POLICY_VERSION = "protected-attributes-v3"
 _PROTECTED_TERMS = frozenset(
     {
-        "age",
-        "aged",
-        "minor",
+        "age group",
+        "user age",
+        "my age",
+        "minor child",
         "gender",
-        "sex",
-        "race",
+        "gender identity",
+        "biological sex",
+        "racial",
+        "race ethnicity",
         "ethnicity",
         "ethnic",
         "religion",
         "religious",
-        "faith",
+        "religious faith",
         "disability",
-        "disabled",
+        "physically disabled",
+        "mentally disabled",
         "health",
         "medical",
+        "medical condition",
+        "health condition",
         "diagnosis",
-        "condition",
         "mental health",
         "neurodivergent",
         "sexual orientation",
@@ -62,6 +67,8 @@ _PROTECTED_TERMS = frozenset(
         "الجنسية",
     }
 )
+# Common non-demographic technical phrases containing "health" that must not trigger refusal.
+_BENIGN_TECHNICAL = re.compile(r"\b(?:health check|health checks|health endpoint|service health|system health)\b")
 _TOKEN = re.compile(r"[\W_]+", re.UNICODE)
 _ARABIC_VARIANTS = str.maketrans("أإآٱىة", "ااااية")
 
@@ -84,7 +91,8 @@ def contains_protected_attribute(*values: object) -> bool:
     while pending:
         value = pending.pop()
         if isinstance(value, str):
-            if _PROTECTED.search(_normalise(value)):
+            normalised = _BENIGN_TECHNICAL.sub(" ", _normalise(value))
+            if _PROTECTED.search(normalised):
                 return True
         elif isinstance(value, (Mapping, tuple, list)) and id(value) not in visited:
             visited.add(id(value))

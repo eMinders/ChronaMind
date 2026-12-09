@@ -12,11 +12,11 @@ import pytest
 from chronamind_cognition.candidates import Method, Predicate
 from chronamind_cognition.pipeline import (
     CheckContradiction,
-    DevelopmentSplit,
     Discover,
     UpdateFacet,
+    VerificationSplit,
     Verify,
-    run_development_reflection,
+    run_reflection_pipeline,
 )
 from chronamind_cognition.provider import SemanticProvider
 from chronamind_cognition.scheduler import ReflectionLimits, ReflectionQueue
@@ -133,7 +133,7 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
                 return await engine.call(ctx, operation, arguments)
 
         async def run():
-            return await run_development_reflection(
+            return await run_reflection_pipeline(
                 InjectedFailure(),
                 ctx,
                 work,
@@ -187,7 +187,7 @@ async def test_development_notification_refutes_the_inference_through_the_schedu
         work = CheckContradiction(
             operation="watcher", anchor="target", method_family=INHERITED, association_id=edge, blocks=BLOCKS[:1]
         )
-        result = await run_development_reflection(engine, ctx, work, queue=queue, clock=lambda: 0)
+        result = await run_reflection_pipeline(engine, ctx, work, queue=queue, clock=lambda: 0)
         assert (result.state, result.effect, result.artifact_id) == ("completed", "refute", "target")
         row = await engine.call(ctx, "stats", {"artifact_id": "target"})
         assert isinstance(row, ArtifactStats)
@@ -209,11 +209,11 @@ async def test_scheduled_facet_inference_and_unsubstantiated_verification(databa
             source_ids=sources,
             blocks=BLOCKS[:1],
         )
-        result = await run_development_reflection(engine, ctx, work, queue=queue, clock=lambda: 0)
+        result = await run_reflection_pipeline(engine, ctx, work, queue=queue, clock=lambda: 0)
         assert result.state == "completed" and result.artifact_id
         stats = await engine.call(ctx, "stats", {"artifact_id": result.artifact_id})
         assert isinstance(stats, ArtifactStats) and stats.predicate_key and stats.method_family
-        split = DevelopmentSplit(
+        split = VerificationSplit(
             held_out_split_id="dev-followup",
             negative_control_slice_id="dev-control",
             support_window=(T0, T0 + timedelta(days=1)),
@@ -233,11 +233,7 @@ async def test_scheduled_facet_inference_and_unsubstantiated_verification(databa
             split=split,
         )
         renamed = verify.model_copy(update={"method_family": "invented"})
-        assert (
-            await run_development_reflection(engine, ctx, renamed, queue=queue, clock=lambda: 0)
-        ).state == "invalid"
-        assert (
-            await run_development_reflection(engine, ctx, verify, queue=queue, clock=lambda: 0)
-        ).state == "suppressed"
+        assert (await run_reflection_pipeline(engine, ctx, renamed, queue=queue, clock=lambda: 0)).state == "invalid"
+        assert (await run_reflection_pipeline(engine, ctx, verify, queue=queue, clock=lambda: 0)).state == "suppressed"
         current = await engine.call(ctx, "get", {"artifact_id": result.artifact_id})
         assert isinstance(current, Artifact) and current.channel == "hypotheses"

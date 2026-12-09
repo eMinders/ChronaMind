@@ -1,12 +1,12 @@
-"""Synchronous, transactional re-derivation and retire-by-deletion tombstoning (RL-070, E-037; ``V2-D50``).
+"""Synchronous, transactional re-derivation and retire-by-deletion tombstoning.
 
 Two separate named paths execute Phase B's non-delete decisions so partial-failure rollback tests (F7) can target
 each independently:
 
-* :func:`rederive_summary` / :func:`rederive_version` — rebuilds an active dependent from its surviving active
+*:func:`rederive_summary` /:func:`rederive_version` — rebuilds an active dependent from its surviving active
   sources in-place (preserving its stable ID and, for a verified abstraction, its prior ``closed_over_hash`` so
   derived staleness automatically routes it to ``hypotheses`` until re-verified, F12).
-* :func:`retire_version` — tombstones a dependent retired by source deletion (``V2-D50`` rule 3): ``id``, ``scope``,
+*:func:`retire_version` — tombstones a dependent retired by source deletion (``V2-D50`` rule 3): ``id``, ``scope``,
   ``kind``, ``lifecycle='retired'``, ``retirement_reason='source_deleted'`` and the audit record stay, while
   ``content`` (and generated ``content_fts``), rendered bounds in ``abstraction_stats`` and vectors in
   ``memory_embedding`` are removed in the same transaction.

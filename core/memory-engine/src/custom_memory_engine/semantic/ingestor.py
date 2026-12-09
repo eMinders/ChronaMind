@@ -1,4 +1,4 @@
-"""``SemanticIngestor``: the fast/slow lane that turns a turn into governed claims (``V2-D91``).
+"""``SemanticIngestor``: the fast/slow lane that turns a turn into governed claims.
 
 The engine already had the hard half -- provenance, bi-temporal supersession, RLS, channel separation, deletion
 closure -- and no way in for un-structured text: ``api.ingest_handlers`` accepts pre-extracted claims plus a verbatim
@@ -22,7 +22,7 @@ governed write. Every failure mode is a *typed refusal with a reason recorded*, 
 
 **Why the lanes are one method with a policy, not two code paths.** A deployment chooses how much of the slow lane runs
 per call (``extract=False`` for a pure fast write, ``adjudicate=False`` for grounding without a second model) and every
-combination is a *supported* configuration, so an ablation measures the same code the product runs (``RL-032``). Two
+combination is a *supported* configuration, so an ablation measures the same code the product runs. Two
 code paths would let the measured system diverge from the shipped one, which is the defect the whole phase exists to
 remove.
 
@@ -63,7 +63,6 @@ from custom_memory_engine.engine.transactions import CandidateVersionInput, Evid
 from custom_memory_engine.semantic import authority, conflict, contextual, entities, grounding, slots, temporal
 from custom_memory_engine.semantic.contracts import (
     AdjudicatedRelation,
-    ClaimKind,
     Embedder,
     ExtractedClaim,
     ExtractionRequest,
@@ -214,12 +213,12 @@ async def apply_extraction(
 ) -> IngestionReport:
     """Write one already-computed extraction.
 
-    This is the seam the asynchronous lane needs (``E-047``). A worker must not hold a database transaction open
+    This is the seam the asynchronous lane needs. A worker must not hold a database transaction open
     across a network call to a model: the row locks, the clock watermark and the pooled connection would all be
     held for seconds, and a serialization retry would re-bill the model. So extraction happens outside the
     transaction, and so do the *judgements*: the worker passes the replay adapters of a
     :class:`~custom_memory_engine.semantic.judgements.AnswerSheet` prepared before the transaction opened
-    (``V2-D106``), which answer from memory and never call a model. Passing live model adapters here is still
+    , which answer from memory and never call a model. Passing live model adapters here is still
     possible — ``ingest_turn`` does, for in-process callers that own their latency — but it holds the tenant's clock
     for every call they make.
     """
@@ -231,6 +230,32 @@ async def apply_extraction(
     # One tick per transaction: a caller that already allocated one (the async lane's `complete_one`, which allocates
     # before it invokes the writer) passes it in, because `allocate_clock` raises on a second allocation.
     tick = clock_tick if clock_tick is not None else await allocate_clock(connection, user_id, schema_name=schema_name)
+    # Pre-batch embeddings once across all claims and distinct mention labels in this turn so multi-claim turns
+    # pay one embedder round-trip instead of one per claim. Only embed claims that pass local grounding/slot checks.
+    precomputed_vectors: dict[str, tuple[float, ...]] = {}
+    if embedder is not None and len(result.claims) > 1:
+        texts_to_embed: list[str] = []
+        for claim in result.claims:
+            if not grounding.ground_text(
+                claim.content,
+                claim.verbatim_quote,
+                ((turn.content, turn.role),),
+                declared_specifics=claim.specifics,
+            ).grounded:
+                continue
+            try:
+                temporal.resolve_claim_bounds(
+                    claim.temporal, occurred_at=turn.occurred_at, assertion_mode=claim.assertion_mode
+                )
+                slots.normalize_slot(claim.semantic_slot)
+            except (temporal.TemporalError, slots.SlotError):
+                continue
+            texts_to_embed.append(claim.content)
+            texts_to_embed.extend(mention.label for mention in claim.entities)
+        unique_texts = list(dict.fromkeys(texts_to_embed))
+        if unique_texts:
+            vectors = await embedder.embed(unique_texts)
+            precomputed_vectors = {text: tuple(vector) for text, vector in zip(unique_texts, vectors, strict=True)}
     outcomes: list[ClaimOutcome] = []
     entity_counts: dict[str, int] = {}
     for claim in result.claims:
@@ -252,6 +277,7 @@ async def apply_extraction(
             preference_offers=preference_offers,
             contextual_preference_extraction=contextual_preference_extraction,
             claim_index=len(outcomes),
+            precomputed_vectors=precomputed_vectors,
         )
         outcomes.append(outcome)
         for stage, count in claim_entities.items():
@@ -293,15 +319,19 @@ async def _ingest_claim(
     preference_offers: Sequence[PreferenceOffer],
     contextual_preference_extraction: bool,
     claim_index: int,
+    precomputed_vectors: Mapping[str, tuple[float, ...]] | None = None,
 ) -> tuple[ClaimOutcome, dict[str, int]]:
     """One claim, end to end. Every refusal returns a typed outcome, never an exception to interpret.
 
     The second element is the entity-resolution tally (stage -> count), which the report carries so a deployment can
-    see whether its mentions converge without logging a single label (``V2-D90``).
+    see whether its mentions converge without logging a single label.
     """
-    # 1. Grounding: the quote exists and the specifics appear in the same text. Deterministic, and before anything
-    #    expensive or anything that writes.
-    verdict = grounding.ground_text(claim.content, claim.verbatim_quote, ((turn.content, turn.role),))
+    verdict = grounding.ground_text(
+        claim.content,
+        claim.verbatim_quote,
+        ((turn.content, turn.role),),
+        declared_specifics=claim.specifics,
+    )
     if not verdict.grounded:
         return ClaimOutcome("rejected", verdict.code or "grounding_failed"), {}
 
@@ -325,17 +355,22 @@ async def _ingest_claim(
     embedding: Sequence[float] | None = None
     mention_embeddings: dict[str, tuple[float, ...]] = {}
     if embedder is not None:
-        # One batched call for the claim and every distinct mention label (`V2-D101`): the mention vector lets the
-        # resolver propose a cross-script or transliterated identity, and a second round trip per mention would make
-        # the write path slower than the model it calls.
         labels = list(dict.fromkeys(mention.label for mention in claim.entities))
-        vectors = await embedder.embed([claim.content, *labels])
-        embedding = tuple(vectors[0])
-        mention_embeddings = {label: tuple(vector) for label, vector in zip(labels, vectors[1:], strict=True)}
+        if (
+            precomputed_vectors
+            and claim.content in precomputed_vectors
+            and all(label in precomputed_vectors for label in labels)
+        ):
+            embedding = precomputed_vectors[claim.content]
+            mention_embeddings = {label: precomputed_vectors[label] for label in labels}
+        else:
+            vectors = await embedder.embed([claim.content, *labels])
+            embedding = tuple(vectors[0])
+            mention_embeddings = {label: tuple(vector) for label, vector in zip(labels, vectors[1:], strict=True)}
 
-    # 4b. Entity resolution (E-041): every mention is resolved to one identity, or created, or left unresolved when
-    #     two candidates tie. This is what makes a later mention of the same thing land on the same row instead of
-    #     minting a second one; an ambiguity is reported, never guessed, so two people called "Sara" do not merge.
+    # 4b. Entity resolution: every mention is resolved to one identity, or created, or left unresolved when
+    # two candidates tie. This is what makes a later mention of the same thing land on the same row instead of
+    # minting a second one; an ambiguity is reported, never guessed, so two people called "Sara" do not merge.
     batch = await _resolve_entities_batch(
         connection,
         user_id=user_id,
@@ -437,41 +472,28 @@ async def _ingest_claim(
             embedding=embedding,
             embedding_model=embedder.model if (embedder is not None and embedding is not None) else None,
             content=claim.content,
+            semantic_slot=semantic_slot,
             similarity_floor=similarity_floor,
             schema_name=schema_name,
             preference_at=(turn.occurred_at, clock_tick.instant) if preference_recall else None,
         )
-        proposals = await conflict.adjudicate(claim, neighbours, adjudicator, language=language)
+        proposals = await conflict.adjudicate(
+            claim, neighbours, adjudicator, language=language, occurred_at=turn.occurred_at
+        )
     resolution = conflict.commit_strategy(claim, candidate_authority, proposals, neighbours)
-    if resolution.strategy == "quarantine":
-        await _persist_claim_provenance_and_mentions(
-            connection,
-            user_id=user_id,
-            schema_name=schema_name,
-            version_id=None,
-            batch=batch,
-        )
-        return (
-            ClaimOutcome("quarantined", resolution.reason_code, existing_version_id=resolution.existing_id),
-            entity_outcomes,
-        )
 
-    # 7. The governed write. `single_valued` follows the claim's cardinality *and* the resolution: an adjudicated
-    #    duplicate or supersession is single-valued by definition, and an `event` claim never is.
     single_valued = claim.single_valued or resolution.strategy in ("reinforce", "supersede")
     candidate = CandidateVersionInput(
         version_id=_new_id("v"),
         memory_key=_new_id("mk"),
         user_id=user_id,
         scope_path=scope_path,
-        kind=_kind_for(claim.kind),
+        kind=claim.kind,
         subject_key=subject_key,
         subject_entity_id=subject_entity_id,
         predicate_key="statement",
         semantic_slot=semantic_slot,
         cardinality_hint=claim.cardinality,
-        # The facet is what makes this artifact part of the evolving user model (`USER_MODEL.md` §2.1); before W3.5
-        # the column was read by that view and written by nothing.
         um_facet=claim.um_facet,
         single_valued=single_valued,
         content=claim.content,
@@ -484,6 +506,45 @@ async def _ingest_claim(
         extractor_version=extractor_version,
         evidence=(EvidenceInput(turn_id=turn.turn_id, evidence_span=claim.verbatim_quote),),
     )
+    if resolution.strategy == "quarantine":
+        # A weaker-authority claim cannot supersede a higher-authority belief, but it is still staged as a
+        # contested candidate with an explicit memory_conflict and contradicts link so the disagreement is auditable.
+        version_id: str | None = None
+        if resolution.existing_id is not None:
+            await stage_candidate(connection, candidate, initial_status="conflict_pending", schema_name=schema_name)
+            await record_decision(
+                connection,
+                user_id=user_id,
+                candidate_version_id=candidate.version_id,
+                decision=GateDecision("hold", resolution.reason_code, ("conflict",), "conflict_pending"),
+                existing_version_id=resolution.existing_id,
+                decided_by="semantic-ingestor",
+                schema_name=schema_name,
+            )
+            await _open_conflict(
+                connection,
+                user_id=user_id,
+                candidate_id=candidate.version_id,
+                existing_id=resolution.existing_id,
+                schema_name=schema_name,
+            )
+            version_id = candidate.version_id
+        await _persist_claim_provenance_and_mentions(
+            connection,
+            user_id=user_id,
+            schema_name=schema_name,
+            version_id=version_id,
+            batch=batch,
+        )
+        return (
+            ClaimOutcome(
+                "quarantined",
+                resolution.reason_code,
+                version_id=version_id,
+                existing_version_id=resolution.existing_id,
+            ),
+            entity_outcomes,
+        )
     if resolution.strategy == "open_conflict" and resolution.existing_id is not None:
         # A contradiction is **staged**, not written active. Two overlapping single-valued actives are unrepresentable
         # (the GiST exclusion), and letting the gate supersede would destroy one side of a disagreement the engine
@@ -524,14 +585,12 @@ async def _ingest_claim(
             entity_outcomes,
         )
 
-    # A model-confirmed alias must close exactly the belief it saw. The legacy same-slot lookup cannot find it.
+    # A model-confirmed update/correction/duplicate across differing slot names must close the exact target it saw.
     alias_target = None
     if resolution.relation in ("correction", "update", "duplicate"):
         for neighbour in neighbours:
-            if neighbour.version_id == resolution.existing_id and neighbour.preference_slot not in (
-                None,
-                semantic_slot,
-            ):
+            target_slot = neighbour.preference_slot or neighbour.semantic_slot
+            if neighbour.version_id == resolution.existing_id and target_slot not in (None, semantic_slot):
                 alias_target = (resolution.relation, neighbour.version_id, turn.occurred_at)
                 break
     applied = await apply_candidate(
@@ -712,41 +771,6 @@ async def _persist_claim_provenance_and_mentions(
         )
 
 
-async def _resolve_entities(
-    connection: AsyncConnection,
-    *,
-    user_id: str,
-    scope_path: str,
-    claim: ExtractedClaim,
-    schema_name: str,
-    embedder: Embedder | None = None,
-    mention_embeddings: Mapping[str, tuple[float, ...]] | None = None,
-    adjudicator: entities.EntityAdjudicator | None = None,
-) -> tuple[str, str | None, dict[str, int]]:
-    """Resolve every mention, create the unknown ones, and decide the claim's subject."""
-    batch = await _resolve_entities_batch(
-        connection,
-        user_id=user_id,
-        scope_path=scope_path,
-        claim=claim,
-        schema_name=schema_name,
-        embedder=embedder,
-        mention_embeddings=mention_embeddings,
-        adjudicator=adjudicator,
-    )
-    for entity_id, aliases in batch.created_entities:
-        await record_entity_provenance(
-            connection,
-            user_id=user_id,
-            entity_id=entity_id,
-            aliases=aliases,
-            origin_kind="tier_c_call",
-            created_by="semantic-ingestor",
-            schema_name=schema_name,
-        )
-    return batch.subject_key, batch.subject_entity_id, batch.counts
-
-
 async def _resolve_entities_batch(
     connection: AsyncConnection,
     *,
@@ -758,7 +782,7 @@ async def _resolve_entities_batch(
     mention_embeddings: Mapping[str, tuple[float, ...]] | None = None,
     adjudicator: entities.EntityAdjudicator | None = None,
 ) -> _EntityResolutionBatch:
-    """Resolve every mention, create the unknown ones, and return batch metadata for mention/provenance recording."""
+    """Resolve every mention, create unknown ones, and return batch metadata for mention/provenance recording."""
     counts: dict[str, int] = {}
     subject_key, subject_entity_id = "self", None
     cache: dict[str, entities.ResolutionOutcome] = {}
@@ -773,12 +797,10 @@ async def _resolve_entities_batch(
                 user_id=user_id,
                 scope_path=scope_path,
                 label=mention.label,
-                # the vector stage only runs when the deterministic stages found nothing (`V2-D101`), and it only
-                # proposes: a merge still needs an exact match or an adjudicated confirmation
                 embedding=mention_embeddings.get(mention.label),
                 embedding_model=embedder.model if embedder is not None else None,
-                # confirms a proposal, never invents one: an answer outside the offered set is an abstention
                 adjudicator=adjudicator,
+                context=claim.content,
                 schema_name=schema_name,
             )
             if outcome.stage == "created":
@@ -788,7 +810,6 @@ async def _resolve_entities_batch(
                     scope_path=scope_path,
                     label=mention.label,
                     entity_type=mention.entity_type or "thing",
-                    # the new row carries its vector, so the *next* cross-script mention of it can be proposed
                     embedding=mention_embeddings.get(mention.label),
                     embedding_model=embedder.model if embedder is not None else None,
                     schema_name=schema_name,
@@ -804,9 +825,10 @@ async def _resolve_entities_batch(
         if outcome.resolved and claim.subject_mention is not None and mention.label == claim.subject_mention:
             subject_key, subject_entity_id = str(outcome.entity_id), outcome.entity_id
         elif outcome.resolved and claim.subject_mention is None and mention.entity_id is not None:
-            # an extractor that already knows the entity id (a re-extraction of a known mention) is authoritative for
-            # the subject only when it also says this mention is the subject; otherwise keep `self`
             counts["extractor_supplied_id"] = counts.get("extractor_supplied_id", 0) + 1
+    # Never attribute an unresolved third-party subject claim to the speaker ("self").
+    if claim.subject_mention is not None and subject_entity_id is None:
+        subject_key = f"unresolved:{entities.normalize_label(claim.subject_mention)}"
     return _EntityResolutionBatch(
         subject_key=subject_key,
         subject_entity_id=subject_entity_id,
@@ -814,10 +836,6 @@ async def _resolve_entities_batch(
         created_entities=tuple(created_entities),
         resolved_mentions=tuple(mentions_by_entity.items()),
     )
-
-
-def _kind_for(kind: ClaimKind) -> ClaimKind:
-    return kind
 
 
 def _new_id(prefix: str) -> str:

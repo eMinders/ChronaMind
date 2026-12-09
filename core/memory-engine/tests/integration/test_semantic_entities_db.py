@@ -321,7 +321,7 @@ async def test_an_ambiguous_mention_attaches_nothing_and_is_reported(database) -
         written = await rows(
             conn, f"SELECT subject_key, subject_entity_id FROM {schema}.memory_version WHERE kind = 'claim'"
         )
-        assert written == [("self", None)]  # no attach rather than a coin flip
+        assert written == [("unresolved:sara", None)]  # never misattributed to "self" or attached by coin flip
         assert report.written and report.diagnostics["entity_unresolved"] == 1
 
 

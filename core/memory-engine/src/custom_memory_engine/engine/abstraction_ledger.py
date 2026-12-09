@@ -1,4 +1,4 @@
-"""Derived abstraction ledger from caller-readable database evidence (``I15``, issue #245).
+"""Derived abstraction ledger from caller-readable database evidence (``I15``).
 
 Caller-supplied ledger counts on ``infer`` can overstate support or hide counter-evidence.
 This module computes ``(support, counter, undetermined, opportunity)`` directly from

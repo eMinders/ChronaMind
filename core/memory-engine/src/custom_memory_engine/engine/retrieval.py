@@ -1,4 +1,4 @@
-"""Hybrid retrieval over canonical temporal predicates (RL-050, Proposal §7.6).
+"""Hybrid retrieval over canonical temporal predicates (Proposal §7.6).
 
 Two channels rank the same candidate set: an exact per-user cosine scan over
 ``memory_embedding`` and PostgreSQL English full-text ``ts_rank_cd``. Reciprocal

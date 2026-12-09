@@ -1,4 +1,4 @@
-"""Deterministic validation of a temporal bound the model resolved (``V2-D88``).
+"""Deterministic validation of a temporal bound the model resolved.
 
 The engine does not parse dates. It cannot: "last spring", "الأسبوع الماضي", "先週" and "end of Q3" have no shared
 grammar, and every engine in the 2026 audit that tried -- Hindsight's English-only ``DateparserQueryAnalyzer``,
@@ -77,7 +77,7 @@ def resolve(bounds: TemporalBounds, *, occurred_at: datetime) -> ResolvedBounds:
         raise TemporalError("event_range_inverted")
     if start is not None and start > anchor:
         # "I will move in June" begins after the statement that planned it, and that is correct. Exactly one assertion
-        # mode may point into the future, and it is `planned`; :func:`resolve_claim_bounds` is that path, so a reader
+        # mode may point into the future, and it is `planned`;:func:`resolve_claim_bounds` is that path, so a reader
         # of either function can see which modes allow what.
         raise TemporalError("event_start_after_occurrence")
     if start is not None and end is not None and start == end:

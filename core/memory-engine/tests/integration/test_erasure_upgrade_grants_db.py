@@ -26,7 +26,7 @@ from custom_memory_engine.semantic.slow_lane import recover_stale
 from custom_memory_engine.worker import run_once
 from tests.integration.rollbacks import rollback_sql
 from tests.integration.test_migration_m1 import connect, database  # noqa: F401 (fixture)
-from tests.integration.test_t46_restore_erasure_db import Extractor, World
+from tests.integration.test_restore_erasure_markers_db import Extractor, World
 
 pytestmark = pytest.mark.integration
 type Database = tuple[DatabaseConfig, str]

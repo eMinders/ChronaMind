@@ -84,7 +84,7 @@ Not a marketing word. Three falsifiable commitments:
 
 | Commitment | Observable | Measured by |
 |---|---|---|
-| **Domain-independence** | One schema + one engine binary serves a conversational profile and a tool-using coding profile with **zero** schema migrations and **zero** engine code changes; only a *profile* file differs. | Gate G2 (W2). A CI job runs both profiles against the same migrated database. |
+| **Domain-independence** | One schema + one engine binary serves conversational, coding, and other domain profiles with **zero** schema migrations and **zero** engine code branches; only a *profile* file differs. | Verified continuously by the `dual-profile` CI job and `tests/engine_source_identity.py`. |
 | **Type-completeness** | Every requested memory type is expressible as an *axis tuple* without schema change: `(kind, retention, lifecycle)`. | A conformance test enumerates all valid tuples and asserts each is storable, queryable, and deletable. |
 | **Model-independence** | The engine performs no LLM call on any guarantee-bearing path. Extraction, inference and scoring are injected. | Engine package has zero provider imports; `pyproject.toml` for the engine has no LLM SDK dependency. (v1 already achieves this — preserve it.) |
 
@@ -157,9 +157,7 @@ artifacts are stored *in* Tier A as artifacts with provenance — which is what 
 transitive deletion possible without Tier B cooperation.
 
 ### P7 — Retrieval is a bounded, staged process with explicit cost
-Not "embed and top-k." Staged: plan → candidate generation (multi-index) → graph
-expansion → temporal/trust filtering → verification → budgeted assembly. Each stage
-has a recorded cost, and the budget is an input, not a constant.
+Not "embed and top-k." Five explicit stages (`V2-D11`, `V2-D76`): plan → candidate generation (multi-index with temporal predicate applied before `LIMIT`) → graph expansion → trust/visibility filtering & re-ranking → four-channel budgeted assembly (with intra-channel recency/usage ordering). Each stage has a recorded cost, and the budget is an input, not a constant.
 
 ### P8 — Cost is a first-class output
 Every operation reports tokens, latency, and storage delta. A memory system that is
@@ -172,15 +170,13 @@ operators, retention defaults, scope hierarchy, facet vocabulary, and rendering
 conventions. Profiles are data (config), never code forks.
 
 ### P10 — Every claim in the plan is falsifiable
-Each wave has an exit criterion that can fail. If it cannot fail, it is not a
-criterion. See `ROADMAP_V2.md` §1.
+Every roadmap workstream carries concrete verification criteria that can fail (`ROADMAP_V2.md` §2). If a criterion cannot fail, it is not a criterion.
 
 ### P11 — Measurement instruments precede the capabilities they measure
 No capability ships before the instrument that can falsify its value. This applies to
-abstraction (`own_P`, null suite) and equally to the user model (`own_U`), which is
-why `UM-001`/`UM-002` sit in W4 and `UM-010` in W5.
+abstraction (`own_P`, null suite) and equally to the user model (`own_U`).
 
 ### P12 — A user model is a view, not a store
 The evolving user model is expressed as tagged Tier-A artifacts, never as its own
-table. This is what makes deletion, provenance, and lifecycle apply to it for free —
-and it is why there is no 12th deletion channel.
+table. This is what makes deletion, provenance, and lifecycle apply to it automatically —
+requiring no separate deletion channel beyond the substrate's 12 channels.

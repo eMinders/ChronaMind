@@ -5,8 +5,8 @@ import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
 
+from chronamind_cognition.contracts import PublicEngine
 from custom_memory_engine.api.entry import CallerContext, EntryError
 from custom_memory_engine.api.facet_predicate import SLOTS, FacetPredicate, Observation, read_observation
 
@@ -75,9 +75,9 @@ def propose_durable_facet(
 
     The three-observation window is the smallest that can distinguish A-B-A from
     A-B-B with a strict grounded majority. In this version the latent choice persists
-    with probability .90, and an action matches it with probability .85. Alternatives
+    with probability.90, and an action matches it with probability.85. Alternatives
     are equiprobable. These are fixed modeling assumptions, independent of the user.
-    A posterior below .90 abstains. This score never replaces the engine's bound.
+    A posterior below.90 abstains. This score never replaces the engine's bound.
     """
     if slot not in SLOTS:
         raise ValueError("unsupported_facet_slot")
@@ -102,10 +102,6 @@ def propose_durable_facet(
         total = sum(weights.values())
         posterior = {value: weight / total for value, weight in weights.items()}
     return candidate if posterior[candidate.predicate.value] >= 0.90 else None
-
-
-class PublicEngine(Protocol):
-    async def call(self, ctx: CallerContext, operation: str, arguments: Mapping[str, object]) -> object: ...
 
 
 async def infer_facet(

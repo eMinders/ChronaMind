@@ -1,16 +1,8 @@
-"""The canonical public API contract as data (V2-D39, completed by V2-D46 and V2-D47).
+"""The canonical public API contract as executable data.
 
-``ARCHITECTURE_V2.md`` §8.1 / ``PLAN/V2/API_V2.md`` are the enumeration: "every operation a tier
-needs appears here, and nothing outside it exists". ``V2-D39`` made them canonical (23
-operations, superseding the ``V2-D07`` five-call draft). ``V2-D46`` closed the gaps other
-documents relied on (``dissent``, ``create_entity``, ``register_method`` and the ``Scope``
-class), giving 29 operations, 18 of them Tier B. ``V2-D47`` fixed the tier model (``MA-015``):
-two tiers, and ``admin`` as a role *within* Tier C.
-
-This module is that enumeration in executable form. It is a **specification**, not runtime
-enforcement: tests assert it equals both documents and that the structural rules below hold.
-Runtime enforcement is built by the W1+ tasks that implement each operation (``E-014``-``E-017``,
-``A-017``), which must call :func:`authorize` and honour every ``conditions`` code.
+Every operation exposed through ``Engine.call`` is declared here with its tier matrix (Tier B cognition, Tier C
+application/user, optional ``admin`` privilege), accepted input names, condition checks, error codes, and lifecycle
+transitions.
 
 Structural rules (each one a code returned by :func:`contract_violations`):
 
@@ -46,8 +38,8 @@ type Condition = Literal[
     "scope_writable",  # the target scope passes scope.access.authorize_write (TB7)
     "targets_readable",  # every named artifact/entity/association is in the caller's read set (TB10)
     "registered_method",  # the method is in the append-only METHOD registry (I3)
-    "namespace_owner_only",  # the scope lies in the caller's own /u/<caller>/ namespace (V2-D36)
-    "grounded_endpoint_protected",  # a Tier B `contradicts` edge never demotes a grounded artifact (V2-D48)
+    "namespace_owner_only",  # the scope lies in the caller's own /u/<caller>/ namespace
+    "grounded_endpoint_protected",  # a Tier B `contradicts` edge never demotes a grounded artifact
 ]
 
 CONDITIONS: frozenset[str] = frozenset(Condition.__value__.__args__)
@@ -146,7 +138,7 @@ OPERATIONS: tuple[Operation, ...] = (
         ("targets_readable",), transitions=frozenset({("contested", "asserted"), ("contested", "retired")})),
     _op("dissent", "Adjudicate", "C", ("artifact_id", "note"), "Receipt", ("precondition_failed",),
         ("targets_readable",), transitions=frozenset({("inferred", "retired")})),
-    # `V2-D105`: the undo `I16` describes — a denied element reopens *on new grounded evidence*, and nothing else lifts
+    # the undo `I16` describes — a denied element reopens *on new grounded evidence*, and nothing else lifts
     # it. No lifecycle transition: it changes a constraint, not a belief. `targets_readable` covers the evidence (an
     # artifact id), so an unreadable ground is `forbidden` *before* the handler runs, like every other target input.
     # The constraint is the caller's own row under RLS; another principal's is refused like a missing one.
@@ -155,10 +147,10 @@ OPERATIONS: tuple[Operation, ...] = (
     _op("constraints", "Read", "BC", ("include_lifted",), "ConstraintList"),
     _op("purge_working", "Maintain", "C", ("scope",), "PurgeReceipt", conditions=("scope_writable",), deletes=True,
         admin_only=True),
-    # `deletes=False` (V2-D97): expiry stamps `abstraction_stats.expires_at` and derives the `expired` stale cause. It
+    # `deletes=False`: expiry stamps `abstraction_stats.expires_at` and derives the `expired` stale cause. It
     # destroys nothing, so declaring a deletion would be a guarantee nothing enforces.
     # `precondition_failed` is declared because the caller's `as_of` can be refused as an unmet precondition
-    # (`V2-D97`): a timestamp in the future is well formed and still not a legal observation of the clock.
+    #: a timestamp in the future is well formed and still not a legal observation of the clock.
     _op("expire", "Maintain", "C", ("scope", "as_of"), "ExpiryReceipt", ("precondition_failed",),
         ("scope_writable",), admin_only=True),
     _op("rebuild_index", "Maintain", "C", ("index",), "JobId", admin_only=True),
@@ -197,7 +189,7 @@ _TARGET_INPUTS = frozenset(
         "subject_entity",
         "procedure_id",
         "sources",
-        # `V2-D105`: a lift's ground is an artifact of the caller's, and it is checked like every other named artifact
+        # a lift's ground is an artifact of the caller's, and it is checked like every other named artifact
         "evidence_artifact_id",
     }
 )

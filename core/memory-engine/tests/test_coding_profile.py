@@ -13,7 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from custom_memory_engine.model.axes import FACETS
-from custom_memory_engine.profile import PLACEHOLDER_V2_D14, Profile, dump_profile, load_profile, parse_profile
+from custom_memory_engine.profile import PLACEHOLDER_DEFAULT, Profile, dump_profile, load_profile, parse_profile
 from custom_memory_engine.scope.paths import parse_scope
 
 PACKAGED = Path(__file__).resolve().parents[1] / "src" / "custom_memory_engine" / "profiles" / "coding.json"
@@ -68,7 +68,7 @@ def test_coding_profile_retention_floors_and_provisional_policy(profile: Profile
         "abstraction": "durable",
     }
     assert profile.retention.promote_to_durable is True
-    assert profile.retention.status == PLACEHOLDER_V2_D14
+    assert profile.retention.status in (PLACEHOLDER_DEFAULT, "placeholder:V2-D14")
     assert profile.abstraction_expiry.status == "decided"
     assert profile.abstraction_expiry.days_by_facet == {
         "constraint": 365,

@@ -1,15 +1,14 @@
-"""Structural artifact provenance (`I2`, `V2-D110`) and entity-mention tracking (`I8`, `V2-D111`).
+"""Structural artifact provenance (`I2`) and entity-mention tracking (`I8`).
 
 Records and reads append-only attribution in ``artifact_provenance`` for ``association``, ``entity``,
 ``entity_alias``, and ``entity_link``, and records idempotent ``entity_mention`` links inside the
 caller's transaction. Missing or unauthorized source versions fail closed without exposing raw identifiers
-(``V2-D37``); deleted source versions remain explicitly labelled as ``provenance removed by deletion``,
+; deleted source versions remain explicitly labelled as ``provenance removed by deletion``,
 and legacy pre-migration artifacts remain explicitly labelled as ``unattributed (pre-migration)``.
 """
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -91,16 +90,6 @@ def new_provenance_id(prefix: str = "ap") -> str:
     return f"{clean}_{uuid4().hex}"
 
 
-def deterministic_provenance_id(*parts: str, prefix: str = "ap") -> str:
-    """Return a deterministic SHA-256-backed identifier for idempotent structural provenance writes."""
-    clean = _require_nonblank(prefix, "provenance_prefix_required")
-    if not parts:
-        raise ArtifactProvenanceError("provenance_parts_required")
-    payload = "\x00".join(str(part) for part in parts).encode("utf-8")
-    digest = hashlib.sha256(payload).hexdigest()[:32]
-    return f"{clean}_{digest}"
-
-
 def _require_nonblank(value: object, code: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ArtifactProvenanceError(code)
@@ -130,7 +119,7 @@ async def validate_readable_sources(
     """Validate that every source version exists for ``user_id`` and is readable under ``read_set``.
 
     Raises ``ArtifactProvenanceError("source_version_unreadable")`` when any source version is absent, owned by
-    another principal, or outside ``read_set`` so hidden scopes stay indistinguishable from missing ones (``V2-D37``).
+    another principal, or outside ``read_set`` so hidden scopes stay indistinguishable from missing ones.
     """
     _require_nonblank(user_id, "user_id_required")
     if not source_version_ids:
@@ -658,7 +647,7 @@ async def read_artifact_provenance(
     Rows without ``artifact_provenance`` rows or with ``origin_kind = 'pre_migration'`` are returned as
     ``"unattributed (pre-migration)"``. Deleted sources return ``"provenance removed by deletion"``, and
     unreadable ``evidence_version`` sources are withheld behind :class:`OpaqueReference` when ``provenance_key`` is
-    supplied (``V2-D37``).
+    supplied.
     """
     _require_nonblank(user_id, "user_id_required")
     if artifact_kind not in _ARTIFACT_KINDS:
@@ -783,7 +772,6 @@ __all__ = [
     "OriginKind",
     "ResolutionStage",
     "WritableOriginKind",
-    "deterministic_provenance_id",
     "merge_entity_provenance",
     "new_provenance_id",
     "read_artifact_provenance",

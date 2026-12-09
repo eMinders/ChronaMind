@@ -1,12 +1,12 @@
-"""Lineage closure, two-phase classification and epoch guards for deletion (RL-070, E-037; ``V2-D09``, ``V2-D50``).
+"""Lineage closure, two-phase classification and epoch guards for deletion.
 
-**Why the closure is unbounded (``V2-D09``, ``DELETION_ORDER.md`` O3).**
+**Why the closure is unbounded (``DELETION_ORDER.md`` O3).**
 In v1, ``MAX_LINEAGE_DEPTH = 3`` silently stopped the walk at depth 3, leaving depth-4+ dependents alive with deleted
-ancestors in their closure. Under V2, depth is never a correctness bound: :func:`lineage_closure` defaults to
+ancestors in their closure. Under V2, depth is never a correctness bound::func:`lineage_closure` defaults to
 ``max_depth=None`` (unbounded) and walks until the frontier is empty.
 
 **How a cycle terminates (``DELETION_ORDER.md`` F9).**
-Write-time cycles are rejected by ``prevent_derivation_cycle()`` (migration 22). Even if a cycle is injected directly
+Write-time cycles are rejected by ``prevent_derivation_cycle`` (migration 22). Even if a cycle is injected directly
 with triggers disabled, :func:`lineage_closure` tracks every visited node in a ``visited`` set and never re-enqueues a
 seen node, and :func:`classify_deletion_closure` finishes any cyclic component deterministically after Kahn's
 topological pass, so neither function can hang.
@@ -81,7 +81,7 @@ def lineage_closure(
 ) -> tuple[str, ...]:
     """Return unique derived IDs reachable from ``seed_ids`` via ``(derived, source)`` edges.
 
-    **Unbounded by default (``V2-D09``):** ``max_depth=None`` traverses the complete closure without a depth cutoff.
+    **Unbounded by default:** ``max_depth=None`` traverses the complete closure without a depth cutoff.
     Passing a non-negative integer ``max_depth`` bounds the walk as an explicit caller-requested parameter only.
 
     **Cycle termination (F9):** ``visited`` records every seed and discovered dependent on first sight, so an injected
@@ -120,7 +120,7 @@ def lineage_closure(
 
 @dataclass(frozen=True, slots=True)
 class DeletionPlan:
-    """Two-phase deletion plan produced by :func:`classify_deletion_closure` (``V2-D50``).
+    """Two-phase deletion plan produced by :func:`classify_deletion_closure`.
 
     ``classification_order`` is sources-first (Phase A). ``apply_order`` is dependents-first (Phase B).
     ``to_delete`` and ``to_retire`` follow ``apply_order`` (most-derived first); ``to_rederive`` follows
@@ -144,12 +144,12 @@ def classify_deletion_closure(
     threshold: int = 1,
     has_builder: Callable[[str], bool] | None = None,
 ) -> DeletionPlan:
-    """Phase A: classify seeds and dependents sources-first (``V2-D50``, ``DELETION_ORDER.md``).
+    """Phase A: classify seeds and dependents sources-first (``DELETION_ORDER.md``).
 
     Rules for a dependent ``x`` with direct sources ``S(x)`` and parameterized threshold ``threshold >= 1``:
 
     * ``x in seeds`` → ``delete``
-    * ``survivors(x) = {s in S(x) : fate(s) in {alive, rederive}}`` (sources outside the closure are ``alive`` iff
+    * ``survivors(x) = {s in S(x): fate(s) in {alive, rederive}}`` (sources outside the closure are ``alive`` iff
       present in ``active_nodes``)
     * ``survivors(x) = empty`` → ``delete``
     * every ``s in S(x)`` has ``fate(s) == alive`` → ``alive``

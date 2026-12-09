@@ -1,4 +1,4 @@
-"""Provision and verify the restricted runtime role (RL-071, Invariant 7).
+"""Provision and verify the restricted runtime role (Invariant 7).
 
 Role creation is DDL, so it lives here rather than in the checksum-bound migration. The SQL text is
 ``rls.sql``; this module substitutes validated identifiers into it and runs each section.
@@ -16,7 +16,7 @@ RLS_SQL = Path(__file__).with_name("rls.sql")
 SCHEMA_PATTERN = re.compile(r"cme_[a-z][a-z0-9_]*")
 ROLE_PATTERN = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
-# Every user-scoped table; predicate_schema is shared catalog and deliberately excluded.
+# Tenant-scoped tables; shared catalog tables (predicate_schema, method) are excluded.
 USER_TABLES = (
     "app_user",
     "session",
@@ -29,34 +29,31 @@ USER_TABLES = (
     "audit_event",
     "deletion_request",
     "job",
-    "scope_grant",  # migration 2 (V2-D36)
-    "association",  # migration 10 (E-014)
+    "scope_grant",
+    "association",
     "entity",
     "abstraction_stats",
     "verification",
     "negative_constraint",
-    "api_idempotency",  # migration 12 (E-039)
-    "entity_link",  # migration 18 (E-024): explicit links between two scope-local entity ids
-    "outcome_stats",  # migration 20 (E-027): procedure outcome counters
-    "procedure_shape",  # migration 21 (E-030): preconditions and steps, written once with the procedure
-    "export_snapshot",  # migration 25 (E-038/F11): the durable export manifest, user-isolated
-    "artifact_provenance",  # migration 29 (I2, V2-D110): attribution for structural artifacts
-    "entity_mention",  # migration 30 (I8, V2-D111): claim-to-entity mentions
-    "verification_artifact",  # migration 31 (I11, V2-D112): pinned support and held-out artifacts
-    "erasure_marker",  # migration 33 (T-46, V2-D125): keyed digests of what a deletion erased besides its target
-    "erased_turn",  # migration 33 (T-46, V2-D125): stored turns a deletion marked
-    "cost_event",  # migration 36 (C-027): content-free cognition accounting events
+    "api_idempotency",
+    "entity_link",
+    "outcome_stats",
+    "procedure_shape",
+    "export_snapshot",
+    "artifact_provenance",
+    "entity_mention",
+    "verification_artifact",
+    "erasure_marker",
+    "erased_turn",
+    "cost_event",
 )
 
-
-# Exact least-privilege grant set (#47 §3.1). Anything else on any relation in the
-# engine schema — including TRUNCATE, REFERENCES or TRIGGER, which bypass or sidestep
-# row-level security — is an extra grant and fails verification.
+# Least-privilege grant matrix; mirrors the @grants section of rls.sql.
+# TRUNCATE, REFERENCES, and TRIGGER bypass or sidestep RLS and are always refused.
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 _APPEND = frozenset({"SELECT", "INSERT"})
 _MUTABLE = frozenset({"SELECT", "INSERT", "UPDATE"})
 _FULL = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"})
-# Exact per-table grant set (V2-D54, finding S-03); mirrors the @grants section of rls.sql.
 TABLE_GRANTS: dict[str, frozenset[str]] = {
     "app_user": _APPEND,
     "session": _APPEND,
@@ -71,27 +68,20 @@ TABLE_GRANTS: dict[str, frozenset[str]] = {
     "memory_derivation": _FULL,
     "job": _FULL,
     "predicate_schema": frozenset({"SELECT"}),
-    # migration 10 (E-014). Associations are unlinked by the API; ledgers and constraints are updated, never deleted
-    # (rows go with their version by cascade, which runs as the owner); a verification is an append-only record.
     "association": _FULL,
     "entity": _MUTABLE,
     "abstraction_stats": _MUTABLE,
     "verification": _APPEND,
     "negative_constraint": _MUTABLE,
-    "api_idempotency": _APPEND,  # append-only: a recorded replay answer is never rewritten
+    "api_idempotency": _APPEND,
     "entity_link": _APPEND,
-    "outcome_stats": _MUTABLE,  # counters move; a row goes with its version by cascade (owner-run)
-    "procedure_shape": _APPEND,  # asserted content: read and appended, never updated (guard_procedure_shape)
-    "export_snapshot": _APPEND,  # a manifest is evidence of what was exported: appended, never rewritten
-    # the method registry is shared and append-only: anyone may read it, `register_method` appends, nobody changes it
+    "outcome_stats": _MUTABLE,
+    "procedure_shape": _APPEND,
+    "export_snapshot": _APPEND,
     "method": _APPEND,
-    # migration 29-31: attribution, entity mentions, and pinned verification
-    # artifacts (cascades and tombstones run as owner)
     "artifact_provenance": _APPEND,
     "entity_mention": _APPEND,
     "verification_artifact": _APPEND,
-    # migration 33 (T-46, V2-D125): a marker is a deletion's record, appended with it and never rewritten; a flag goes
-    # with its turn by cascade (owner-run); the reconciliation identity is appended by the replay and read by everyone
     "erasure_marker": _APPEND,
     "erased_turn": _APPEND,
     "restore_reconciliation": _APPEND,

@@ -106,9 +106,12 @@ async def _readable_ids(connection: AsyncConnection, read_set: ReadSet, schema_n
     read_filter, parameters = read_predicate_named(read_set, "m.scope_path", "m.visibility")
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
-            sql.SQL("SELECT m.id FROM {v} AS m WHERE {where} ORDER BY m.id LIMIT %(cap)s").format(
-                v=sql.Identifier(schema_name, "memory_version"), where=read_filter
-            ),
+            sql.SQL(
+                "SELECT m.id FROM {v} AS m WHERE {where} "
+                "AND m.status = 'active' AND m.lifecycle IS NOT NULL AND m.lifecycle <> 'retired' "
+                "AND m.recorded_range IS NOT NULL AND upper_inf(m.recorded_range) "
+                "ORDER BY m.id LIMIT %(cap)s"
+            ).format(v=sql.Identifier(schema_name, "memory_version"), where=read_filter),
             {**parameters, "cap": MAX_EXPORT_ARTIFACTS + 1},
         )
         return tuple(str(row[0]) for row in await cursor.fetchall())

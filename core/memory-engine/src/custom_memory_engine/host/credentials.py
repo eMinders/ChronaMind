@@ -1,4 +1,4 @@
-"""Transport authentication: the only place a caller's tier and admin role come from (``V2-D47``, ``E-046``).
+"""Transport authentication: the only place a caller's tier and admin role come from.
 
 The engine's entry point takes tier from a :class:`~custom_memory_engine.api.entry.Credential` and never from an
 argument, so the transport is the one component that must be right about *who* is calling. Three properties matter and
@@ -10,7 +10,7 @@ all are tested:
 * **A wrong token is indistinguishable from a missing one.** Authentication walks the whole registry in constant time
   and answers ``None`` for both, so a timing side channel does not tell an attacker whether a guessed prefix was close.
   The registry is small by design (one entry per service principal, not per user), so this costs nothing.
-* **Delegation is a property of the token, never of the request** (``V2-D120``). A service that serves many end users
+* **Delegation is a property of the token, never of the request**. A service that serves many end users
   (the FastAPI app) holds one token marked ``"delegate": true`` and names the end user per request; the end user is
   then the principal for every engine rule (namespace, RLS, rate limit). A token without the flag cannot name a
   principal, a delegated caller is never ``admin``, its tier is the token's, and it can never act as a principal that
@@ -93,7 +93,7 @@ class HostCredentials:
 
         The token is the key so a deployment can rotate one principal without touching the others, and so the document
         contains **no secret in a value position** — a mistake with a value is easy to make when the shape is
-        ``[{token: ...}]`` and it lands in a log line.
+        ``[{token:...}]`` and it lands in a log line.
         """
         if not raw or not raw.strip():
             raise CredentialsError("host_tokens_required")

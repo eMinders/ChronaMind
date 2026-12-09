@@ -37,6 +37,9 @@ def main() -> int:
     if not dsn or not users:
         print("CME_DATABASE_URL and CME_WORKER_USERS are required", file=sys.stderr)
         return 2
+    if "*" in users:
+        print("CME_WORKER_USERS wildcard '*' is unsupported; list explicit tenant IDs", file=sys.stderr)
+        return 2
     try:
         return asyncio.run(probe(dsn, schema, users=users, role=role))
     except Exception as error:  # noqa: BLE001 - a probe's only output is an exit code

@@ -61,7 +61,7 @@ def _sample_query_cost(
 # ------------------------------------------------------------------ criteria 1 & 2: record shape & plan stages
 
 
-def test_stage_units_match_e031_plan_stages_exactly() -> None:
+def test_stage_units_match_plan_stages_exactly() -> None:
     assert tuple(STAGE_UNITS) == STAGES
     assert STAGE_UNITS["plan"] == "scope_selectors"
     assert STAGE_UNITS["candidate_generation"] == "rows"

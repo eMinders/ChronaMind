@@ -1,4 +1,4 @@
-"""The erasure journal: deletions survive the restore of an older backup (``V2-D122``).
+"""The erasure journal: deletions survive the restore of an older backup.
 
 **The risk.** A backup taken before a deletion still holds the deleted rows. Restoring it brings them back, and the
 ``deletion_request`` rows that recorded the erasure are rolled back with everything else, so nothing in the restored
@@ -8,13 +8,13 @@ database even knows a deletion happened.
 scope, an HMAC digest of the target (``T-29``), the per-user epoch. The journal is that log *copied out of the
 database*, so it does not share the backup's fate:
 
-* :func:`export_journal` reads every completed request (a ``BYPASSRLS`` role is required, and checked: under row-level
+*:func:`export_journal` reads every completed request (a ``BYPASSRLS`` role is required, and checked: under row-level
   security a role without it would read zero rows and write an empty journal that looks valid) and
   :func:`merge_journal` folds them into the journal file. The merge never drops an entry, so exporting from a freshly
   restored, older database cannot shrink the journal; a conflicting entry is refused.
 * The journal header carries a key check (an HMAC of a constant under the deletion key), so a replay with the wrong
   key is refused instead of matching no target and silently recording every deletion as already done.
-* :func:`replay_journal`, after a restore and before the engine serves traffic, re-applies every journalled request the
+*:func:`replay_journal`, after a restore and before the engine serves traffic, re-applies every journalled request the
   restored database does not hold, per user in epoch order, through the engine's own deletion path
   (:meth:`~custom_memory_engine.api.delete_handlers.DeleteHandlers.replay`) under the restricted role and the user's
   own row-level security. The target is found by recomputing the digest over the user's restored keys (``memory_key``;
@@ -23,7 +23,7 @@ database*, so it does not share the backup's fate:
   predates is re-provisioned first, as the host would. The replayed request keeps its original id, digest and epoch,
   so a second replay does nothing, and the next export merges it into the original entry.
 
-**What a deletion erased besides its target** (``T-46``, ``V2-D125``). A target is not the whole effect of a
+**What a deletion erased besides its target** (``T-46``). A target is not the whole effect of a
 deletion: the turns that evidenced the deleted claim, their extraction jobs, and the idempotency identities of the
 erased writes come back with an older backup too, and each of them re-creates the claim on its own (the worker
 re-extracts the turn; a client's resend of the same key writes the claim again). Format 2 therefore carries each
@@ -65,7 +65,7 @@ logger = structlog.get_logger(__name__)
 #: The first line of every journal file, so a wrong file is refused before anything is replayed.
 JOURNAL_FORMAT = "cme-erasure-journal"
 JOURNAL_VERSION = 2
-#: Versions this code reads. Version 1 predates erasure markers (``V2-D125``): its entries simply carry none.
+#: Versions this code reads. Version 1 predates erasure markers: its entries simply carry none.
 READABLE_VERSIONS = frozenset({1, 2})
 _KEY_CHECK_MESSAGE = b"cme-erasure-journal:key-check:v1"
 
@@ -91,7 +91,7 @@ class JournalEntry:
     scope: DeletionScope
     target_ref: str
     requested_at: str
-    #: What the request erased besides its target (``V2-D125``), in a canonical order. Part of its identity.
+    #: What the request erased besides its target, in a canonical order. Part of its identity.
     markers: tuple[ErasureMarker, ...] = ()
 
 
@@ -185,9 +185,6 @@ class ReplayReport:
         if self.divergent_users:
             return "divergent_users_remain"
         return None
-
-
-# ------------------------------------------------------------------------------------------------------ export
 
 
 async def export_journal(connection: AsyncConnection, *, schema_name: str = "cme_engine") -> list[JournalEntry]:
@@ -386,9 +383,6 @@ async def export_to_file(
         write_journal(path, merged, schema_name=schema_name, key=key, exported_at=read_at)
     logger.info("erasure_journal_exported", entries=len(merged))
     return len(merged)
-
-
-# ------------------------------------------------------------------------------------------------------ replay
 
 
 async def _restored_requests(

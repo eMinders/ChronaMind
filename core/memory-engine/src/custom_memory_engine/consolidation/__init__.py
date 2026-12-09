@@ -1,4 +1,4 @@
-"""Minimal episodic → semantic/summary consolidation (RL-061, Proposal §7.2, Invariant 10 (C)).
+"""Minimal episodic → semantic/summary consolidation (Proposal §7.2, Invariant 10 (C)).
 
 A consolidated version is *derived*, never extracted. It carries no turn evidence;
 `MEMORY_DERIVATION` links are what satisfy `Invariant 1`, and a valid range that

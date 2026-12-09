@@ -10,7 +10,7 @@ Two responsibilities, deliberately separate:
   reinforcement of a duplicate, or a held/rejected staging row.
 
 Extraction itself is injected: this module never calls a model, so one frozen
-extraction can be replayed across ``P`` and its ablations (``RL-032``).
+extraction can be replayed across ``P`` and its ablations.
 
 Ordering note: ``MEMORY_CONFLICT.candidate_version_id`` is a foreign key to
 ``memory_version``, so the verdict is recorded *after* the row it describes exists.
@@ -108,12 +108,12 @@ async def _alias_target_available(
         await cursor.execute(
             sql.SQL(
                 "SELECT old.id FROM {mv} old WHERE old.id = %s AND old.user_id = %s AND old.scope_path = %s "
-                "AND old.subject_key = 'self' AND old.kind = 'claim' AND old.predicate_key = 'statement' "
+                "AND old.subject_key = %s AND old.kind = 'claim' AND old.predicate_key = 'statement' "
                 "AND old.single_valued AND old.cardinality_hint = 'single' "
                 "AND old.semantic_slot = COALESCE(%s::text, old.semantic_slot) "
-                "AND old.um_facet = 'preference' AND old.assertion_mode = 'asserted' AND old.lifecycle = 'asserted' "
-                "AND old.status = 'active' AND upper_inf(old.recorded_range) AND old.recorded_range @> %s "
-                "AND old.event_range @> %s AND lower(old.event_range) <= %s "
+                "AND old.um_facet IS NOT DISTINCT FROM %s AND old.assertion_mode = 'asserted' "
+                "AND old.lifecycle = 'asserted' AND old.status = 'active' AND upper_inf(old.recorded_range) "
+                "AND old.recorded_range @> %s AND old.event_range @> %s AND lower(old.event_range) <= %s "
                 "AND EXISTS (SELECT 1 FROM {ev} e JOIN {turn} t ON t.id = e.turn_id AND t.user_id = e.user_id "
                 "WHERE e.version_id = old.id AND e.source_type = 'turn' AND t.role = 'user') "
                 "AND NOT EXISTS (SELECT 1 FROM {mv} dst WHERE dst.user_id = old.user_id AND dst.id <> old.id "
@@ -129,7 +129,9 @@ async def _alias_target_available(
                 version_id,
                 candidate.user_id,
                 candidate.scope_path,
+                candidate.subject_key,
                 required_slot,
+                candidate.um_facet,
                 belief_time,
                 event_time,
                 candidate.valid_from,
@@ -237,7 +239,7 @@ async def apply_candidate(
 ) -> AppliedCandidate:
     """Gate one extracted candidate and apply the verdict transactionally.
 
-    ``A3`` (``P-nogate``) passes ``gate_enabled=()``; ``A4`` disables individual
+    ``A3`` (``P-nogate``) passes ``gate_enabled=``; ``A4`` disables individual
     checks. With no conflict check, a single-valued candidate is superseded.
     """
     await _verify_context(connection, candidate.user_id)
@@ -451,7 +453,7 @@ async def attach_embedding(
     embedding_model: str,
     schema_name: str = "cme_engine",
 ) -> None:
-    """Persist one dense vector for a version, in the slot its width belongs to (migration 23, ``V2-D86``).
+    """Persist one dense vector for a version, in the slot its width belongs to (migration 23).
 
     The dense arm of hybrid recall reads exactly this table, so a committed candidate without a row here is retrievable
     only by the lexical arms. The caller owns embeddings -- the engine never loads a model -- and passes the frozen

@@ -325,7 +325,7 @@ class ScopedRow:
     scope_path: str
     visibility: str
     hop_distance: int = 0
-    # ``V2-D81``: what a ``change`` diff matches rows on. Empty unless the read asked for it
+    # what a ``change`` diff matches rows on. Empty unless the read asked for it
     # (``fetch_scoped_rows(..., with_identity=True)``), so no other route pays for columns it cannot use.
     memory_key: str = ""
     subject_key: str = ""
@@ -351,12 +351,12 @@ def scoped_artifact_filter(temporal: sql.Composable, readable: sql.Composable) -
 
 
 async def reference_instant(connection: AsyncConnection) -> datetime:
-    """The engine's present as **writes** record it: ``transaction_timestamp()``.
+    """The engine's present as **writes** record it: ``transaction_timestamp``.
 
     ``recorded_range`` opens at the instant ``clock.allocate_clock`` allocates, and that function reads
-    ``transaction_timestamp()`` on purpose — it "never treats an inherited ``app.clock`` as a raw live clock"
+    ``transaction_timestamp`` on purpose — it "never treats an inherited ``app.clock`` as a raw live clock"
     (a replay harness pins ``app.clock``, and the pin must not leak into a live belief). A read whose reference
-    instant came from ``clock_now()`` would therefore disagree with every row it is filtering over: pinned low,
+    instant came from ``clock_now`` would therefore disagree with every row it is filtering over: pinned low,
     nothing is current; pinned high, a caller reads a belief the engine never held. Using the writer's own clock is
     the only way "the view now" means the same thing on both sides (``I4``).
     """
@@ -394,12 +394,16 @@ async def fetch_scoped_rows(
         raise TemporalQueryError("isolated_engine_schema_identifier_required")
     if read_parameters.keys() & {"user_id", "reference_time", "target_time", "window_start", "window_end"}:
         raise TemporalQueryError("read_parameters_collide_with_temporal_parameters")
-    clock_instant = await reference_instant(connection)
     async with connection.cursor(row_factory=tuple_row) as cursor:
-        await cursor.execute("SELECT NULLIF(pg_catalog.current_setting('app.user_id', true), '')")
+        await cursor.execute(
+            "SELECT pg_catalog.transaction_timestamp(), NULLIF(pg_catalog.current_setting('app.user_id', true), '')"
+        )
         context = await cursor.fetchone()
-        if context is None or context[0] != query.user_id:
+        if context is None or not isinstance(context[0], datetime):
+            raise TemporalQueryError("database_clock_instant_required")
+        if context[1] != query.user_id:
             raise InsufficientPrivilege("temporal_user_context_mismatch")
+        clock_instant = context[0]
         compiled = compile_predicate(query, alias="m", database_clock=clock_instant, cross_tenant=True)
         identity = (
             ", m.memory_key, m.subject_key, m.predicate_key, m.single_valued, "

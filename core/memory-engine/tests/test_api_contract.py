@@ -145,7 +145,7 @@ def test_retract_does_not_exist_and_retract_own_does() -> None:
     assert authorize("retract_own", "B").name == "retract_own"
 
 
-def test_v2_d07_five_calls_remain_available_to_tier_b_except_the_nonexistent_one() -> None:
+def test_tier_b_cognition_calls_remain_available_and_unknown_operation_is_absent() -> None:
     for name in ("query", "infer", "verify", "stats"):
         authorize(name, "B")
 

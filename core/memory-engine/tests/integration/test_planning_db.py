@@ -228,7 +228,7 @@ async def test_every_mode_plans_and_executes_through_the_plan_path(database, mod
 
 
 @pytest.mark.parametrize("mode", sorted(MODES))
-async def test_every_mode_records_a_plan_for_e_036_stages(database, mode: str) -> None:  # noqa: F811
+async def test_every_mode_records_a_plan_for_all_retrieval_stages(database, mode: str) -> None:  # noqa: F811
     """Criterion 10: the plan carries the five stages, and the executor enters each one, in order."""
     observer = Observer()
     recorder = Recorder()

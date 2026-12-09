@@ -1,4 +1,4 @@
-"""The ``export`` handler: the caller's read set as a durable manifest (``API_V2.md`` §4.9, ``V2-D99``).
+"""The ``export`` handler: the caller's read set as a durable manifest (``API_V2.md`` §4.9).
 
 Same contract as the other handlers: reached only through :meth:`~custom_memory_engine.api.entry.Engine.call`, run as
 the

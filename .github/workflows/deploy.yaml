@@ -1,8 +1,6 @@
 name: Build and push to Docker Hub
 
-# Manual only. Until 2026-10-31 this workflow triggered on `master`, a branch that does not exist,
-# so it never ran (0 runs in the Actions history). Enabling automatic image publication on `main`
-# is a deployment decision for the Project Owner; until then it runs only when dispatched.
+# Manual dispatch workflow for building and publishing the production container image.
 
 on:
   workflow_dispatch:

@@ -1,24 +1,13 @@
-# Public API Surface (v2.0, frozen)
+# Public API Surface (v2.0)
 
-**Task:** `MA-012` (with `MA-015`) · **Status: frozen (r9).** Canonical since r7 (`V2-D39`, which resolves the
-`V2-D07` five-call contradiction and retires `retract`); completed by `V2-D46` (the section 5 gaps) and
-`V2-D47` (tiers and admin). Executable form: `custom_memory_engine.api.contract`, held equal to this document and
-to `ARCHITECTURE_V2.md` section 8.1 by `tests/test_api_contract.py` and `tests/test_tier_permissions.py`. A change
-to the surface needs a new `V2-Dnn`.
-**Extended by:** `MA-015` (the tier matrix check and `tests/test_tier_permissions.py`), `MA-011` (the scope
-selector table, section 6). **References:** `ARCHITECTURE_V2.md` sections 5 and 8, `V2-D07`, `V2-D39`,
-`V2-D45`-`V2-D48`,
-`CHARTER.md` section 1, `THREAT_MODEL.md`, `CHANNELS.md`.
+**Status:** Canonical & enforced (`V2-D39`, `V2-D46`, `V2-D47`, `V2-D105`, `V2-D129`). Executable form:
+`custom_memory_engine.api.contract`, verified mechanically against this document and `ARCHITECTURE_V2.md` §8.1
+by `tests/test_api_contract.py` and `tests/test_tier_permissions.py`. Every breaking or additive surface change
+is governed by `V2-D17` and requires a `V2-D##` decision record (`V2-D139`).
 
-`ARCHITECTURE_V2.md` section 8 states the principle: **every operation a tier needs appears in one list, and
-nothing outside it exists.** This document is that list. It freezes, for each operation, a signature, the tiers
-that may call it, and an error contract.
-
-**What is normative and what is proposed.** The architecture fixes the operation *names*, their *capability
-class*, the *tier permissions* and the *Tier B rules*. Those are carried here unchanged. It gives no signatures
-or error codes: those are this document's proposal and become binding when it is approved. Section 5 lists the
-operations other V2 documents rely on that section 8 does not contain; they are **not** in the frozen surface
-until a decision record adds them.
+`ARCHITECTURE_V2.md` §8 states the principle: **every operation a tier needs appears in one list, and
+nothing outside it exists.** This document freezes every operation's signature, tier permissions, preconditions,
+and static error contract.
 
 ## 1. Conventions
 
@@ -50,8 +39,8 @@ The table is the **complete** enumeration: `tests/test_api_contract.py` holds it
 ## 2. Shared types
 
 ```text
-SourceRef      { type: 'turn'|'tool'|'file'|'paper'|'event'|'external', ref: str, span?: str, content_hash: str,
-                 role?: 'user'|'assistant'|'system' }
+SourceRef      { type: 'turn'|'tool'|'file'|'event'|'external', ref: str, span?: str, content_hash: str,
+                 role?: 'user'|'assistant'|'system' }   # 'paper' reserved for future research-profile migration (V2-D41)
 ScopeSelector  exact(path) | subtree(path) | with_visibility(path, {project, shared})      # section 6
 QueryRequest   { text, intent?, mode: current_state|historical_as_of|historical_window|change|audit_as_of,
                  scope?, target_time?, belief_time?, window_start?, window_end?,
@@ -60,7 +49,7 @@ ChannelBudgets { facts: int, hypotheses: int, procedures: int, conflicts: int,
                  total_tokens?: int, facts_floor_tokens?: int }
 QueryResult    { facts[], hypotheses[], procedures[], conflicts[], audit[], refused[], is_audit,
                  provenance_bundle, cost: AssemblyCost, coverage: CoverageReport,
-                 changes: Change[] }                                  # CHANNELS.md; changes only for mode=change
+                 changes: Change[], result_id?, arms?, judgement? }   # CHANNELS.md; changes only for mode=change
 Change         { outcome: added|removed|changed, previous: id[], current: id[] }   # ids only (V2-D81)
 Receipt        { id, effect, recorded_at }     # content-free
 PurgeReceipt   { purged_episodes, retained_as_evidence, recorded_at }   # content-free: counts and the clock only
@@ -69,10 +58,10 @@ Stats          { artifact_id, kind, lifecycle, verification, support_count, coun
                  opportunity_count, coverage, evidence_generation, counter_absence_basis, refutation_attempts,
                  confidence, confidence_method_id, expires_at, closed_over_hash, support_ids, counter_ids,
                  derivation_sources, verified_on, held_out_split_id, negative_control_slice_id, windows_disjoint,
-                 artifact_pinning_status, pinning_label, verified_support_ids, verified_held_out_ids, staleness,
-                 outcomes? }                                               # ids and statistics only, never content
+                 artifact_pinning_status, pinning_label, verified_support_ids, verified_held_out_ids,
+                 verified_negative_control_ids, staleness, deletion_epoch?, outcomes? }  # ids/stats only, never content
 Precondition   { op: 'scope_within', scope: str }                      # the request's scope lies in this subtree
-             | { op: 'exists'|'absent', match: { kind?, lifecycle?, facet?, predicate? } }   # 1-4 keys; E-030
+             | { op: 'exists'|'absent', match: { kind?, lifecycle?, facet?, predicate? } }   # 1-4 keys
                                                  # a procedure's preconditions are a conjunction; [] = always applicable
 ```
 
@@ -86,7 +75,7 @@ reserves the facts floor first, then fills hypotheses, procedures, conflicts, an
 `coverage` counts candidates **after temporal/read filtering, expansion, and procedure applicability**, but before
 channel token budgets. For each channel it reports candidates, returned items, refused items with static reasons,
 truncated items, token ceiling, tokens used, and tokens omitted. `cost` is assembly-only: candidate rows considered,
-items rendered, tokens evaluated, and tokens rendered. `E-036` owns aggregation of costs across the other stages.
+items rendered, tokens evaluated, and tokens rendered (stage cost aggregation is implemented in `engine/cost.py` and `036_cost_accounting.sql`).
 Every artifact in an answer channel carries its own provenance bundle; `provenance_bundle` is the flattened,
 channel-ordered `(artifact_id, bundle)` view of those same items. Audit rows never enter it.
 
@@ -614,7 +603,7 @@ application computed. Each layer is tested alone; the application read set is pr
 | Every Tier B prohibition stated and labelled for `MA-015` | 3.1 (TB1-TB10, AD1), each with a test in `tests/test_tier_permissions.py` |
 | No-oracle error rule with exact codes | 1.1 (`forbidden` for absent and unreadable alike; static codes) |
 | `V2-D07` contradiction resolved by an approved record, cited | header (`V2-D39`) |
-| Every operation name used in `ROADMAP_V2.md` / `ARCHITECTURE_V2.md` exists here | `scripts/check_plan_refs.py` (`check_operations`, using section 3, section 6 and 7.1), run in CI |
+| Every operation name used in `ARCHITECTURE_V2.md` exists here | `tests/test_api_contract.py` and `scripts/plan_status.py --check`, run in CI |
 | `MA-015`: every operation one row with Tier B, Tier C and admin permissions and conditions | section 3 |
 
 ### 7.1 Names the plan uses that are not operations

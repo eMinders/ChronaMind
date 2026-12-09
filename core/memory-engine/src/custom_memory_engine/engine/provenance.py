@@ -14,7 +14,6 @@ from custom_memory_engine.scope.provenance import (
     ProvenanceReference,
     ProvenanceSource,
     VisibleReference,
-    render_bundle,
     render_reference,
 )
 
@@ -56,17 +55,28 @@ async def sources_for_artifacts(
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
             sql.SQL(
-                "SELECT e.version_id, e.source_ref, e.source_type, e.evidence_role, "
-                "v.scope_path, v.visibility "
-                "FROM {e} AS e JOIN {v} AS v ON v.id = e.version_id AND v.user_id = e.user_id "
-                "WHERE e.version_id = ANY(%s) "
-                "ORDER BY e.version_id, e.source_type, e.source_ref, e.evidence_role"
+                "SELECT branch, artifact_id, source_id, source_type, role, scope_path, visibility FROM ("
+                "  SELECT 0 AS branch, e.version_id AS artifact_id, e.source_ref AS source_id, "
+                "         e.source_type, e.evidence_role AS role, v.scope_path, v.visibility, "
+                "         e.source_type AS sort_a, e.source_ref AS sort_b, e.evidence_role AS sort_c "
+                "  FROM {e} AS e JOIN {v} AS v ON v.id = e.version_id AND v.user_id = e.user_id "
+                "  WHERE e.version_id = ANY(%s) "
+                "  UNION ALL "
+                "  SELECT 1 AS branch, d.derived_version_id AS artifact_id, s.id AS source_id, "
+                "         'memory_version' AS source_type, d.derivation_type AS role, s.scope_path, s.visibility, "
+                "         s.id AS sort_a, d.derivation_type AS sort_b, '' AS sort_c "
+                "  FROM {d} AS d JOIN {v} AS s ON s.id = d.source_version_id AND s.user_id = d.user_id "
+                "  WHERE d.derived_version_id = ANY(%s)"
+                ") AS combined "
+                "ORDER BY branch, artifact_id, sort_a, sort_b, sort_c"
             ).format(
-                e=sql.Identifier(schema_name, "memory_evidence"), v=sql.Identifier(schema_name, "memory_version")
+                e=sql.Identifier(schema_name, "memory_evidence"),
+                d=sql.Identifier(schema_name, "memory_derivation"),
+                v=sql.Identifier(schema_name, "memory_version"),
             ),
-            (ids,),
+            (ids, ids),
         )
-        for artifact_id, source_id, source_type, role, scope_path, visibility in await cursor.fetchall():
+        for _branch, artifact_id, source_id, source_type, role, scope_path, visibility in await cursor.fetchall():
             if source_id is None or source_type is None:
                 continue
             grouped[str(artifact_id)].append(
@@ -78,47 +88,7 @@ async def sources_for_artifacts(
                     str(role),
                 )
             )
-        await cursor.execute(
-            sql.SQL(
-                "SELECT d.derived_version_id, s.id, d.derivation_type, s.scope_path, s.visibility "
-                "FROM {d} AS d "
-                "JOIN {s} AS s ON s.id = d.source_version_id AND s.user_id = d.user_id "
-                "WHERE d.derived_version_id = ANY(%s) "
-                "ORDER BY d.derived_version_id, s.id, d.derivation_type"
-            ).format(
-                d=sql.Identifier(schema_name, "memory_derivation"), s=sql.Identifier(schema_name, "memory_version")
-            ),
-            (ids,),
-        )
-        for artifact_id, source_id, derivation_type, scope_path, visibility in await cursor.fetchall():
-            grouped[str(artifact_id)].append(
-                ProvenanceSource(
-                    str(source_id),
-                    str(scope_path),
-                    str(visibility),
-                    "memory_version",
-                    str(derivation_type),
-                )
-            )
     return {artifact_id: tuple(sources) for artifact_id, sources in grouped.items()}
-
-
-async def bundles_for_artifacts(
-    connection: AsyncConnection,
-    user_id: str,
-    artifact_ids: Sequence[str],
-    *,
-    read_set: ReadSet,
-    key: ProvenanceKey,
-    schema_name: str,
-) -> Mapping[str, tuple[ProvenanceReference, ...]]:
-    sources = await sources_for_artifacts(connection, user_id, artifact_ids, schema_name=schema_name)
-    return {
-        artifact_id: render_bundle(
-            list(sources.get(artifact_id, ())), caller_user_id=user_id, read_set=read_set, key=key
-        )
-        for artifact_id in dict.fromkeys(artifact_ids)
-    }
 
 
 async def provenance_view(
@@ -175,7 +145,6 @@ __all__ = [
     "MAX_PROVENANCE_DEPTH",
     "ProvenanceEdge",
     "ProvenanceView",
-    "bundles_for_artifacts",
     "provenance_view",
     "sources_for_artifacts",
 ]

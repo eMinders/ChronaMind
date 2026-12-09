@@ -1,4 +1,4 @@
-"""Three-stage open-ended conflict resolution: recall, adjudicate, commit (``V2-D89``).
+"""Three-stage open-ended conflict resolution: recall, adjudicate, commit.
 
 The defect this replaces is narrow and fatal. ``engine.gate.existing_relation`` compared
 ``(subject_key, predicate_key)`` exactly and then compared *content* for exact lowercased equality. Because V2
@@ -33,6 +33,7 @@ belief the user is correcting.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -56,8 +57,8 @@ PREFERENCE_RECALL_LIMIT = 3
 DEFAULT_SIMILARITY_FLOOR = 0.78
 #: ``pg_trgm`` similarity below which a lexical neighbour is not worth adjudicating. **A different scale, and it must
 #: be a different number.** Trigram similarity of two sentences that differ by one content word sits near 0.5–0.7, so
-#: the cosine floor applied to it would silently disable text recall -- the pre-W3.5 behaviour arriving through the
-#: back door, which is exactly the defect `V2-D89` removes. 0.45 matches the entity resolver's own trigram floor.
+#: applying the cosine floor to trigram scores would silently disable text recall. 0.45 matches the entity
+#: resolver's trigram floor.
 TRIGRAM_SIMILARITY_FLOOR = 0.45
 
 type CommitStrategy = Literal["reinforce", "supersede", "open_conflict", "insert", "quarantine"]
@@ -73,13 +74,16 @@ class ConflictError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Neighbour:
-    """One current belief the recall found, with the score that ranked it and its own authority."""
+    """One current belief the recall found, with its score, authority, slot, and temporal metadata."""
 
     version_id: str
     content: str
     similarity: float
     authority: Authority
     preference_slot: str | None = None
+    semantic_slot: str | None = None
+    event_start: datetime | None = None
+    recorded_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,11 +100,6 @@ class Resolution:
     reason_code: str
 
 
-def _slot(embedding: Sequence[float], model: str) -> tuple[str, str]:
-    column, slot_type = slot_for_dimension(len(embedding))
-    return column, slot_type
-
-
 async def recall_neighbours(
     connection: AsyncConnection,
     *,
@@ -110,6 +109,7 @@ async def recall_neighbours(
     embedding: Sequence[float] | None = None,
     embedding_model: str | None = None,
     content: str | None = None,
+    semantic_slot: str | None = None,
     limit: int = RECALL_LIMIT,
     similarity_floor: float | None = None,
     schema_name: str = "cme_engine",
@@ -160,9 +160,10 @@ async def recall_neighbours(
     if embedding is not None:
         if not isinstance(embedding_model, str) or not embedding_model.strip():
             raise ConflictError("nonblank_embedding_model_required")
-        column, slot_type = _slot(embedding, embedding_model)
+        column, slot_type = slot_for_dimension(len(embedding))
         statement = sql.SQL(
-            "SELECT m.id, m.content, 1 - (e.{slot} <=> %(embedding)s::{slot_type}({dimensions})) AS similarity "
+            "SELECT m.id, m.content, 1 - (e.{slot} <=> %(embedding)s::{slot_type}({dimensions})) AS similarity, "
+            "m.semantic_slot, lower(m.event_range), lower(m.recorded_range) "
             "FROM {versions} AS m JOIN {embeddings} AS e ON e.version_id = m.id AND e.user_id = m.user_id "
             "AND e.embedding_model = %(embedding_model)s AND e.{slot} IS NOT NULL WHERE {population} "
             "ORDER BY e.{slot} <=> %(embedding)s::{slot_type}({dimensions}), m.id LIMIT %(limit)s"
@@ -182,7 +183,8 @@ async def recall_neighbours(
             raise ConflictError("pg_trgm_required_for_text_recall")
         similarity = sql.SQL("{}.similarity").format(sql.Identifier(extension))
         statement = sql.SQL(
-            "SELECT m.id, m.content, {similarity}(m.content, %(content)s) AS similarity FROM {versions} AS m "
+            "SELECT m.id, m.content, {similarity}(m.content, %(content)s) AS similarity, "
+            "m.semantic_slot, lower(m.event_range), lower(m.recorded_range) FROM {versions} AS m "
             "WHERE {population} AND m.content OPERATOR({schema}.%%) %(content)s "
             "ORDER BY similarity DESC, m.id LIMIT %(limit)s"
         ).format(
@@ -192,11 +194,38 @@ async def recall_neighbours(
 
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(statement, parameters)
-        selected: dict[str, tuple[str, float]] = {
-            str(version_id): (str(row_content), float(score))
-            for version_id, row_content, score in await cursor.fetchall()
+        selected: dict[str, tuple[str, float, str | None, datetime | None, datetime | None]] = {
+            str(version_id): (
+                str(row_content),
+                float(score),
+                None if row_slot is None else str(row_slot),
+                event_start if isinstance(event_start, datetime) else None,
+                recorded_at if isinstance(recorded_at, datetime) else None,
+            )
+            for version_id, row_content, score, row_slot, event_start, recorded_at in await cursor.fetchall()
             if float(score) >= floor
         }
+        # Always recall current single-valued beliefs sharing the candidate's semantic_slot, even when
+        # lexical/cosine similarity is below the general floor (e.g. "I live in Berlin" vs "Moved to Tokyo").
+        if semantic_slot is not None and len(selected) < limit:
+            await cursor.execute(
+                sql.SQL(
+                    "SELECT m.id, m.content, m.semantic_slot, lower(m.event_range), lower(m.recorded_range) "
+                    "FROM {versions} AS m WHERE {population} AND m.semantic_slot = %(semantic_slot)s "
+                    "ORDER BY lower(m.event_range) DESC, m.id LIMIT %(limit)s"
+                ).format(versions=versions, population=sql.SQL(population)),
+                {**parameters, "semantic_slot": semantic_slot},
+            )
+            for version_id, row_content, row_slot, event_start, recorded_at in await cursor.fetchall():
+                key = str(version_id)
+                if key not in selected and len(selected) < limit:
+                    selected[key] = (
+                        str(row_content),
+                        1.0,
+                        None if row_slot is None else str(row_slot),
+                        event_start if isinstance(event_start, datetime) else None,
+                        recorded_at if isinstance(recorded_at, datetime) else None,
+                    )
         slots: dict[str, str] = {}
         if preference_at is not None and subject_key == "self":
             preference_population = (
@@ -209,7 +238,8 @@ async def recall_neighbours(
             )
             await cursor.execute(
                 sql.SQL(
-                    "SELECT m.id, m.content, m.semantic_slot FROM {versions} AS m WHERE {population} "
+                    "SELECT m.id, m.content, m.semantic_slot, lower(m.event_range), lower(m.recorded_range) "
+                    "FROM {versions} AS m WHERE {population} "
                     "ORDER BY (m.id = ANY(%(selected)s::text[])) DESC, lower(m.event_range) DESC, m.id "
                     "LIMIT %(preference_limit)s"
                 ).format(
@@ -226,17 +256,32 @@ async def recall_neighbours(
                 },
             )
             expanded_limit = min(limit, len(selected) + PREFERENCE_RECALL_LIMIT)
-            for version_id, row_content, slot in await cursor.fetchall():
+            for version_id, row_content, slot, event_start, recorded_at in await cursor.fetchall():
                 key = str(version_id)
                 slots[key] = str(slot)
                 if key not in selected and len(selected) < expanded_limit:
-                    selected[key] = (str(row_content), 0.0)
+                    selected[key] = (
+                        str(row_content),
+                        0.0,
+                        str(slot),
+                        event_start if isinstance(event_start, datetime) else None,
+                        recorded_at if isinstance(recorded_at, datetime) else None,
+                    )
         if not selected:
             return ()
         evidence = await _evidence_of(connection, user_id, tuple(selected), schema_name)
     return tuple(
-        Neighbour(key, row_content, score, version_authority(evidence.get(key, ())), slots.get(key))
-        for key, (row_content, score) in selected.items()
+        Neighbour(
+            key,
+            row_content,
+            score,
+            version_authority(evidence.get(key, ())),
+            slots.get(key),
+            row_slot,
+            event_start,
+            recorded_at,
+        )
+        for key, (row_content, score, row_slot, event_start, recorded_at) in selected.items()
     )
 
 
@@ -331,17 +376,23 @@ async def adjudicate(
     adjudicator: RelationAdjudicator | None,
     *,
     language: str | None = None,
+    occurred_at: datetime | None = None,
 ) -> tuple[AdjudicatedRelation, ...]:
-    """Stage 2: ask the model what each neighbour is to this claim.
-
-    No adjudicator means no semantic dedup -- the pre-W3.5 behaviour, kept reachable so an ablation can measure what
-    the model is worth. It is *not* silently replaced by exact string equality: silence is honest, and a caller that
-    wants the old cheap check asks for it explicitly by handling relations itself.
-    """
+    """Stage 2: ask the model how each neighbour relates to the candidate claim."""
     if adjudicator is None or not neighbours:
         return ()
     existing = tuple((neighbour.version_id, neighbour.content) for neighbour in neighbours)
-    return tuple(await adjudicator.adjudicate(claim, existing, language=language))
+    extra: dict[str, object] = {}
+    try:
+        params = inspect.signature(adjudicator.adjudicate).parameters
+        has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if "neighbours" in params or has_kwargs:
+            extra["neighbours"] = tuple(neighbours)
+        if occurred_at is not None and ("occurred_at" in params or has_kwargs):
+            extra["occurred_at"] = occurred_at
+    except (TypeError, ValueError):
+        pass
+    return tuple(await adjudicator.adjudicate(claim, existing, language=language, **extra))  # type: ignore[call-arg]
 
 
 def commit_strategy(

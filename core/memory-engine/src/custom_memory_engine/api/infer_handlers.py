@@ -1,35 +1,9 @@
-"""The minimal ``infer`` handler (C-021 minimal; V2-D66, issue #158).
+"""Handler for ``infer``: records inferred claims, procedures, and abstractions with provenance and soundness ledgers.
 
-Same contract as :mod:`api.ingest_handlers`: reached only through :meth:`api.entry.Engine.call`, run as the caller
-under the restricted role. The entry point has already enforced the operation's conditions before this runs: Tier B
-only, ``scope_writable``, ``registered_method`` (the ``METHOD`` registry, ``I3``) and ``targets_readable`` (every
-source is in the caller's read set; absent and unreadable answer the same ``forbidden``).
-
-``infer`` stores an ``abstraction`` as an ``inferred`` hypothesis (``API_V2.md`` 4.4). Admission is the **soundness
-policy**, :func:`engine.admission.assess_soundness`, and only its *creation* verdict decides here: ``V2-D40`` places
-the finite-sample bound on verification and on rendering in ``facts``, never on creation, because a candidate must be
-stored to be tested on held-out data. A failed structural check (no source, unregistered method, an empty ledger) is
-a recorded :class:`Rejected`, never an exception. The assessment is recorded either way, content-free.
-
-The ledger is derived, never taken from the request (``I15``, ``V2-D114``):
-:func:`engine.abstraction_ledger.derive_ledger` computes ``(s, k, u, o)`` from the named sources, and an underivable
-or contradictory ledger is a recorded :class:`Rejected`. A caller-supplied ``ledger`` is optional and only checked:
-it must be well formed and balance (``validation_error``), and one that differs from the derived counts is
-``Rejected("ledger_mismatch")``.
-
-What the database adds, at commit (migrations 5, 10, 14): the ``persona`` layer derives ``kind='abstraction'`` and
-``lifecycle='inferred'``; an inferred row must carry a derivation row and its registered method; an abstraction must
-carry its ledger (``I15``), which the insert trigger creates at zero and this handler then fills with the derived one.
-
-Under a profile with ``retention.promote_to_durable``, each ``session`` source of the new abstraction is promoted to
-``durable`` and the promotion is recorded (``V2-D70``): durable knowledge must not rest on sources that expire.
-
-Not here (W5, full ``C-021``): the statistical verifier, dependence correction, ``verify``/``refute``. The optional
-``predicate`` accepts the bounded UM-010 facet vocabulary. ``refutation_attempts`` and ``negative_control_clean``
-are never caller inputs: on success they are what :func:`engine.refutation.run_refutation_probes` measured. On refusal
- (the ledger could not be derived) no probe runs, so the recorded assessment carries ``0`` and ``False``, which
-keeps it conservative. ``tau_confidence``/``tau_coverage`` have no defaults (``V2-D30`` is open): whoever wires the
-handler states them.
+Every inferred artifact enters with ``lifecycle='inferred'`` (never promoted to ``asserted`` directly), links to its
+supporting sources via ``MEMORY_DERIVATION``, and for abstractions derives a balanced ``ABSTRACTION_STATS`` ledger
+evaluated under :func:`engine.admission.assess_soundness`. Explicit ``tau_confidence`` and ``tau_coverage`` thresholds
+are supplied by the deployment wiring.
 """
 
 from collections.abc import Mapping, Sequence
@@ -406,12 +380,12 @@ class InferHandlers:
         return bool(row is not None and row[0])
 
     async def _promote_sources(self, connection: AsyncConnection, user: str, sources: Sequence[str]) -> None:
-        """The promotion event of ``V2-D70``: durable knowledge must not rest on sources that expire.
+        """Promote short-lived sources to durable when a durable inference depends on them.
 
         When the bound profile sets ``retention.promote_to_durable``, each ``session`` source of the new (durable)
         abstraction becomes ``durable`` in this transaction, and each promotion is recorded as a content-free
-        ``retention_promoted`` audit event with a static reason (``V2-D10``: promotion carries a recorded reason).
-        ``working`` sources keep their own purge semantics (``E-026``); nothing is ever demoted here.
+        ``retention_promoted`` audit event with a static reason (promotion carries a recorded reason).
+        ``working`` sources keep their own purge semantics; nothing is ever demoted here.
         """
         if self.profile is None or not self.profile.retention.promote_to_durable:
             return
@@ -545,7 +519,7 @@ def register_infer_handlers(
     tau_coverage: float = DEFAULT_TAU_COVERAGE,
     profile: Profile | None = None,
 ) -> InferHandlers:
-    """Wire ``infer`` onto ``engine``. The thresholds are required: ``V2-D30`` has not fixed their values."""
+    """Wire ``infer`` onto ``engine`` with explicit soundness thresholds."""
     handlers = InferHandlers(runtime, tau_confidence=tau_confidence, tau_coverage=tau_coverage, profile=profile)
     table: Mapping[str, Handler] = {"infer": handlers.infer}
     for name, handler in table.items():

@@ -1,18 +1,18 @@
-"""Five-check write validation gate (RL-060, Proposal §7.5).
+"""Five-check write validation gate (Proposal §7.5).
 
 The gate is pure Python over already-extracted candidates: it never calls a model,
 so it is deterministic, replayable, and cheap enough to run on every candidate.
 Model-backed classification (assertion mode, conflict relation) is injected by the
 caller as a callable, which keeps the engine provider-free and lets the evaluation
-harness freeze extraction once (RL-032).
+harness freeze extraction once.
 
 Checks, in order, each recording a ``MEMORY_CONFLICT`` reason code:
 
 1. ``evidence`` — every **turn** span must occur in a user-authored turn, and a non-turn source must be
-   structurally complete. Before W3.5 this check was turn-only, which made a claim resting on a tool result, a file or
+   structurally complete for both conversational turns and non-turn sources (tool results, files, events).
    a fetched document unrepresentable however well it was cited.
 2. ``assertion_mode`` — only ``asserted`` may become active; ``planned`` routes to
-   ``plans_to``; ``hedged``/``hypothetical`` hold; ``third_party`` holds too (W3.5:
+   ``plans_to``; ``hedged``/``hypothetical`` hold; ``third_party`` holds too (non-user sources are quarantined
    a claim attributed to a source the engine did not hear it from is a hypothesis
    awaiting adjudication, and rejecting it would destroy evidence a user pasted);
    ``quoted``/``joking`` are rejected because they assert nothing.
@@ -142,7 +142,7 @@ def classify_assertion(mode: AssertionMode) -> GateDecision | None:
     if mode in ("hedged", "hypothetical"):
         return GateDecision("hold", f"{mode}_requires_confirmation", ("assertion_mode",), "conflict_pending")
     if mode == "third_party":
-        # `V2-D87`: third-party evidence is quarantined, not discarded. A held row is `contested`, which the channel
+        # third-party evidence is quarantined, not discarded. A held row is `contested`, which the channel
         # router sends to `conflicts` -- so a claim resting only on a web page, a tool's output or a file can never be
         # presented as a fact, and the evidence is still there for a Tier C adjudication. The authority ladder
         # (`semantic.authority`) is what stops it superseding a user's own belief in the meantime.
@@ -159,7 +159,7 @@ def evaluate(
 ) -> GateDecision:
     """Run the enabled checks in order and return the first decisive verdict.
 
-    ``A3`` (P-nogate) passes ``enabled=()``; ``A4`` disables individual checks.
+    ``A3`` (P-nogate) passes ``enabled=``; ``A4`` disables individual checks.
     """
     checked: list[str] = []
 

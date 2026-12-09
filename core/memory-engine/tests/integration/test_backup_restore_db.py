@@ -37,9 +37,9 @@ def test_backup_and_restore_rehearsal_passes_against_real_postgres() -> None:
     assert report["role_bypassrls_verified"] is True
     assert report["catalog_non_index_attname_identical"] is True
     # T-46 (V2-D125): a turn the backup holds, whose claim was extracted and deleted after it, does not come back
-    assert report["t46_markers_exported"] > 0
-    assert report["t46_turn_erased_by_replay"] is True
-    assert report["t46_worker_cannot_re_extract"] is True
+    assert report["erasure_markers_exported"] > 0
+    assert report["marked_turn_erased_by_replay"] is True
+    assert report["worker_blocked_re_extraction"] is True
     assert report["post_restore_migration_state"] == "applied"
     assert report["post_restore_migration_reason"] is None
     assert report["post_restore_kept_count"] == 1

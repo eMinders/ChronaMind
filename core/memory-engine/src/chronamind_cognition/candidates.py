@@ -1,20 +1,21 @@
-"""Propose provisional relations from a bounded page of grounded public API evidence (C-020).
+"""Propose provisional relations from a bounded page of grounded public API evidence.
 
 A run has no write capability. Its counts describe the observed page only. Statistical verification,
-independent opportunities and admission belong to C-021. All model calls follow the completed read.
+independent opportunities and admission belong to the public verifier. All model calls follow the completed read.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from chronamind_cognition.contracts import PublicAPI
 from custom_memory_engine.api.protected_attributes import contains_protected_attribute
 from custom_memory_engine.api.relation_predicate import RelationPredicate as Predicate
 
@@ -26,10 +27,6 @@ class Context(Protocol):
     def tier(self) -> str: ...
     @property
     def write_scope(self) -> str: ...
-
-
-class PublicAPI[C: Context](Protocol):
-    async def call(self, ctx: C, operation: str, arguments: Mapping[str, object]) -> object: ...
 
 
 class Embedder(Protocol):
@@ -82,7 +79,7 @@ class RecallGroup:
 
 @dataclass(frozen=True, slots=True)
 class Candidate:
-    """Proposal snapshot for C-021, including the discovery window needed to check disjointness."""
+    """Proposal snapshot for verification, including the discovery window needed to check disjointness."""
 
     predicate: Predicate
     scope: str

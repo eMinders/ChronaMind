@@ -1,4 +1,4 @@
-"""Dependency-free Prometheus text format v0.0.4 metrics for the HTTP host (``#255``, ``V2-D119``).
+"""Dependency-free Prometheus text format v0.0.4 metrics for the HTTP host.
 
 Privacy invariant: no label or value may ever carry a tenant identity (``user_id``, ``principal``), credential
 (``token``, ``authorization``), request path, query text, scope path, or memory content. Label names are allowlisted

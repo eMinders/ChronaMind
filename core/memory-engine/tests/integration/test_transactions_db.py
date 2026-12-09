@@ -208,7 +208,7 @@ async def test_e1_e3_supersession_and_boundary_revision_lifecycle(
 
 
 @pytest.mark.asyncio
-async def test_e2_same_instant_correction_and_r2_rule3_conflict_pending(
+async def test_same_instant_correction_and_conflict_pending_hold(
     database: tuple[DatabaseConfig, str],
 ) -> None:
     _, schema = database
@@ -336,7 +336,7 @@ async def test_e2_same_instant_correction_and_r2_rule3_conflict_pending(
 
 
 @pytest.mark.asyncio
-async def test_r7_end_multivalued_and_r5_invariant_10_d27_archival(
+async def test_end_multivalued_and_archival_invariant_enforcement(
     database: tuple[DatabaseConfig, str],
 ) -> None:
     _, schema = database

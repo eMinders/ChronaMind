@@ -1,0 +1,52 @@
+name: Prepare disposable CI PostgreSQL database
+description: >-
+  Install the required extensions (vector, btree_gist, pg_trgm) in public and optionally disable
+  durability settings on a throwaway CI PostgreSQL container for faster test execution.
+  Expects PGPASSWORD in the caller environment.
+
+inputs:
+  host:
+    description: PostgreSQL host.
+    required: false
+    default: localhost
+  port:
+    description: PostgreSQL port.
+    required: false
+    default: "5433"
+  user:
+    description: PostgreSQL user.
+    required: false
+    default: cme_test
+  database:
+    description: PostgreSQL database name.
+    required: false
+    default: cme_compatibility
+  disable-durability:
+    description: Turn off fsync, synchronous_commit, and full_page_writes on the throwaway container.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install extensions and tune throwaway PostgreSQL
+      shell: bash
+      env:
+        PG_HOST: ${{ inputs.host }}
+        PG_PORT: ${{ inputs.port }}
+        PG_USER: ${{ inputs.user }}
+        PG_DB: ${{ inputs.database }}
+        DISABLE_DURABILITY: ${{ inputs.disable-durability }}
+      run: |
+        set -euo pipefail
+        psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 \
+          -c "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public" \
+          -c "CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public" \
+          -c "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public"
+        if [ "$DISABLE_DURABILITY" = "true" ]; then
+          psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+        fi

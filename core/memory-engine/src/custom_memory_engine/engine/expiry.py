@@ -1,4 +1,4 @@
-"""Abstraction expiry: the pure rule and its content-free receipt (``A-014``, ``V2-D14``, ``V2-D97``).
+"""Abstraction expiry: the pure rule and its content-free receipt.
 
 ``API_V2.md`` §4.7 says expiry "applies retention expiry; recorded as a scope event, not a deletion of knowledge". The
 schema agrees with the document: ``abstraction_stats.expires_at`` is what :func:`~.staleness.staleness_inputs` reads to

@@ -1,6 +1,6 @@
-"""The public API entry point (E-039; ``API_V2.md``, ``V2-D46``, ``V2-D47``, ``V2-D52``).
+"""The public API entry point (``API_V2.md``).
 
-``api.contract`` enumerates the 29 operations as data. This module is the one runtime door to them. Without it each
+``api.contract`` enumerates the 33 operations as data. This module is the one runtime door to them. Without it each
 operation would re-implement authorisation, or none would. For every call it, in this order and before any resolver
 or handler runs a statement:
 
@@ -12,12 +12,12 @@ or handler runs a statement:
 5. dispatches to the handler registered for the operation (handlers are wired as their owning tasks land);
 6. maps every failure to the static error contract of ``API_V2.md`` section 1.1.
 
-**Errors are static.** :class:`EntryError` carries a ``code`` from the contract and an optional static ``detail``;
+**Errors are static.**:class:`EntryError` carries a ``code`` from the contract and an optional static ``detail``;
 its string form is the code only. It never contains an identifier, a path, a scope or content. ``forbidden`` is
 the single answer for an absent target and an unreadable one (``THREAT_MODEL.md`` T-11, T-18), and an opaque
-provenance handle is answered exactly like an unknown id (``V2-D37``) without a lookup.
+provenance handle is answered exactly like an unknown id without a lookup.
 
-``internal_error`` is the seventh code of ``API_V2.md`` section 1.1 (``V2-D58``): the last resort for a failure
+``internal_error`` is the seventh code of ``API_V2.md`` section 1.1: the last resort for a failure
 that is none of the six above (a bug or an unexpected driver error), reported without its message. It is returned
 only by :meth:`Engine.call`, never by an operation's own logic, which is why section 3 does not list it per
 operation. It is named here so that such a failure is neither swallowed nor allowed to leak.
@@ -70,13 +70,13 @@ SINGLE_TARGETS = (
     "entity_b",
     "subject_entity",
     "procedure_id",
-    # `V2-D105`: a lift's ground is an artifact the caller must be able to read, and it is resolved like every other
+    # a lift's ground is an artifact the caller must be able to read, and it is resolved like every other
     # single target, so an unreadable ground is `forbidden` before the handler runs and is indistinguishable from an
     # absent one.
     "evidence_artifact_id",
 )
 #: `result_id` names a prior **result**, not an artifact: it has no row, so it is resolved by the
-#: :class:`~custom_memory_engine.api.refine.ResultStore` and never by the artifact resolver (E-034, V2-D83).
+#::class:`~custom_memory_engine.api.refine.ResultStore` and never by the artifact resolver.
 RESULT_TARGETS = ("result_id",)
 #: Target inputs a caller may omit: `assert`'s `subject_entity` names the entity a claim is about, and a claim about
 #: no entity is the v1 shape (`subject_key='self'`), so absence is legal and is not a `target_required` fault.
@@ -87,7 +87,7 @@ type Origin = Literal["tier_b", "tier_c"]
 
 
 class EntryError(Exception):
-    """A failure with a static ``code`` (and optional static ``detail``). ``str()`` is the code, nothing else."""
+    """A failure with a static ``code`` (and optional static ``detail``). ``str`` is the code, nothing else."""
 
     def __init__(self, code: str, detail: str | None = None) -> None:
         super().__init__(code)
@@ -386,13 +386,13 @@ async def _targets_readable(
     engine: Engine, ctx: CallerContext, op: Operation, args: dict[str, object], state: dict[str, object]
 ) -> None:
     # A result handle is the one target that is not a row: it is resolved from the result store, and the snapshot it
-    # yields carries the read set, the intent and the candidate set the drill-down is confined to (E-034, V2-D83).
+    # yields carries the read set, the intent and the candidate set the drill-down is confined to.
     # Unknown, foreign and expired are one failed lookup and one answer (`forbidden`, T-11).
     result_id = _result_id(op, args)
     if result_id is not None:
         snapshot = engine.resolve_result(ctx, result_id)
         # A drill-down may run only while the caller still holds the read set the result was produced under, so a
-        # credential that has narrowed since is refused instead of silently reading less (E-034, V2-D83).
+        # credential that has narrowed since is refused instead of silently reading less.
         if snapshot is None or not covers(ctx.read_set, snapshot.read_set):
             raise _fail(op, "forbidden")
         state["result"] = snapshot
@@ -493,10 +493,10 @@ class Engine:
         self.methods = methods
         self.principals = principals
         self.scope_reads = scope_reads
-        #: The process-local handle map `query` issues into and `refine` resolves from (E-034, V2-D83). It lives on
+        #: The process-local handle map `query` issues into and `refine` resolves from. It lives on
         #: the engine because the entry point is what turns a `result_id` into the snapshot a handler may act on.
         self.results = results if results is not None else ResultStore()
-        #: The process-local cost store `query`/`refine` record into and `cost` reports from (E-036).
+        #: The process-local cost store `query`/`refine` record into and `cost` reports from.
         self.costs = costs if costs is not None else CostStore()
         self._handlers: dict[str, Handler] = {}
         for name, handler in (handlers or {}).items():
@@ -610,7 +610,7 @@ class Engine:
             )
             result = await handler(call)
             # 5. Rule 6: a read that left the caller's namespace leaves one content-free `scope_read` row. It runs
-            #    after the handler so a refused read records nothing, and a failure to record fails the call closed.
+            # after the handler so a refused read records nothing, and a failure to record fails the call closed.
             await self._record_scope_read(ctx, spec, call.targets, result)
             return result
         except EntryError as error:
@@ -644,7 +644,7 @@ class Engine:
         if isinstance(error, SerializationFailure | DeadlockDetected) and "retryable_conflict" in spec.errors:
             return EntryError("retryable_conflict")
         if isinstance(error, ProgramLimitExceeded) and "resource_limit" in spec.errors:
-            return EntryError("resource_limit")  # e.g. the association degree cap (V2-D13)
+            return EntryError("resource_limit")  # e.g. the association degree cap
         code = getattr(error, "code", None)
         if isinstance(error, ScopeError) and code == "forbidden":
             return EntryError("forbidden")

@@ -1,4 +1,4 @@
-"""The ``purge_working`` handler (E-026; ``API_V2.md`` 4.7, ``V2-D47``, ``V2-D10``).
+"""The ``purge_working`` handler (``API_V2.md`` 4.7).
 
 Same contract as :mod:`api.handlers`: reached only through :meth:`api.entry.Engine.call`, run as the caller under the
 restricted role, static errors only. Before this runs the entry point has already established that the caller holds
@@ -79,7 +79,7 @@ class MaintainHandlers:
         ``API_V2.md`` §4.7 says expiry is "recorded as a scope event, not a deletion of knowledge", and the schema
         agrees: ``abstraction_stats.expires_at`` is what ``staleness_inputs`` reads to derive the ``expired`` cause, so
         stamping it is exactly how a belief becomes stale (``V2-D24`` — never a stored flag). Nothing is deleted, which
-        is why the contract's ``deletes`` flag is corrected to ``false`` (``V2-D97``): the previous declaration claimed
+        is why the contract's ``deletes`` flag is corrected to ``false``: the previous declaration claimed
         a deletion the operation does not perform, and a guarantee nothing enforces is the defect this repository keeps
         finding.
 
@@ -177,7 +177,7 @@ class MaintainHandlers:
     async def _record_expiry(
         self, connection: AsyncConnection, user: str, scope: str, expired: int, considered: int
     ) -> None:
-        """One content-free scope event: counts only, never a path, an id or content (``V2-D10``)."""
+        """One content-free scope event: counts only, never a path, an id or content."""
         async with connection.cursor() as cursor:
             await cursor.execute(
                 sql.SQL(
@@ -196,7 +196,7 @@ class MaintainHandlers:
         """Queue a rebuild of one logical index and return its job id (``API_V2.md`` §4.7, ``A-014``).
 
         The work itself is :mod:`engine.index_maintenance`'s, and which shape it needs is *its* decision, not this
-        handler's: ``fts``/``vector`` must run ``REINDEX ... CONCURRENTLY`` outside any transaction, ``closure_hash``
+        handler's: ``fts``/``vector`` must run ``REINDEX... CONCURRENTLY`` outside any transaction, ``closure_hash``
         reseals a derived column inside one. This handler therefore does the only thing it can do inside a request —
         validate the name, capture the deletion epoch the rebuild is valid under, and enqueue — and answers immediately
         with the id, which is what the contract returns.

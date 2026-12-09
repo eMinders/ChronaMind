@@ -1,4 +1,4 @@
-"""The extraction contract: what a model must return, typed, and the seam it is injected through (``V2-D88``).
+"""The extraction contract: what a model must return, typed, and the seam it is injected through.
 
 This module is the answer to the question the review asked first -- *where does the LLM create genuine, irreplaceable
 value?* -- expressed as data rather than as prose. Everything a model is asked for is here; everything the engine
@@ -17,7 +17,7 @@ translated quote cannot be grounded deterministically -- there is nothing to com
 degrade to trusting the model. Keeping the original means a claim can be stored in one language, retrieved by a
 question in another (via the multilingual arms), and *proved* against what was actually said.
 
-**Why ``.strip()`` fields are refused rather than repaired.** A model that returns ``"  residence "`` is a model whose
+**Why ``.strip`` fields are refused rather than repaired.** A model that returns ``" residence "`` is a model whose
 output the engine cannot compare with the normalized form it will store. Silently trimming hides a mismatch that
 :mod:`~custom_memory_engine.semantic.slots` exists to make impossible; refusing it makes the contract falsifiable in
 :mod:`tests.test_semantic_contracts`.
@@ -162,7 +162,7 @@ class ExtractedClaim:
     #: plausible-sounding fabrication.
     specifics: tuple[str, ...] = ()
     #: The model's own confidence, recorded but never used as an admission threshold: a self-reported number is not
-    #: evidence, and the statistical verifier is what decides (``C-021``).
+    #: evidence, and the statistical verifier is what decides.
     confidence: float | None = None
     preference_target: PreferenceTarget | None = None
 
@@ -285,7 +285,7 @@ class CandidateBelief:
 class AdjudicatedRelation:
     """A relation a *model* proposed between a candidate and one existing belief, plus the evidence it cited.
 
-    The engine treats this as a proposal, never a verdict: :mod:`~custom_memory_engine.semantic.conflict` maps it to a
+    The engine treats this as a proposal, never a verdict::mod:`~custom_memory_engine.semantic.conflict` maps it to a
     deterministic write (supersession, reinforcement, a `conflict` association, or nothing) and the database's own
     invariants get the last word. ``rationale`` exists for an operator to review a decision; it is never rendered to a
     user and never stored as content.

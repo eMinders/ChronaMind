@@ -248,7 +248,7 @@ def subtree_predicate(column: str, prefixes: object) -> tuple[sql.Composed, tupl
     the validated canonical prefixes, one per ``%s`` placeholder.
 
     The predicate uses ``pg_catalog.starts_with`` and never ``LIKE``, so ``%``
-    and ``_`` inside an identifier are literal (B-01). ``column`` is quoted as an
+    and ``_`` inside an identifier are literal. ``column`` is quoted as an
     identifier (``name`` or ``alias.name``), never interpolated as text, so it
     cannot carry SQL.
     """
