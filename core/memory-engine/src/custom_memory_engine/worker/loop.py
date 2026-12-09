@@ -186,14 +186,20 @@ CONTEXT_TURN_LIMIT = 6
 async def _recent_turn_context(
     connection: AsyncConnection, turn: TurnInput, schema: str, *, limit: int = CONTEXT_TURN_LIMIT
 ) -> tuple[str, ...]:
-    """Load recent preceding turns in the same session for pronoun and coreference resolution."""
+    """Load recent preceding non-erased turns in the same session for pronoun and coreference resolution."""
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
             sql.SQL(
-                "SELECT role, content FROM {t} "
-                "WHERE user_id = %s AND session_id = %s AND sequence_no < %s "
-                "ORDER BY sequence_no DESC LIMIT %s"
-            ).format(t=sql.Identifier(schema, "turn")),
+                "SELECT t.role, t.content FROM {t} t "
+                "WHERE t.user_id = %s AND t.session_id = %s AND t.sequence_no < %s "
+                "AND NOT EXISTS ("
+                "  SELECT 1 FROM {et} et WHERE et.user_id = t.user_id AND et.turn_id = t.id"
+                ") "
+                "ORDER BY t.sequence_no DESC LIMIT %s"
+            ).format(
+                t=sql.Identifier(schema, "turn"),
+                et=sql.Identifier(schema, "erased_turn"),
+            ),
             (turn.user_id, turn.session_id, turn.sequence_no, limit),
         )
         rows = await cursor.fetchall()
@@ -201,18 +207,9 @@ async def _recent_turn_context(
 
 
 async def _active_users(connection: AsyncConnection, settings: WorkerSettings) -> tuple[str, ...]:
-    """Return configured users, or dynamically discover tenants with pending/running jobs when ``users`` is empty."""
-    if settings.users:
-        return settings.users
-    async with connection.cursor(row_factory=tuple_row) as cursor:
-        await cursor.execute(
-            sql.SQL(
-                "SELECT DISTINCT user_id FROM {j} WHERE kind = ANY(%s) AND status IN ('queued', 'running') "
-                "ORDER BY user_id"
-            ).format(j=sql.Identifier(settings.schema, "job")),
-            (list(KINDS),),
-        )
-        return tuple(str(row[0]) for row in await cursor.fetchall())
+    """Return the explicitly configured tenant list served by this worker."""
+    del connection
+    return settings.users
 
 
 async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings) -> str:
@@ -413,12 +410,11 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
         return value
 
     raw_users = environment.get("CME_WORKER_USERS", "").strip()
-    if raw_users == "*":
-        users: tuple[str, ...] = ()
-    else:
-        users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
-        if not users:
-            raise ValueError("cme_worker_users_required")
+    users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
+    if not users:
+        raise ValueError("cme_worker_users_required")
+    if "*" in users:
+        raise ValueError("cme_worker_users_wildcard_unsupported")
     protocol = environment.get("CME_LLM_PROTOCOL") or None
     base_url, api_key = required("CME_LLM_BASE_URL"), required("CME_LLM_API_KEY")
     extractor_model = required("CME_EXTRACTOR_MODEL")

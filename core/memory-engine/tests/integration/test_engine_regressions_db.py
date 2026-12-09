@@ -250,3 +250,55 @@ async def test_ingest_episode_enqueues_slow_lane_extraction_when_enabled(databas
         assert isinstance(receipt, Receipt)
         jobs = await rows(conn, "SELECT kind, turn_id, status FROM job WHERE user_id = 'alice'")
         assert jobs == [("semantic_extraction", "t-enq", "queued")]
+
+
+async def test_recent_turn_context_omits_erased_turns_while_keeping_unmarked_turns(database) -> None:  # noqa: F811
+    """Security regression: earlier turns marked in erased_turn must never be loaded as LLM extraction context."""
+    from datetime import timedelta
+
+    from custom_memory_engine.worker.loop import _recent_turn_context
+
+    async with structure_world(database) as (conn, engine, schema):
+        runtime = engine.resolver.runtime  # type: ignore[attr-defined]
+        t_keep = TurnInput(
+            turn_id="t-ctx-keep",
+            user_id="alice",
+            session_id="s-alice",
+            sequence_no=910,
+            role="user",
+            content="I work on ChronaMind.",
+            occurred_at=NOW,
+        )
+        t_erased = TurnInput(
+            turn_id="t-ctx-erased",
+            user_id="alice",
+            session_id="s-alice",
+            sequence_no=911,
+            role="user",
+            content="SECRET_ERASED_CANARY_TOKEN",
+            occurred_at=NOW + timedelta(seconds=10),
+        )
+        t_target = TurnInput(
+            turn_id="t-ctx-target",
+            user_id="alice",
+            session_id="s-alice",
+            sequence_no=912,
+            role="user",
+            content="I prefer dark mode there.",
+            occurred_at=NOW + timedelta(seconds=20),
+        )
+        async with runtime.session("alice") as session:
+            for turn in (t_keep, t_erased, t_target):
+                await persist_turn(session, turn, schema_name=schema)
+
+        # Mark the middle turn as erased (simulating a deletion that retained the turn row with an erased_turn marker).
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.user_id', 'alice', true)")
+            await conn.execute("INSERT INTO erased_turn (turn_id, user_id) VALUES ('t-ctx-erased', 'alice')")
+
+        async with runtime.session("alice") as session:
+            context = await _recent_turn_context(session, t_target, schema)
+
+        joined = "\n".join(context)
+        assert "I work on ChronaMind." in joined
+        assert "SECRET_ERASED_CANARY_TOKEN" not in joined

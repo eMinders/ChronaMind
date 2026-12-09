@@ -313,6 +313,11 @@ def _extraction_system(prompt_version: str) -> str:
         return EXTRACTION_SYSTEM_V4
     if prompt_version == "extract-v5":
         return EXTRACTION_SYSTEM_V5
+    if prompt_version == "extract-v4-anchored":
+        raise ValueError(
+            "retired_extraction_prompt_version: extract-v4-anchored was removed; "
+            "migrate CME_EXTRACTOR_PROMPT_VERSION to extract-v4, extract-v5, or extract-v6-contextual-preference"
+        )
     raise ValueError("unknown_extraction_prompt_version")
 
 

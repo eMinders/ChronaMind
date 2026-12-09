@@ -149,12 +149,11 @@ def settings_from_environment(environment: Mapping[str, str]) -> MaintenanceSett
         return value
 
     raw_users = environment.get("CME_WORKER_USERS", "").strip()
-    if raw_users == "*":
-        users: tuple[str, ...] = ()
-    else:
-        users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
-        if not users:
-            raise ValueError("cme_worker_users_required")
+    users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
+    if not users:
+        raise ValueError("cme_worker_users_required")
+    if "*" in users:
+        raise ValueError("cme_worker_users_wildcard_unsupported")
 
     raw_interval = environment.get("CME_MAINTENANCE_INTERVAL_SECONDS", "86400").strip() or "86400"
     try:
@@ -235,14 +234,9 @@ def _indexes_for_tenant(indexes: tuple[LogicalIndex, ...], *, is_first: bool) ->
 
 
 async def _target_users(connection: AsyncConnection, settings: MaintenanceSettings) -> tuple[str, ...]:
-    """Return configured users, or dynamically discover all tenants from ``app_user`` when ``users`` is empty."""
-    if settings.users:
-        return settings.users
-    async with connection.cursor(row_factory=tuple_row) as cursor:
-        await cursor.execute(
-            sql.SQL("SELECT id FROM {u} ORDER BY id").format(u=sql.Identifier(settings.schema, "app_user"))
-        )
-        return tuple(str(row[0]) for row in await cursor.fetchall())
+    """Return the explicitly configured tenant list served by this maintenance scheduler."""
+    del connection
+    return settings.users
 
 
 async def run_maintenance_once(

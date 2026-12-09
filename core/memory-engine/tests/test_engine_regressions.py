@@ -142,7 +142,11 @@ async def test_entity_adjudicator_passes_context_and_distinguishes_new_entities(
         await client.aclose()
 
 
-def test_worker_and_maintenance_support_dynamic_wildcard_tenant_discovery() -> None:
+def test_worker_maintenance_and_healthcheck_reject_wildcard_tenant_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
     env = {
         "CME_RUNTIME_ROLE": "cme_runtime",
         "CME_WORKER_USERS": "*",
@@ -150,10 +154,36 @@ def test_worker_and_maintenance_support_dynamic_wildcard_tenant_discovery() -> N
         "CME_LLM_API_KEY": "fixture-key",
         "CME_EXTRACTOR_MODEL": "test-model",
     }
-    w_settings = worker_settings_from_env(env)
-    m_settings = maintenance_settings_from_env(env)
-    assert w_settings.users == ()
-    assert m_settings.users == ()
+    with pytest.raises(ValueError, match="cme_worker_users_wildcard_unsupported"):
+        worker_settings_from_env(env)
+    with pytest.raises(ValueError, match="cme_worker_users_wildcard_unsupported"):
+        maintenance_settings_from_env(env)
+
+    engine_root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("CME_DATABASE_URL", "postgresql://u:p@localhost:5433/db")
+    monkeypatch.setenv("CME_WORKER_USERS", "*")
+    result = subprocess.run(
+        [sys.executable, "scripts/worker_healthcheck.py"],
+        cwd=engine_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "wildcard" in result.stderr.lower()
+
+
+def test_retired_extract_v4_anchored_prompt_raises_migration_diagnostic() -> None:
+    env = {
+        "CME_RUNTIME_ROLE": "cme_runtime",
+        "CME_WORKER_USERS": "alice",
+        "CME_LLM_BASE_URL": "http://localhost:9999/v1",
+        "CME_LLM_API_KEY": "fixture-key",
+        "CME_EXTRACTOR_MODEL": "test-model",
+        "CME_EXTRACTOR_PROMPT_VERSION": "extract-v4-anchored",
+    }
+    with pytest.raises(ValueError, match="retired_extraction_prompt_version"):
+        worker_settings_from_env(env)
 
 
 def test_migration_config_prefers_cme_database_url_with_rl_fallback() -> None:
