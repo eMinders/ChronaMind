@@ -424,7 +424,8 @@ async def test_initialize_add_and_search_fast_lane_round_trip_through_real_host(
         ("Beekeeping is a lovely hobby", "turn", "assistant", 2),
         ("I keep bees in Lisbon", "turn", "user", 0),
     ]
-    assert job_rows == [("semantic_extraction", "queued"), ("semantic_extraction", "queued")]
+    # Only the user turn enqueues slow-lane extraction; the assistant turn stays persisted verbatim for context.
+    assert job_rows == [("semantic_extraction", "queued")]
 
 
 # ------------------------------------------------------------------ end-to-end slow-lane convergence (V2-D140)

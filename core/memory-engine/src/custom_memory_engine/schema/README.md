@@ -559,7 +559,7 @@ The database stops deciding *domain* vocabulary and keeps enforcing *invariants*
 |---|---|
 | `memory_version.semantic_slot` | open-ended, normalized grouping key (`residence`, `preferred_editor`, ...), `NULL` for none; ≤ 120 characters, trimmed, no control characters, immutable in place |
 | `memory_version.cardinality_hint` | the extractor's contextual judgement (`single` / `multi` / `event`), recorded so the decision that produced `single_valued` stays auditable and distinguishable from its consequence |
-| `memory_evidence.authority_rank` | `GENERATED ALWAYS AS (CASE WHEN source_type <> 'turn' THEN 3 WHEN evidence_role = 'user' THEN 0 WHEN evidence_role = 'system' THEN 1 WHEN evidence_role = 'assistant' THEN 2 ELSE 3 END) STORED` |
+| `memory_evidence.authority_rank` | `GENERATED ALWAYS AS (CASE WHEN source_type <> 'turn' THEN 3 WHEN evidence_role = 'user' THEN 0 WHEN evidence_role = 'system' THEN 1 WHEN evidence_role = 'assistant' THEN 2 ELSE 3 END) STORED` *(extended in migration 39 to `source_type IN ('turn', 'external')`)* |
 
 `predicate_key` stays a foreign key into `predicate_schema`, because the closed **structural** vocabulary (`episode`,
 `statement`, `plans_to`) is exactly what a foreign key should protect. V1's mistake was not having a catalog; it was

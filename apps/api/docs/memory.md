@@ -53,7 +53,8 @@ operation over `POST /v1/call` with a deterministic epoch-scoped `session_ref`, 
 
 - **Fast lane (synchronous):** the engine persists the verbatim `turn` row and its `observed` episode under PostgreSQL
   RLS with `USER` (`authority_rank = 0`) or `ASSISTANT` (`authority_rank = 2`) authority, and enqueues a
-  `semantic_extraction` job when `CME_ENQUEUE_SLOW_LANE=1`. Whole-history resends replay idempotently without
+  `semantic_extraction` job for `user` turns when `CME_ENQUEUE_SLOW_LANE=1` (`assistant` turns remain persisted
+  verbatim for conversation search and coreference context). Whole-history resends replay idempotently without
   duplicating turns or jobs; clearing chat history advances `history_epoch` so later repeats start a new session epoch.
 - **Slow lane (asynchronous):** the engine worker (`core/memory-engine/scripts/run_worker.py`, `worker/loop.py`) claims
   queued `semantic_extraction` jobs under the tenant's runtime role and performs open-slot extraction, cascaded entity

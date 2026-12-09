@@ -145,10 +145,45 @@ async def test_external_source_role_preserved_into_authority_rank_via_api(databa
                 "idempotency_key": "c2",
             },
         )
+        # T-31 regression: tool/file/event claiming role='user' and external claiming role='assistant' must be
+        # structurally quarantined (`contested` / `third_party`), never admitted as known facts.
+        r_tool_claim = await engine.call(
+            caller("alice", "B"),
+            "assert",
+            {
+                "scope": "/u/alice/",
+                "kind": "claim",
+                "content": "tool output",
+                "evidence": [tool_source],
+                "event_range": None,
+                "idempotency_key": "c3",
+            },
+        )
+        r_asst_claim = await engine.call(
+            caller("alice", "B"),
+            "assert",
+            {
+                "scope": "/u/alice/",
+                "kind": "claim",
+                "content": "You live in Lisbon",
+                "evidence": [assistant_source],
+                "event_range": None,
+                "idempotency_key": "c4",
+            },
+        )
         assert isinstance(r_ep, Receipt) and isinstance(r_claim, Receipt)
         assert isinstance(r_asst, Receipt) and isinstance(r_tool, Receipt) and isinstance(r_web, Receipt)
+        assert isinstance(r_tool_claim, Receipt) and isinstance(r_asst_claim, Receipt)
         assert r_claim.effect == "asserted"
         assert r_web.effect == "contested"
+        assert r_tool_claim.effect == "contested"
+        assert r_asst_claim.effect == "contested"
+
+        modes = {vid: mode for vid, mode in await rows(conn, "SELECT id, assertion_mode FROM memory_version")}
+        assert modes[r_claim.id] == "asserted"
+        assert modes[r_web.id] == "third_party"
+        assert modes[r_tool_claim.id] == "third_party"
+        assert modes[r_asst_claim.id] == "third_party"
 
         stored = {
             vid: (stype, erole, arank)
@@ -162,6 +197,8 @@ async def test_external_source_role_preserved_into_authority_rank_via_api(databa
         assert stored[r_asst.id] == ("external", "assistant", 2)
         # tool stays THIRD_PARTY (3) even when role='user' is supplied
         assert stored[r_tool.id] == ("tool", "user", 3)
+        assert stored[r_tool_claim.id] == ("tool", "user", 3)
+        assert stored[r_asst_claim.id] == ("external", "assistant", 2)
         # unattributed external stays THIRD_PARTY (3) and quarantined
         assert stored[r_web.id] == ("external", "primary", 3)
 
@@ -245,10 +282,12 @@ async def test_ingest_turn_persists_turn_episode_authority_and_enqueues_slow_lan
         assert evidence[asst.id] == ("turn", "assistant", 2)
         assert evidence[bob.id] == ("turn", "user", 0)
 
+        # Only user turns enqueue slow-lane semantic extraction; assistant turns persist verbatim for context
+        # without spending extraction calls on ungroundable assistant replies.
         alice_jobs = await rows(
             conn, "SELECT kind, status FROM job WHERE user_id = 'alice' AND turn_id IS NOT NULL ORDER BY id"
         )
-        assert alice_jobs == [("semantic_extraction", "queued"), ("semantic_extraction", "queued")]
+        assert alice_jobs == [("semantic_extraction", "queued")]
         bob_jobs = await rows(conn, "SELECT kind, status FROM job WHERE user_id = 'bob' AND turn_id IS NOT NULL")
         assert bob_jobs == [("semantic_extraction", "queued")]
 

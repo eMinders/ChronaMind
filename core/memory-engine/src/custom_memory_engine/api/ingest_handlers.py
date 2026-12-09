@@ -171,6 +171,16 @@ def _evidence_for_source(source: Mapping[str, object], span: str, *, turn_role: 
     )
 
 
+def _carries_authoritative_speaker(source: Mapping[str, object]) -> bool:
+    """Whether ``source`` can ground an unquarantined assertion (``turn`` or authenticated ``external`` user/system).
+
+    ``tool``, ``file``, and ``event`` sources are always third-party (``authority_rank = 3``, ``T-31``) even when a
+    caller supplies a ``role``; ``external`` sources with ``role = 'assistant'`` are also quarantined rather than
+    asserted as user facts.
+    """
+    return source["type"] == "turn" or (source["type"] == "external" and source.get("role") in ("user", "system"))
+
+
 def _sequence_no(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 2_147_483_647:
         raise EntryError("validation_error", "sequence_no_invalid")
@@ -397,7 +407,7 @@ class IngestHandlers:
                 if visibility is not None and visibility != "private":
                     await change_visibility(connection, version_id, visibility, schema_name=self.runtime.schema_name)
                 await remember(self.runtime, connection, user, "ingest_episode", key, version_id)
-                if self.enqueue_extraction and source["type"] == "turn":
+                if self.enqueue_extraction and source["type"] == "turn" and turn_role == "user":
                     job = enqueue_slow_lane(
                         job_id=new_id("job"),
                         user_id=user,
@@ -482,7 +492,7 @@ class IngestHandlers:
                 if visibility is not None and visibility != "private":
                     await change_visibility(connection, version_id, visibility, schema_name=self.runtime.schema_name)
                 await remember(self.runtime, connection, user, "ingest_turn", key, version_id)
-                if self.enqueue_extraction:
+                if self.enqueue_extraction and role == "user":
                     job = enqueue_slow_lane(
                         job_id=new_id("job"),
                         user_id=user,
@@ -549,12 +559,11 @@ class IngestHandlers:
         for source in sources:
             self._require_source_type(source["type"])
         spans = [_text(source.get("span"), "source_span") for source in sources]
-        # third-party evidence is accepted and structurally quarantined. A claim resting only on sources the
-        # engine did not hear from the user cannot be *asserted* as fact -- the caller's mode is overridden, not
-        # trusted, because presenting retrieved text as truth is what the channel router exists to prevent. A source
-        # that declares `role` is the exception: the application is saying who spoke, the only way a
-        # deployment with its own transcript can assert the user's own words.
-        if all(source["type"] != "turn" and source.get("role") is None for source in sources):
+        # Third-party evidence is accepted and structurally quarantined (T-31). A claim resting only on sources the
+        # engine did not hear from the user (or an authenticated `external` user/system transcript) cannot be asserted
+        # as fact — the caller's mode is overridden so `tool`/`file`/`event` (even with a declared `role`) and
+        # `external` assistant statements cannot bypass quarantine.
+        if all(not _carries_authoritative_speaker(source) for source in sources):
             assertion_mode = "third_party"
         scope = _scope_path(call.arguments.get("scope"), user)
         start, end = (None, None)
