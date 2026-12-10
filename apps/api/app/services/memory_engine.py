@@ -244,6 +244,7 @@ class MemoryEngineClient:
                             "content": text,
                             "event_time": message.get("occurred_at"),
                             "idempotency_key": f"turn:{turn_key}",
+                            "legacy_episode_key": f"episode:{turn_key}",
                         },
                     )
                 else:

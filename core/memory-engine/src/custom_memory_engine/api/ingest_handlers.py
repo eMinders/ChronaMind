@@ -454,11 +454,12 @@ class IngestHandlers:
         event_time = _when(call.arguments.get("event_time"), "event_time")
         scope = _scope_path(call.arguments.get("scope"), user)
         visibility = _choice(call.arguments.get("visibility"), "visibility", _VISIBILITIES, "private")
+        raw_legacy = call.arguments.get("legacy_episode_key")
+        legacy_episode_key = None if raw_legacy is None else _text(raw_legacy, "legacy_episode_key", limit=256)
         self._require_kind("episode")
         self._require_source_type("turn")
         document = await self._document_vector(content)
         session_id = _tenant_session_id(user, scope, session_ref)
-        legacy_episode_key = f"episode:{key.removeprefix('turn:')}" if key.startswith("turn:") else None
         try:
             async with self.runtime.session(user) as connection:
                 if (found := await replayed(self.runtime, connection, user, "ingest_turn", key)) is not None:

@@ -442,7 +442,46 @@ async def test_ingest_turn_bridges_legacy_ingest_episode_replays_and_erasure_mar
         )
         assert isinstance(live_legacy, Receipt)
 
-        # Upgraded resend of live legacy history replays the existing receipt without creating a duplicate turn/job.
+        # Without explicit `legacy_episode_key`, an unrelated `ingest_episode` sharing the same suffix does not
+        # interfere with a normal `ingest_turn`: the turn persists and enqueues extraction normally.
+        unrelated_ep = await full_engine.call(
+            caller("alice", "B"),
+            "ingest_episode",
+            {
+                "scope": "/u/alice/",
+                "content": "Unrelated external log",
+                "source": {
+                    "type": "external",
+                    "ref": "ci://run/99",
+                    "span": "Unrelated external log",
+                    "content_hash": canonical_hash("Unrelated external log"),
+                },
+                "event_time": T0.isoformat(),
+                "idempotency_key": "episode:shared-suffix",
+            },
+        )
+        assert isinstance(unrelated_ep, Receipt)
+        normal_turn = await full_engine.call(
+            caller("alice", "B"),
+            "ingest_turn",
+            {
+                "scope": "/u/alice/",
+                "session_ref": "normal-session",
+                "sequence_no": 0,
+                "role": "user",
+                "content": "I drink oolong tea",
+                "event_time": T0.isoformat(),
+                "idempotency_key": "turn:shared-suffix",
+            },
+        )
+        assert isinstance(normal_turn, Receipt) and normal_turn.id != unrelated_ep.id
+        assert await rows(conn, "SELECT count(*) FROM turn WHERE user_id = 'alice' AND session_id <> 's-alice'") == [
+            (1,)
+        ]
+        assert await rows(conn, "SELECT count(*) FROM job WHERE user_id = 'alice' AND status = 'queued'") == [(1,)]
+
+        # Upgraded resend passing explicit `legacy_episode_key` replays the existing live receipt without creating a
+        # duplicate turn, episode, or job.
         upgraded_live = await full_engine.call(
             caller("alice", "B"),
             "ingest_turn",
@@ -454,14 +493,15 @@ async def test_ingest_turn_bridges_legacy_ingest_episode_replays_and_erasure_mar
                 "content": live_text,
                 "event_time": T0.isoformat(),
                 "idempotency_key": "turn:turn-live-1",
+                "legacy_episode_key": "episode:turn-live-1",
             },
         )
         assert upgraded_live == live_legacy
         assert await rows(conn, "SELECT count(*) FROM turn WHERE user_id = 'alice' AND session_id <> 's-alice'") == [
-            (0,)
+            (1,)
         ]
-        assert await rows(conn, "SELECT count(*) FROM memory_version WHERE user_id = 'alice'") == [(1,)]
-        assert await rows(conn, "SELECT count(*) FROM job WHERE user_id = 'alice'") == [(0,)]
+        assert await rows(conn, "SELECT count(*) FROM memory_version WHERE user_id = 'alice'") == [(3,)]
+        assert await rows(conn, "SELECT count(*) FROM job WHERE user_id = 'alice'") == [(1,)]
 
         # Now erase all memory (recording durable write erasure markers) and remove api_idempotency to simulate a
         # post-restore database where only durable erasure_marker rows remain.
@@ -479,6 +519,7 @@ async def test_ingest_turn_bridges_legacy_ingest_episode_replays_and_erasure_mar
                 "content": live_text,
                 "event_time": T0.isoformat(),
                 "idempotency_key": "turn:turn-live-1",
+                "legacy_episode_key": "episode:turn-live-1",
             },
         )
         assert isinstance(resurrect_attempt, Receipt) and resurrect_attempt.id == live_legacy.id

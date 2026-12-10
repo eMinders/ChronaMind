@@ -110,6 +110,7 @@ VALUES: dict[str, object] = {
     "evidence": [{"type": "turn"}],
     "counter_evidence": [{"type": "turn"}],
     "idempotency_key": "k1",
+    "legacy_episode_key": None,
     "source": {"type": "turn"},
     "session_ref": "session-1",
     "sequence_no": 0,

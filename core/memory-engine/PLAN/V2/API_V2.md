@@ -168,17 +168,18 @@ Creates a `kind='episode'`, `lifecycle='observed'` artifact with `observed_at` f
 `external`; external content is outside the deletion boundary and is recorded as such. *Errors:* `validation_error`
 (empty content, bad source), `forbidden` (scope not writable).
 
-**`ingest_turn(ctx, scope, session_ref: str, sequence_no: int, role: user|assistant, content: str, event_time?, idempotency_key, visibility?) → Receipt`**
+**`ingest_turn(ctx, scope, session_ref: str, sequence_no: int, role: user|assistant, content: str, event_time?, idempotency_key, visibility?, legacy_episode_key?) → Receipt`**
 Persists a verbatim dialogue `turn` (and its tenant- and scope-isolated `session`, derived from
 `(principal, scope, session_ref)` so callers never choose global primary keys, `T-27`, and never mix extraction
 context across scopes) under RLS, commits the corresponding `kind='episode'`, `lifecycle='observed'` artifact with
 `source_type='turn'`, bounded UTF-8 `evidence_span`, and `evidence_role=role` (`authority_rank` `0` for `user`, `2`
 for `assistant`), and enqueues a `semantic_extraction` slow-lane job for `role='user'` turns when slow-lane queueing
 is enabled (`V2-D140`; `assistant` turns remain persisted verbatim for search and coreference context without wasting
-extraction calls). Replaying the same `idempotency_key` (or upgrading a pre-`V2-D140` `ingest_episode` replay/erasure
-marker `episode:<key>` via `turn:<key>`) returns the original receipt without duplicating or resurrecting the turn,
-episode, or job. *Errors:* `validation_error` (empty content, invalid role, negative/conflicting `sequence_no`),
-`forbidden` (scope not writable).
+extraction calls). Replaying the same `idempotency_key` returns the original receipt without duplicating the turn or
+job; callers migrating from pre-`V2-D140` `ingest_episode` writes may additionally pass an explicit
+`legacy_episode_key` to honor existing live `ingest_episode` receipts and durable erasure markers without colliding
+with unrelated episodes when omitted. *Errors:* `validation_error` (empty content, invalid role, negative/conflicting
+`sequence_no`), `forbidden` (scope not writable).
 
 **`ingest_artifact(ctx, scope, kind: claim|procedure, candidate, evidence: SourceRef[], idempotency_key) → Receipt | rejected`**
 Submits an externally formed candidate (for example extractor output) to the **grounding policy**. Outcome:

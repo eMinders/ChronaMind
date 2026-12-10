@@ -150,6 +150,7 @@ async def test_add_ingests_dialogue_turns_via_ingest_turn_and_never_asserts_clie
     assert second["session_ref"] == "chat-1:epoch:0"
     assert (second["sequence_no"], second["role"], second["content"]) == (1, "assistant", "Noted")
     assert first["idempotency_key"] != second["idempotency_key"]
+    assert first["legacy_episode_key"] == f"episode:{first['idempotency_key'].removeprefix('turn:')}"
 
 
 async def test_non_dialogue_roles_use_ingest_episode_with_appropriate_role(configured: None) -> None:
