@@ -24,7 +24,7 @@ from custom_memory_engine.deletion.closure import current_deletion_epoch
 from custom_memory_engine.engine import purge
 from custom_memory_engine.engine.expiry import ExpiryReceipt
 from custom_memory_engine.engine.index_maintenance import JOB_KIND, MaintenanceError, job_for, logical_index
-from custom_memory_engine.profile import Profile
+from custom_memory_engine.profile import Profile, facet_expiry_days
 from custom_memory_engine.queue import enqueue
 from custom_memory_engine.scope.paths import ScopeError, parse_scope
 from custom_memory_engine.security.audit_guard import content_free_details
@@ -60,8 +60,8 @@ class MaintainHandlers:
 
     def __init__(self, runtime: Runtime, profile: Profile | None = None) -> None:
         self.runtime = runtime
-        # `expire` reads its numbers from here and nowhere else: `V2-D14` owns the *values*, the policy plumbing is
-        # already in the profile, and a handler that invented a TTL would be the placeholder this phase removes.
+        # `expire` reads its merged policy via `facet_expiry_days(profile)`: approved `V2-D14` defaults plus any
+        # explicit per-facet overrides declared on the bound profile, matching `infer` and `verify`.
         self.profile = profile
 
     async def purge_working(self, call: Call) -> purge.PurgeReceipt:
@@ -83,10 +83,11 @@ class MaintainHandlers:
         a deletion the operation does not perform, and a guarantee nothing enforces is the defect this repository keeps
         finding.
 
-        **Where the numbers come from.** Only ``profile.abstraction_expiry.days_by_facet``. With no profile, or a facet
-        the profile gives no window, nothing expires and the receipt says so: ``V2-D14`` is open on the values, and
-        this handler does not get to invent them. An abstraction expires ``valid_from + days``; that instant is what is
-        stamped, so the stored value is a function of the row and the policy and never of the request.
+        **Where the numbers come from.** :func:`~custom_memory_engine.profile.facet_expiry_days` merges the six
+        approved ``V2-D14`` defaults (``DEFAULT_FACET_EXPIRY_DAYS``) with any explicit overrides in
+        ``profile.abstraction_expiry.days_by_facet``, so ``expire``, ``infer``, and ``verify`` share one policy. An
+        abstraction expires ``valid_from + days``; that instant is what is stamped, so the stored value is a function
+        of the row and the policy and never of the request.
 
         ``as_of`` narrows which rows are considered and may not be in the future: expiry is an observation of
         the clock,
@@ -100,9 +101,7 @@ class MaintainHandlers:
         async with self.runtime.session(user) as connection:
             now = await belief_time(connection)
             as_of = await self._as_of(call, connection, now)
-            policy = {} if self.profile is None else dict(self.profile.abstraction_expiry.days_by_facet)
-            if not policy:
-                return ExpiryReceipt(expired=0, considered=0, recorded_at=now)
+            policy = facet_expiry_days(self.profile)
             expired, considered = await self._expire_scope(connection, user, scope, as_of, policy)
             await self._record_expiry(connection, user, scope, expired, considered)
             return ExpiryReceipt(expired=expired, considered=considered, recorded_at=now)

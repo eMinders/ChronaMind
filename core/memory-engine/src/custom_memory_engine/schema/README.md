@@ -43,6 +43,7 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` �
 | `037_negative_control_pins.sql` | Migration 37 extends verification provenance to negative-control artifacts. The existing primary key prevents sharing artifacts between roles. Rollback refuses while any negative-control pins remain. |
 | `038_clock_audit_index.sql` | Migration 38 indexes clock allocation receipts by tenant (`A-014`). |
 | `039_external_authority_rank.sql` | Migration 39 (`V2-D140`): extends `memory_evidence.authority_rank` so authenticated `external` sources carrying `evidence_role` (`user`/`system`/`assistant`) preserve their speaker rank instead of demoting to `THIRD_PARTY`. |
+| `040_export_selector_limit.sql` | Migration 40 (`V2-D141`) widens `export_snapshot.scope_paths` CHECK bound from 8 to 16 selectors to match `API_V2.md` §6 (`MAX_SELECTORS = 16`). |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
@@ -85,7 +86,7 @@ Only schemas created and marked by this runner, owned by the current role, are
 managed. Existing unmarked schemas are never adopted or erased. The twelve
 canonical tables stay unchanged; `_cme_schema_migrations` is a private migration-history
 table recording version, filename, canonical-LF source SHA-256, live-catalog digest
-and application time. Migrations **1–38** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
+and application time. Migrations **1–40** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
 schema from the same list (`tests/integration/schema.py`), so every migration is exercised by every suite.
 Unknown versions and edited historical sources are refused, rather than reapplied.
 

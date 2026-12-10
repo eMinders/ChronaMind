@@ -464,11 +464,12 @@ nothing else: a purge touches no caller-named artifact, so there is no artifact 
 thing §1.1 forbids. A repeated purge returns `(0, retained)` and is not an error; the counts also appear, content-free,
 in the scope event (an `audit_event` of type `working_purged`). An episode that a surviving row cites as evidence is
 retained, not promoted or demoted: rule PW-1 in `engine/purge.py`, logged as `E-026-F1` for a decision record. **`expire(ctx, scope, as_of?) → ExpiryReceipt`** — applies retention expiry: an abstraction whose
-`profile.abstraction_expiry` window has elapsed gets `abstraction_stats.expires_at` stamped, which is what derives the
-`expired` stale cause (`V2-D24`), and one content-free scope event (`retention_expired`) records two counts. Nothing is
-deleted — the contract's `deletes` flag was corrected to `false` (`V2-D97`) — and the numbers come only from the
-profile, so a deployment without a policy expires nothing (`V2-D14`). `as_of` may not be in the future (the engine's own
-clock is the observation, `V2-D73`). *Errors:* `forbidden`, `validation_error`, `precondition_failed`.
+merged expiry window (`profile.facet_expiry_days()` — approved `V2-D14` defaults in `DEFAULT_FACET_EXPIRY_DAYS`
+plus any explicit `profile.abstraction_expiry.days_by_facet` overrides) has elapsed gets `abstraction_stats.expires_at`
+stamped, which is what derives the `expired` stale cause (`V2-D24`), and one content-free scope event
+(`retention_expired`) records two counts. Nothing is deleted — the contract's `deletes` flag was corrected to `false`
+(`V2-D97`). `as_of` may not be in the future (the engine's own clock is the observation, `V2-D73`). *Errors:*
+`forbidden`, `validation_error`, `precondition_failed`.
 **`rebuild_index(ctx, index: fts|vector|closure_hash) → JobId`** — queues an index rebuild; the worker runs
 `REINDEX ... CONCURRENTLY` for `fts`/`vector` (outside any transaction) and reseals `closed_over_hash` for
 `closure_hash` (`engine/index_maintenance.py`). *Errors:* `forbidden`, `validation_error`.
@@ -601,8 +602,11 @@ visibility; another namespace only inside an active grant and never `private`. A
 grant is denied, not narrowed. Nothing is implicit: ancestors are read only when named. A `private` row is
 returned only to a selector whose path equals the row's scope (visibility is judged at the reading selector).
 
-**Limit.** 1 to 16 selectors. Zero or more than 16 is `resource_limit` (`read_prefix_limit_exceeded`), and nothing
-is returned; there is no truncation.
+**Limit.** 1 to 16 selectors (`MAX_SELECTORS = 16`, unified across read paths, `export`, and the HTTP host under
+`V2-D141`). More than 16 is `resource_limit` (`read_prefix_limit_exceeded`, HTTP 429), and nothing is returned; there
+is no truncation. Zero selectors is refused (`validation_error`). Over HTTP (`POST /v1/call`), `read_scopes` and
+`export.selectors` accept canonical scope path strings (`subtree`) as well as structured `exact` and
+`with_visibility` selector objects.
 
 **Write rule (`V2-D53`).** A write (and therefore a `delete`, whose condition is `scope_writable`) is authorized
 only inside the caller's own namespace `/u/<caller>/`; otherwise `forbidden`, before any row is constructed

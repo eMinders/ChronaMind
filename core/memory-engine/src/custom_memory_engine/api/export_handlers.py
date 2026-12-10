@@ -29,9 +29,9 @@ from custom_memory_engine.engine.export import (
     ExportError,
     ExportManifest,
     export_snapshot,
-    selectors,
+    parse_selectors,
 )
-from custom_memory_engine.scope.access import ReadEntry, ReadSet
+from custom_memory_engine.scope.access import ReadEntry, ReadSet, Selector
 
 
 class ExportHandlers:
@@ -43,18 +43,20 @@ class ExportHandlers:
     async def export(self, call: Call) -> ExportManifest:
         """Capture (or replay) the manifest of everything this caller may read inside ``selectors``."""
         try:
-            requested = selectors(call.arguments.get("selectors"))
+            requested = parse_selectors(call.arguments.get("selectors"))
         except ExportError as exc:
-            raise EntryError("validation_error", exc.code) from None
+            code = "resource_limit" if exc.code == "read_prefix_limit_exceeded" else "validation_error"
+            raise EntryError(code, exc.code) from None
         user = call.ctx.principal
         read_set = self._narrow(call.ctx.read_set, requested)
+        selected_paths = tuple(dict.fromkeys(selector.path.text for selector in requested))
         async with self.runtime.session(user) as connection:
             try:
                 return await export_snapshot(
                     connection,
                     user_id=user,
                     read_set=read_set,
-                    selected=requested,
+                    selected=selected_paths,
                     schema_name=self.runtime.schema_name,
                 )
             except ExportError as exc:
@@ -62,26 +64,30 @@ class ExportHandlers:
                 raise EntryError(code, exc.code) from exc
 
     @staticmethod
-    def _narrow(read_set: ReadSet, requested: tuple[str, ...]) -> ReadSet:
-        """The caller's own entries that cover the requested paths, re-anchored at each request.
+    def _narrow(read_set: ReadSet, requested: tuple[str | Selector, ...]) -> ReadSet:
+        """The caller's own entries that cover the requested selectors, re-anchored at each request.
 
         The caller's read set was already resolved from the namespace and the active grants (the host does it before
-        the call, and ``Engine.call`` carries it). This keeps only the entries that cover the request, so a selector
-        narrows and never widens; re-resolving from the grant table here would double-apply that lookup and could
-        disagree with the read set the rest of the call is using.
+        the call, and ``Engine.call`` carries it). This keeps only the entries that cover the request, intersecting
+        visibilities and narrowing mode (an ``exact`` request or held entry stays ``exact``) so a selector narrows
+        and never widens; re-resolving from the grant table here would double-apply that lookup and could disagree
+        with the read set the rest of the call is using.
         """
-        entries = tuple(
-            # anchored at the *requested* path, never at the grant's: keeping the grant's path would read the whole
-            # grant while the manifest recorded the narrower selector, so the snapshot would hold rows its own stated
-            # scope excludes (`S-Low`, review of #259)
-            ReadEntry(request, entry.visibilities, entry.mode)
-            for request in requested
-            for entry in read_set.entries
-            if request == entry.path or (entry.mode == "subtree" and request.startswith(entry.path))
-        )
+        entries: list[ReadEntry] = []
+        for item in requested:
+            selector = item if isinstance(item, Selector) else Selector.subtree(item)
+            path = selector.path.text
+            for entry in read_set.entries:
+                if not (path == entry.path or (entry.mode == "subtree" and path.startswith(entry.path))):
+                    continue
+                visibilities = entry.visibilities & selector.visibilities
+                if not visibilities:
+                    continue
+                mode = "exact" if (entry.mode == "exact" or selector.mode == "exact") else "subtree"
+                entries.append(ReadEntry(path, visibilities, mode))
         # An empty result is a real answer: the caller can read nothing inside those paths. `read_predicate_named`
         # turns an empty read set into `false`, so the manifest is empty rather than a prefix of someone else's.
-        return ReadSet(entries, ())
+        return ReadSet(tuple(entries), ())
 
 
 def register_export_handlers(engine: Engine, runtime: Runtime) -> ExportHandlers:

@@ -44,6 +44,21 @@ _SECRET_VARS = frozenset(
         "CME_LLM_BASE_URL",
     }
 )
+_HOST_REQUIRED_VARS = (
+    "CME_DATABASE_URL",
+    "CME_RUNTIME_ROLE",
+    "CME_PROVENANCE_KEY",
+    "CME_DELETION_RECEIPT_KEY",
+)
+_HOST_CONTRACT_VARS = (
+    *_HOST_REQUIRED_VARS,
+    "CME_PROFILE",
+    "CME_HOST_DEV_MODE",
+    "CME_HOST_RATE_LIMIT_RPS",
+    "CME_HOST_RATE_LIMIT_BURST",
+    "CME_HOST_MAX_INFLIGHT",
+    "CME_HOST_TOKENS",
+)
 _SYSTEMD_TARGETS = (
     "sysinit.target",
     "basic.target",
@@ -411,6 +426,16 @@ def verify_deploy_artifacts(root: Path = DEFAULT_ROOT, *, require_systemd: bool 
                 errors.append(f"code_env_var_missing_from_env_example:{rel}:{var}")
             if var not in readme_vars:
                 errors.append(f"code_env_var_missing_from_deploy_readme:{rel}:{var}")
+
+    for var in _HOST_CONTRACT_VARS:
+        checked_vars.add(var)
+        if var not in env_assignments:
+            errors.append(f"host_contract_var_missing_from_env_example:{var}")
+        if var not in readme_vars:
+            errors.append(f"host_contract_var_missing_from_deploy_readme:{var}")
+
+    if "CME_HOST_DEV_MODE" in env_assignments and env_assignments["CME_HOST_DEV_MODE"] not in {"0", "false", "no"}:
+        errors.append("env_example_host_dev_mode_must_default_disabled")
 
     errors.extend(_check_docker_artifacts(root))
     errors.extend(_check_compose_worker(root))

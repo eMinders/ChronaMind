@@ -255,6 +255,26 @@ def facet_expiry_days(profile: Profile | None) -> dict[str, int]:
     return {**DEFAULT_FACET_EXPIRY_DAYS, **(profile.abstraction_expiry.days_by_facet if profile else {})}
 
 
+def resolve_profile(spec: str | Path) -> Profile:
+    """Load a profile from a JSON/TOML path or a packaged ``profiles/<name>.json`` resource."""
+    text = str(spec).strip()
+    if not text:
+        raise ProfileError("profile_required")
+    target = Path(text)
+    if target.suffix in {".json", ".toml"} or "/" in text or "\\" in text or target.exists():
+        return load_profile(target)
+    if not text.replace("-", "").replace("_", "").isalnum():
+        raise ProfileError("profile_unreadable")
+    packaged = resources.files("custom_memory_engine").joinpath(f"profiles/{text}.json")
+    if not packaged.is_file():
+        raise ProfileError("profile_unreadable")
+    try:
+        document = json.loads(packaged.read_text("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        raise ProfileError("profile_not_parseable") from None
+    return parse_profile(document)
+
+
 def parse_profile(document: object) -> Profile:
     """Validate a decoded document strictly; unknown keys and wrong types raise ``pydantic.ValidationError``.
 
@@ -318,6 +338,8 @@ __all__ = [
     "RetentionPolicy",
     "conversational",
     "dump_profile",
+    "facet_expiry_days",
     "load_profile",
     "parse_profile",
+    "resolve_profile",
 ]

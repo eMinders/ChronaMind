@@ -25,7 +25,7 @@ than the ids, so a refusal reveals nothing the caller did not already have.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -34,8 +34,8 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
-from custom_memory_engine.scope.access import ReadSet, read_predicate_named
-from custom_memory_engine.scope.paths import ScopeError, parse_scope
+from custom_memory_engine.scope.access import ReadSet, Selector, read_predicate_named
+from custom_memory_engine.scope.paths import MAX_READ_SCOPE_PREFIXES, ScopeError
 
 
 class ExportError(ValueError):
@@ -49,9 +49,8 @@ class ExportError(ValueError):
 #: How many artifacts one export may name. High enough for a normal personal corpus, low enough that the manifest is a
 #: row rather than a table: the alternative is an export that quietly returns a prefix of the caller's memory.
 MAX_EXPORT_ARTIFACTS = 10_000
-#: How many selectors one export may name. The same bound the host applies to a read (`MAX_READ_SELECTORS`); repeated
-#: here so the engine refuses it too, rather than trusting every transport to have done so.
-MAX_EXPORT_SELECTORS = 8
+#: How many selectors one export may name. Matches ``API_V2.md`` §6 (``MAX_SELECTORS = 16``, ``V2-D141``).
+MAX_EXPORT_SELECTORS = MAX_READ_SCOPE_PREFIXES
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,23 +76,92 @@ def manifest_digest(ids: Sequence[str]) -> str:
     return digest.hexdigest()
 
 
-def selectors(value: object) -> tuple[str, ...]:
-    """The request's ``selectors``: 1..8 scope paths. A selector is a *request*, never a permission."""
+def parse_selector(item: object) -> Selector:
+    """Parse one canonical or structured ``ScopeSelector`` (``API_V2.md`` §6, ``V2-D141``).
+
+    Accepts:
+    - a canonical scope path string ``"/u/alice/"`` (``subtree`` over all visibilities);
+    - ``{"kind": "exact", "path": "..."}`` or ``{"exact": "..."}``;
+    - ``{"kind": "subtree", "path": "..."}`` or ``{"subtree": "..."}``;
+    - ``{"kind": "with_visibility", "path": "...", "visibilities": [...]}`` or
+      ``{"with_visibility": {"path": "...", "visibilities": [...]}}``;
+    - ``{"path": "...", "mode"?: "subtree"|"exact", "visibilities"?: [...]}``.
+    """
+    if isinstance(item, Selector):
+        return item
+    if isinstance(item, str):
+        return Selector.subtree(item)
+    if not isinstance(item, Mapping):
+        raise ScopeError("selector_invalid")
+    keys = set(item)
+    if not keys:
+        raise ScopeError("selector_invalid")
+    if "kind" in item:
+        kind = item.get("kind")
+        if kind == "exact":
+            if not keys <= {"kind", "path"} or "path" not in item:
+                raise ScopeError("selector_invalid")
+            return Selector.exact(item["path"])
+        if kind == "subtree":
+            if not keys <= {"kind", "path"} or "path" not in item:
+                raise ScopeError("selector_invalid")
+            return Selector.subtree(item["path"])
+        if kind == "with_visibility":
+            if keys != {"kind", "path", "visibilities"}:
+                raise ScopeError("selector_invalid")
+            vis = item["visibilities"]
+            if not isinstance(vis, Sequence) or isinstance(vis, str | bytes):
+                raise ScopeError("selector_visibility_invalid")
+            return Selector.with_visibility(item["path"], vis)
+        raise ScopeError("selector_mode_invalid")
+    if keys == {"exact"}:
+        return Selector.exact(item["exact"])
+    if keys == {"subtree"}:
+        return Selector.subtree(item["subtree"])
+    if keys == {"with_visibility"}:
+        spec = item["with_visibility"]
+        if not isinstance(spec, Mapping) or set(spec) != {"path", "visibilities"}:
+            raise ScopeError("selector_invalid")
+        vis = spec["visibilities"]
+        if not isinstance(vis, Sequence) or isinstance(vis, str | bytes):
+            raise ScopeError("selector_visibility_invalid")
+        return Selector.with_visibility(spec["path"], vis)
+    if "path" in item and keys <= {"path", "mode", "visibilities"}:
+        mode = item.get("mode", "subtree")
+        if "visibilities" in item:
+            vis = item["visibilities"]
+            if not isinstance(vis, Sequence) or isinstance(vis, str | bytes):
+                raise ScopeError("selector_visibility_invalid")
+            return Selector.of(item["path"], vis, mode)
+        return Selector.of(item["path"], mode=mode)
+    raise ScopeError("selector_invalid")
+
+
+def parse_selectors(value: object) -> tuple[Selector, ...]:
+    """Parse 1..``MAX_EXPORT_SELECTORS`` selectors, raising ``ExportError`` with static codes."""
     if value is None:
         raise ExportError("selectors_required")
     if not isinstance(value, Sequence) or isinstance(value, str | bytes):
         raise ExportError("selectors_invalid")
-    if not 1 <= len(value) <= MAX_EXPORT_SELECTORS:
+    if not value:
         raise ExportError("selectors_invalid")
-    paths: list[str] = []
+    if len(value) > MAX_EXPORT_SELECTORS:
+        raise ExportError("read_prefix_limit_exceeded")
+    parsed: list[Selector] = []
     for item in value:
-        if not isinstance(item, str):
-            raise ExportError("selectors_invalid")
         try:
-            paths.append(parse_scope(item).text)
-        except ScopeError:
-            raise ExportError("selector_invalid_scope") from None
-    return tuple(dict.fromkeys(paths))
+            parsed.append(parse_selector(item))
+        except ScopeError as exc:
+            if exc.code.startswith("scope_") or exc.code.startswith("user_id_"):
+                raise ExportError("selector_invalid_scope") from None
+            raise ExportError("selectors_invalid") from None
+    return tuple(dict.fromkeys(parsed))
+
+
+def selectors(value: object) -> tuple[str, ...]:
+    """The request's ``selectors``: 1..16 scope paths. A selector is a *request*, never a permission."""
+    parsed = parse_selectors(value)
+    return tuple(dict.fromkeys(selector.path.text for selector in parsed))
 
 
 async def _readable_ids(connection: AsyncConnection, read_set: ReadSet, schema_name: str) -> tuple[str, ...]:
@@ -260,6 +328,8 @@ __all__ = [
     "ExportManifest",
     "export_snapshot",
     "manifest_digest",
+    "parse_selector",
+    "parse_selectors",
     "selectors",
     "serve_snapshot",
     "snapshot_id_for",
