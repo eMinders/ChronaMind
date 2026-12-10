@@ -79,7 +79,7 @@ async def test_a_due_retry_recovers_the_change_with_its_original_source_and_epis
             assert isinstance(page, QueryResult)
             (claim,) = [item for item in page.facts if item.kind == "claim"]
             assert claim.content == expected
-            assert claim.provenance == (VisibleReference(source, scope, "turn", "primary"),)
+            assert claim.provenance == (VisibleReference(source, scope, "turn", "user"),)
             assert {item.artifact_id for item in page.facts if item.kind == "episode"} == episodes
 
         try:

@@ -71,7 +71,7 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_HOST_RATE_LIMIT_RPS`, `CME_HOST_RATE_LIMIT_BURST` | host | per-principal token-bucket rate limiter (`0.0` disables by default; burst default `20`; `V2-D117`) |
 | `CME_HOST_MAX_INFLIGHT`, `CME_HOST_PER_PRINCIPAL_MAX_INFLIGHT`, `CME_HOST_INFLIGHT_TIMEOUT_SECONDS` | host | global & per-principal in-flight semaphores (`pool_max >= max_inflight + 1` enforced at startup so `/healthz` and `/metrics` always retain a connection; per-principal defaults to `max(1, max_inflight - 1)` when unset so one caller cannot starve another; timeout default `0.05`s, returning `429 resource_limit`) |
 | `CME_TAU_CONFIDENCE`, `CME_TAU_COVERAGE` | host | soundness admission defaults (`0.90` and `0.60`, `V2-D30`) |
-| `CME_ENQUEUE_SLOW_LANE` | host | set `1` to automatically enqueue a slow-lane `semantic_extraction` job on turn-backed `ingest_episode` writes (default `0`) |
+| `CME_ENQUEUE_SLOW_LANE` | host | set `1` to automatically enqueue a slow-lane `semantic_extraction` job on user turns (`ingest_turn` and turn-backed `ingest_episode`, default `0`) |
 | `CME_WORKER_USERS` | worker, maintenance, probe | comma-separated principals served (explicit list required; wildcard `*` is rejected because `job` and `app_user` enforce RLS) |
 | `CME_LLM_REQUIRE_EXACT_MODEL` | worker | Set `1` when the deployment requires pinned model identities. A missing or different returned identity refuses the model output. Default `0` permits provider aliases. |
 | `CME_LLM_BASE_URL`, `CME_LLM_API_KEY`, `CME_LLM_PROTOCOL` | worker | the provider (credential from env file only) and wire protocol: Claude on `/v1/messages`, GPT on `/v1/chat/completions` |

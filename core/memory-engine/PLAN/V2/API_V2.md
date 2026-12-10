@@ -1,6 +1,6 @@
 # Public API Surface (v2.0)
 
-**Status:** Canonical & enforced (`V2-D39`, `V2-D46`, `V2-D47`, `V2-D105`, `V2-D129`). Executable form:
+**Status:** Canonical & enforced (`V2-D39`, `V2-D46`, `V2-D47`, `V2-D105`, `V2-D129`, `V2-D140`). Executable form:
 `custom_memory_engine.api.contract`, verified mechanically against this document and `ARCHITECTURE_V2.md` §8.1
 by `tests/test_api_contract.py` and `tests/test_tier_permissions.py`. Every breaking or additive surface change
 is governed by `V2-D17` and requires a `V2-D##` decision record (`V2-D139`).
@@ -81,9 +81,9 @@ channel-ordered `(artifact_id, bundle)` view of those same items. Audit rows nev
 
 ## 3. Operations and tiers (the tier matrix, `MA-015`)
 
-`✓` = permitted, `—` = not permitted (calling it is `forbidden`). **33 operations, eleven capability classes**:
+`✓` = permitted, `—` = not permitted (calling it is `forbidden`). **34 operations, eleven capability classes**:
 the 23 of `ARCHITECTURE_V2.md` 8.1 as approved (`V2-D39`), the six added by `V2-D46` (`dissent`, `create_entity`,
-`register_method`, `create_scope`, `grant_access`, `revoke_access`), the two of `V2-D105` (`lift`, `constraints`), `set_visibility` (`V2-D113`) and `move` (`V2-D129`). 19 are open to Tier B.
+`register_method`, `create_scope`, `grant_access`, `revoke_access`), the two of `V2-D105` (`lift`, `constraints`), `set_visibility` (`V2-D113`), `move` (`V2-D129`), and `ingest_turn` (`V2-D140`). 20 are open to Tier B.
 
 **Tiers (`V2-D47`).** There are two tiers, taken from the authenticated credential. **Admin is a role within
 Tier C**, not a third tier: an admin-only operation (`Admin` ✓, `Tier C` —) needs a Tier C credential that holds
@@ -101,6 +101,7 @@ lineage produced; Tier C: its own assertions), `scope_writable` (`scope.access.a
 | # | Class | Operation | Tier B | Tier C | Admin | Conditions |
 |---|---|---|:-:|:-:|:-:|---|
 | 1 | Ingest | `ingest_episode` | ✓ | ✓ | ✓ | `scope_writable` |
+| 34 | Ingest | `ingest_turn` | ✓ | ✓ | ✓ | `scope_writable` |
 | 2 | Ingest | `ingest_artifact` | ✓ | ✓ | ✓ | `evidence_required`, `scope_writable` |
 | 3 | Read | `query` | ✓ | ✓ | ✓ | — |
 | 30 | Read | `constraints` | ✓ | ✓ | ✓ | — |
@@ -166,6 +167,19 @@ that is not permitted, and `validation_error`).
 Creates a `kind='episode'`, `lifecycle='observed'` artifact with `observed_at` from the clock. The source may be
 `external`; external content is outside the deletion boundary and is recorded as such. *Errors:* `validation_error`
 (empty content, bad source), `forbidden` (scope not writable).
+
+**`ingest_turn(ctx, scope, session_ref: str, sequence_no: int, role: user|assistant, content: str, event_time?, idempotency_key, visibility?, legacy_episode_key?) → Receipt`**
+Persists a verbatim dialogue `turn` (and its tenant- and scope-isolated `session`, derived from
+`(principal, scope, session_ref)` so callers never choose global primary keys, `T-27`, and never mix extraction
+context across scopes) under RLS, commits the corresponding `kind='episode'`, `lifecycle='observed'` artifact with
+`source_type='turn'`, bounded UTF-8 `evidence_span`, and `evidence_role=role` (`authority_rank` `0` for `user`, `2`
+for `assistant`), and enqueues a `semantic_extraction` slow-lane job for `role='user'` turns when slow-lane queueing
+is enabled (`V2-D140`; `assistant` turns remain persisted verbatim for search and coreference context without wasting
+extraction calls). Replaying the same `idempotency_key` returns the original receipt without duplicating the turn or
+job; callers migrating from pre-`V2-D140` `ingest_episode` writes may additionally pass an explicit
+`legacy_episode_key` to honor existing live `ingest_episode` receipts and durable erasure markers without colliding
+with unrelated episodes when omitted. *Errors:* `validation_error` (empty content, invalid role, negative/conflicting
+`sequence_no`), `forbidden` (scope not writable).
 
 **`ingest_artifact(ctx, scope, kind: claim|procedure, candidate, evidence: SourceRef[], idempotency_key) → Receipt | rejected`**
 Submits an externally formed candidate (for example extractor output) to the **grounding policy**. Outcome:
@@ -315,13 +329,17 @@ authority ladder
 stops such a claim superseding one resting on the user's own words. A refused supersession is *recorded*
 (`memory_conflict.reason_code = 'authority_quarantine'`), never silently dropped.
 
-**`role` on a non-turn source (`V2-D96`, `V2-D93`).** An application that keeps its own transcript — the ChronaMind app's
-session log is the one deployment this engine has — cites its own record of who spoke, not a `turn` row the engine never
-saw. Without `role` on such a source every claim it makes would be quarantined as third-party, which would make the
-engine unusable for that deployment; with it, the claim is classified exactly as a `turn` source would be. A **`turn`
-source may not carry `role`**: there the role is a column of the row being cited, and a caller-supplied copy would be a
-second source of truth. An undeclared `role` is `validation_error: source_role_invalid`; a `role` on a `turn` source is
-`validation_error: source_role_not_allowed_for_turn`.
+**`role` on a non-turn source (`V2-D96`, `V2-D93`, `V2-D140`).** An application that keeps its own transcript — or
+writes an authenticated `external` source — may declare `role` (`user`, `system`, `assistant`). On `assert` /
+`ingest_artifact`, only `turn` sources and authenticated `external` sources with `role` in `('user', 'system')` pass
+without third-party quarantine; unattributed `external`, `external` with `role='assistant'`, and all `tool`/`file`/`event`
+sources (even when carrying a `role`) are forced to `assertion_mode = third_party` (`contested`) under `T-31`. In
+`memory_evidence`, `evidence_role` preserves the declared role and migration 39's generated `authority_rank` assigns
+`external` + `user`/`system`/`assistant` the same ladder rank (`0`/`1`/`2`) as a `turn` with that role (while
+unattributed `external` and all `tool`/`file`/`event` sources remain `3` / `THIRD_PARTY`).
+A **`turn` source may not carry `role`**: there the role is a column of the row being cited, and a caller-supplied copy
+would be a second source of truth. An undeclared `role` is `validation_error: source_role_invalid`; a `role` on a `turn`
+source is `validation_error: source_role_not_allowed_for_turn`.
 
 **`retract_own(ctx, artifact_id, reason) → Receipt`**
 Moves an artifact to `retired` (recorded-time close). Tier B: only artifacts **its own method produced**. Tier C:

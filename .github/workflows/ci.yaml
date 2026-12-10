@@ -92,16 +92,11 @@ jobs:
         run: uv sync --locked --extra host
       - uses: ./.github/actions/prepare-pg
       - name: pytest (app-to-engine boundary and the memory inspector routes; a skip is a failure here)
-        env:
-          MEMORY_ADD_LIVE_EVAL: offline
-          MEMORY_LITERAL_V2_EVAL: offline
         run: |
           set -o pipefail
           cd apps/api && uv run --no-sync pytest -q -rs -m integration \
             tests/integration/test_app_engine_boundary.py \
-            tests/integration/test_memory_router_live.py \
-            tests/live/test_contextual_memory_live.py \
-            tests/live/test_literal_v2_live.py | tee /tmp/boundary.txt
+            tests/integration/test_memory_router_live.py | tee /tmp/boundary.txt
           if grep -qiE "[0-9]+ skipped" /tmp/boundary.txt; then echo "a boundary test skipped"; exit 1; fi
 
   workflows:

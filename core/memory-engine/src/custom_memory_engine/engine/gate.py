@@ -172,6 +172,13 @@ def evaluate(
         verdict = classify_assertion(candidate.assertion_mode)
         if verdict is not None:
             checked.extend(verdict.checked)
+            # Rejects (`quoted`, `joking`) already stop before persisting; any non-reject verdict (`hold` for
+            # `third_party`/`hedged`/`hypothetical`, or `accept` for `planned`) would expose the text to `conflicts`
+            # or `facts`, so it must still clear `instruction_screen` when enabled.
+            if verdict.decision != "reject" and "instruction_screen" in enabled:
+                checked.append("instruction_screen")
+                if instruction_screen(candidate.content):
+                    return GateDecision("reject", "instruction_injection", tuple(dict.fromkeys(checked)), "rejected")
             return GateDecision(
                 verdict.decision,
                 verdict.reason_code,

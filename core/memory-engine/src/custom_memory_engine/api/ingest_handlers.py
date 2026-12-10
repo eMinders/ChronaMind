@@ -1,7 +1,10 @@
-"""Handlers for grounded write operations: ``ingest_episode``, ``assert``, and ``ingest_artifact``.
+"""Handlers for grounded write operations: ``ingest_episode``, ``ingest_turn``, ``assert``, and ``ingest_artifact``.
 
 * ``ingest_episode`` records an ``observed`` episode of a declared source (``turn``, ``external``, ``tool``, ``file``,
   or ``event``) under the requested scope path. No validation gate runs because an episode records an observation.
+* ``ingest_turn`` persists a verbatim dialogue ``turn`` (``user`` or ``assistant``) under the caller's tenant scope,
+  commits its ``observed`` episode backed by that turn row, and enqueues ``semantic_extraction`` when slow-lane
+  extraction is enabled (``V2-D140``).
 * ``assert`` / ``ingest_artifact`` send a claim or procedure through the validation gate
   (``engine.ingest.apply_candidate``) and return ``asserted``, ``contested``, or ``Rejected``; procedures may carry
   ``preconditions`` and ``steps``.
@@ -15,7 +18,7 @@ from typing import Literal, cast
 
 import structlog
 from psycopg import AsyncConnection, sql
-from psycopg.errors import ForeignKeyViolation
+from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from psycopg.rows import tuple_row
 
 from custom_memory_engine.api.entry import Call, Engine, EntryError, Handler
@@ -31,7 +34,7 @@ from custom_memory_engine.api.runtime import (
 )
 from custom_memory_engine.engine.gate import AssertionMode as AssertMode
 from custom_memory_engine.engine.hybrid import RecallError, slot_for_dimension
-from custom_memory_engine.engine.ingest import apply_candidate, attach_embedding
+from custom_memory_engine.engine.ingest import TurnInput, apply_candidate, attach_embedding, persist_turn
 from custom_memory_engine.engine.procedure_shape import ProcedureShape, ProcedureShapeError, parse_shape, record_shape
 from custom_memory_engine.engine.transactions import CandidateVersionInput, EvidenceInput, commit_initial_version
 from custom_memory_engine.grounding.sources import canonical_hash
@@ -52,6 +55,8 @@ _ASSERTABLE_KINDS = frozenset({"claim", "procedure"})
 #: The roles a non-`turn` source may declare (see :func:`_source`). Deliberately the same vocabulary as a turn's role:
 #: one ladder, expressed either by a cited row or by the application's own record of who spoke.
 _EVIDENCE_ROLES = frozenset({"user", "assistant", "system"})
+#: Roles admitted on a ``turn`` row (`001_full_schema.sql`: `CHECK (role IN ('user', 'assistant'))`).
+_TURN_ROLES = ("user", "assistant")
 _CONTENT_LIMIT = 20_000
 #: The closed structural vocabularies a claim may declare (``semantic.contracts``). Restated as tuples here so a bad
 #: value is a static ``validation_error`` before any statement runs.
@@ -139,26 +144,71 @@ def _source(raw: object) -> Mapping[str, object]:
     return raw
 
 
-def _evidence_for_source(source: Mapping[str, object], span: str) -> EvidenceInput:
+def _evidence_for_source(source: Mapping[str, object], span: str, *, turn_role: str | None = None) -> EvidenceInput:
     """Build an ``EvidenceInput`` from a validated source mapping.
 
-    ``turn`` sources link to a turn row; every other declared source type is a reference row stored under the type
-    the caller declared, with its content hash (migration 17). The turn-grounding gate runs separately in
-    ``_assert`` for claim/procedure writes.
+    ``turn`` sources link to a turn row and carry the turn's role in ``evidence_role`` so ``authority_rank`` derives
+    the speaker's authority (`USER`/`ASSISTANT`). Non-turn sources preserve any validated ``source.role`` in
+    ``evidence_role`` (defaulting to ``'primary'`` when omitted), so authenticated ``external`` writes carrying
+    ``role='user'`` retain ``USER`` authority (`V2-D140`, migration 39) while unattributed external and
+    ``tool``/``file``/``event`` sources remain ``THIRD_PARTY``.
     """
     ref = str(source["ref"])
     if source["type"] == "turn":
         # Caller pre-validated the hash matches the turn text before calling this helper.
-        return EvidenceInput(turn_id=ref, evidence_span=span)
+        return EvidenceInput(turn_id=ref, evidence_span=span, evidence_role=turn_role or "primary")
     content_hash = str(source["content_hash"])
     # `_source` admitted only `_SOURCE_TYPES`, so a non-turn type is one of these four
     reference_type = cast(Literal["external", "tool", "file", "event"], source["type"])
+    raw_role = source.get("role")
+    evidence_role = str(raw_role) if isinstance(raw_role, str) else "primary"
     return EvidenceInput(
         source_type=reference_type,
         source_ref=ref,
         content_hash=content_hash,
         evidence_span=span,
+        evidence_role=evidence_role,
     )
+
+
+def _carries_authoritative_speaker(source: Mapping[str, object]) -> bool:
+    """Whether ``source`` can ground an unquarantined assertion (``turn`` or authenticated ``external`` user/system).
+
+    ``tool``, ``file``, and ``event`` sources are always third-party (``authority_rank = 3``, ``T-31``) even when a
+    caller supplies a ``role``; ``external`` sources with ``role = 'assistant'`` are also quarantined rather than
+    asserted as user facts.
+    """
+    return source["type"] == "turn" or (source["type"] == "external" and source.get("role") in ("user", "system"))
+
+
+def _sequence_no(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 2_147_483_647:
+        raise EntryError("validation_error", "sequence_no_invalid")
+    return value
+
+
+def _tenant_session_id(user: str, scope: str | None, session_ref: str) -> str:
+    """Derive a tenant- and scope-isolated session id from ``(user, scope, session_ref)`` (T-27)."""
+    resolved_scope = scope or f"/u/{user}/"
+    return f"sess_{canonical_hash(f'{user}\x1f{resolved_scope}\x1f{session_ref}')[:32]}"
+
+
+def _bounded_evidence_span(text: str, *, max_bytes: int = 256) -> str:
+    """Return a non-blank verbatim prefix of ``text`` fitting within ``max_bytes`` UTF-8 bytes.
+
+    ``memory_evidence.span`` is part of a B-tree primary key (2,704-byte PostgreSQL index tuple cap), so storing
+    a 20,000-character message verbatim in ``evidence_span`` can fail with ``ProgramLimitExceeded`` even though
+    ``turn.content`` and ``memory_version.content`` store the full text verbatim.
+    """
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    prefix = encoded[:max_bytes].decode("utf-8", errors="ignore")
+    if prefix.strip():
+        return prefix
+    # Rare fallback: leading whitespace exceeded max_bytes; slice from the first non-space character.
+    stripped = text.lstrip()
+    return stripped.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore") or stripped[0]
 
 
 def _procedure_shape(kind: object, preconditions: object, steps: object) -> ProcedureShape | None:
@@ -335,6 +385,7 @@ class IngestHandlers:
                     answer = await _original_answer(self.runtime, connection, user, found, "observed")
                     assert isinstance(answer, Receipt)  # an episode is never gated, so never rejected
                     return answer
+                turn_role: str | None = None
                 if source["type"] == "turn":
                     turn_id = str(source["ref"])
                     turns = await _turns(self.runtime, connection, user, [turn_id])
@@ -342,7 +393,8 @@ class IngestHandlers:
                         raise EntryError("forbidden")  # absent and another user's are the same answer
                     if source["content_hash"] != canonical_hash(turns[turn_id][1]):
                         raise EntryError("validation_error", "content_hash_mismatch")
-                evidence = _evidence_for_source(source, span)
+                    turn_role = turns[turn_id][0]
+                evidence = _evidence_for_source(source, span, turn_role=turn_role)
                 version_id = new_id("v")
                 recorded = await now(connection)
                 candidate = CandidateVersionInput(
@@ -374,7 +426,7 @@ class IngestHandlers:
                 if visibility is not None and visibility != "private":
                     await change_visibility(connection, version_id, visibility, schema_name=self.runtime.schema_name)
                 await remember(self.runtime, connection, user, "ingest_episode", key, version_id)
-                if self.enqueue_extraction and source["type"] == "turn":
+                if self.enqueue_extraction and source["type"] == "turn" and turn_role == "user":
                     job = enqueue_slow_lane(
                         job_id=new_id("job"),
                         user_id=user,
@@ -386,6 +438,111 @@ class IngestHandlers:
                 answer = await _original_answer(self.runtime, connection, user, version_id, "observed")
                 assert isinstance(answer, Receipt)
                 return answer
+        except ForeignKeyViolation:
+            raise EntryError("forbidden") from None
+
+    async def ingest_turn(self, call: Call) -> Receipt:
+        """Persist a verbatim chat turn and its ``observed`` episode under RLS, enqueueing slow-lane extraction."""
+        user = call.ctx.principal
+        key = _text(call.arguments.get("idempotency_key"), "idempotency_key", limit=256)
+        session_ref = _text(call.arguments.get("session_ref"), "session_ref", limit=256)
+        sequence_no = _sequence_no(call.arguments.get("sequence_no"))
+        role = _choice(call.arguments.get("role"), "role", _TURN_ROLES, None)
+        if role is None:
+            raise EntryError("validation_error", "role_invalid")
+        content = _text(call.arguments.get("content"), "content", limit=_CONTENT_LIMIT)
+        event_time = _when(call.arguments.get("event_time"), "event_time")
+        scope = _scope_path(call.arguments.get("scope"), user)
+        visibility = _choice(call.arguments.get("visibility"), "visibility", _VISIBILITIES, "private")
+        raw_legacy = call.arguments.get("legacy_episode_key")
+        legacy_episode_key = None if raw_legacy is None else _text(raw_legacy, "legacy_episode_key", limit=256)
+        self._require_kind("episode")
+        self._require_source_type("turn")
+        document = await self._document_vector(content)
+        session_id = _tenant_session_id(user, scope, session_ref)
+        try:
+            async with self.runtime.session(user) as connection:
+                if (found := await replayed(self.runtime, connection, user, "ingest_turn", key)) is not None:
+                    answer = await _original_answer(self.runtime, connection, user, found, "observed")
+                    assert isinstance(answer, Receipt)
+                    return answer
+                # Bridge pre-V2-D140 `ingest_episode` (`episode:<key>`) receipts and durable erasure markers so
+                # upgrading whole-history resends never duplicate live legacy episodes or resurrect erased chats.
+                if (
+                    legacy_episode_key is not None
+                    and (
+                        legacy := await replayed(self.runtime, connection, user, "ingest_episode", legacy_episode_key)
+                    )
+                    is not None
+                ):
+                    answer = await _original_answer(self.runtime, connection, user, legacy, "observed")
+                    assert isinstance(answer, Receipt)
+                    return answer
+                recorded = await now(connection)
+                occurred_at = event_time or recorded
+                turn_id = new_id("turn")
+                await persist_turn(
+                    connection,
+                    TurnInput(
+                        turn_id=turn_id,
+                        user_id=user,
+                        session_id=session_id,
+                        sequence_no=sequence_no,
+                        role=cast(Literal["user", "assistant"], role),
+                        content=content,
+                        occurred_at=occurred_at,
+                    ),
+                    schema_name=self.runtime.schema_name,
+                )
+                evidence = EvidenceInput(
+                    turn_id=turn_id,
+                    evidence_span=_bounded_evidence_span(content),
+                    evidence_role=role,
+                )
+                version_id = new_id("v")
+                candidate = CandidateVersionInput(
+                    version_id=version_id,
+                    memory_key=new_id("ep"),
+                    user_id=user,
+                    scope_path=scope,
+                    subject_key="self",
+                    predicate_key="episode",
+                    single_valued=False,
+                    content=content,
+                    valid_from=occurred_at,
+                    valid_from_basis="explicit" if event_time else "inferred",
+                    layer="episodic",
+                    evidence=(evidence,),
+                )
+                await commit_initial_version(connection, candidate, schema_name=self.runtime.schema_name)
+                if document is not None:
+                    await attach_embedding(
+                        connection,
+                        version_id=version_id,
+                        user_id=user,
+                        embedding=document[0],
+                        embedding_model=document[1],
+                        schema_name=self.runtime.schema_name,
+                    )
+                await _stamp_creator(self.runtime, connection, call, version_id)
+                await self._apply_retention(connection, user, version_id, "episode")
+                if visibility is not None and visibility != "private":
+                    await change_visibility(connection, version_id, visibility, schema_name=self.runtime.schema_name)
+                await remember(self.runtime, connection, user, "ingest_turn", key, version_id)
+                if self.enqueue_extraction and role == "user":
+                    job = enqueue_slow_lane(
+                        job_id=new_id("job"),
+                        user_id=user,
+                        turn_id=turn_id,
+                        extractor_version="default",
+                        candidate_fingerprint=canonical_hash(content),
+                    )
+                    await enqueue(connection, job, schema_name=self.runtime.schema_name)
+                answer = await _original_answer(self.runtime, connection, user, version_id, "observed")
+                assert isinstance(answer, Receipt)
+                return answer
+        except UniqueViolation:
+            raise EntryError("validation_error", "turn_sequence_conflict") from None
         except ForeignKeyViolation:
             raise EntryError("forbidden") from None
 
@@ -439,12 +596,11 @@ class IngestHandlers:
         for source in sources:
             self._require_source_type(source["type"])
         spans = [_text(source.get("span"), "source_span") for source in sources]
-        # third-party evidence is accepted and structurally quarantined. A claim resting only on sources the
-        # engine did not hear from the user cannot be *asserted* as fact -- the caller's mode is overridden, not
-        # trusted, because presenting retrieved text as truth is what the channel router exists to prevent. A source
-        # that declares `role` is the exception: the application is saying who spoke, the only way a
-        # deployment with its own transcript can assert the user's own words.
-        if all(source["type"] != "turn" and source.get("role") is None for source in sources):
+        # Third-party evidence is accepted and structurally quarantined (T-31). A claim resting only on sources the
+        # engine did not hear from the user (or an authenticated `external` user/system transcript) cannot be asserted
+        # as fact — the caller's mode is overridden so `tool`/`file`/`event` (even with a declared `role`) and
+        # `external` assistant statements cannot bypass quarantine.
+        if all(not _carries_authoritative_speaker(source) for source in sources):
             assertion_mode = "third_party"
         scope = _scope_path(call.arguments.get("scope"), user)
         start, end = (None, None)
@@ -488,13 +644,10 @@ class IngestHandlers:
                 assertion_mode=cast(AssertMode, assertion_mode),
                 layer="semantic",
                 evidence=tuple(
-                    EvidenceInput(turn_id=str(source["ref"]), evidence_span=span)
-                    if source["type"] == "turn"
-                    else EvidenceInput(
-                        source_type=cast("Literal['external', 'tool', 'file', 'event']", source["type"]),
-                        source_ref=str(source["ref"]),
-                        content_hash=str(source["content_hash"]),
-                        evidence_span=span,
+                    _evidence_for_source(
+                        source,
+                        span,
+                        turn_role=turns[str(source["ref"])][0] if source["type"] == "turn" else None,
                     )
                     for source, span in zip(sources, spans, strict=True)
                 ),
@@ -557,10 +710,11 @@ def register_ingest_handlers(
     embedder: Embedder | None = None,
     enqueue_extraction: bool = False,
 ) -> IngestHandlers:
-    """Wire ``ingest_episode``, ``assert`` and ``ingest_artifact`` onto ``engine``."""
+    """Wire ``ingest_episode``, ``ingest_turn``, ``assert`` and ``ingest_artifact`` onto ``engine``."""
     handlers = IngestHandlers(runtime, profile, embedder, enqueue_extraction=enqueue_extraction)
     table: Mapping[str, Handler] = {
         "ingest_episode": handlers.ingest_episode,
+        "ingest_turn": handlers.ingest_turn,
         "assert": handlers.assert_,
         "ingest_artifact": handlers.ingest_artifact,
     }

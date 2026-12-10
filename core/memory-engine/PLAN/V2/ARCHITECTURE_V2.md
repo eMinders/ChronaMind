@@ -382,7 +382,7 @@ operation a tier needs appears here, and nothing outside it exists.**
 
 | Class | Operations | Tier B | Tier C | Notes |
 |---|---|---|---|---|
-| **Ingest** | `ingest_episode`, `ingest_artifact` | ✓ | ✓ | Writes always land in an explicit scope; the caller is authorized for it. |
+| **Ingest** | `ingest_episode`, `ingest_turn`, `ingest_artifact` | ✓ | ✓ | Writes always land in an explicit scope; the caller is authorized for it. |
 | **Read** | `query`, `refine`, `get`, `provenance`, `constraints` | ✓ | ✓ | Channel-separated; provenance never widens the read set. `constraints` lists the caller's own negative constraints, ids and element names only. |
 | **Write (grounded)** | `assert`, `retract_own` | ✓ | ✓ | Grounded writes go through the *grounding* policy; Tier B asserting about the world is allowed only with source evidence, which is what stops it inventing facts. |
 | **Write (inferred)** | `infer`, `verify`, `refute` | ✓ | — | Soundness policy. `verify`/`refute` accept only the artifact's own method lineage. |
@@ -403,7 +403,7 @@ operation, so that sentence was self-contradictory. The precise rule is: Tier B 
 `refute` when the refutation is evidenced, and has **no** operation that moves anything
 to `asserted`.
 
-> **`V2-D46`, `V2-D47`, `V2-D105`, `V2-D129`:** The full public API comprises **33 operations** (**19** accessible to Tier B), including `dissent` (`USER_MODEL.md` §3), `lift`, `constraints`, `create_entity`, `register_method`, and the Scope class (`move` within the owner's namespace). Admin is a role within Tier C. See [`API_V2.md`](API_V2.md) §3.
+> **`V2-D46`, `V2-D47`, `V2-D105`, `V2-D129`, `V2-D140`:** The full public API comprises **34 operations** (**20** accessible to Tier B), including `ingest_turn` (`V2-D140`), `dissent` (`USER_MODEL.md` §3), `lift`, `constraints`, `create_entity`, `register_method`, and the Scope class (`move` within the owner's namespace). Admin is a role within Tier C. See [`API_V2.md`](API_V2.md) §3.
 
 ### 8.2 `stats` is the only way Tier B sees evidence
 

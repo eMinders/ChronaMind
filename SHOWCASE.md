@@ -548,10 +548,11 @@ A FastAPI + LangGraph chat service (`README.md`, `docs/`) with:
   - Before each reply the agent queries the engine and receives labelled sections: *Known facts*, *Hypotheses
     (inferred, not confirmed)*, *Procedures*, *Open contradictions*, *Earlier conversation (verbatim; may be
     outdated)*.
-  - After the reply it ingests the turn and asserts the user's statement.
-  - A **language-independent semantic slot classifier** (`app/services/memory_slots.py`, `V2-D121`) recognises the
-    single-valued `residence`, `employer` and `name` slots. "I live in Berlin" then "I moved to Paris", or the same two
-    statements in Arabic, leaves **one** known fact. The value must occur verbatim in the message.
+  - After the reply it ingests dialogue turns via public `ingest_turn` (`V2-D140`), committing verbatim episodes
+    immediately on the fast lane (`USER`/`ASSISTANT` authority) and queueing `semantic_extraction` for user turns.
+  - The engine's asynchronous slow-lane worker (`worker/loop.py`) performs language-independent open-slot extraction,
+    cascaded entity resolution, and semantic conflict adjudication under PostgreSQL RLS so updates (e.g. "I live in
+    Berlin" -> "I moved to Paris", in any language) supersede cleanly while preserving verbatim history.
   - The app does not keep a plaintext memory cache (`V2-D116`).
   - With no `MEMORY_ENGINE_URL`, the agent has no long-term memory. There is no silent fallback.
 
@@ -567,7 +568,7 @@ CI includes an **`app-engine-boundary`** required check (`tests/test_memory_engi
 | **A fix needs a control** | Every guarantee needs a mutation control: the test must fail when the guard is removed. #229 is the exemplar (nine regressions, eight failing on the parent commit). During E-038, three deliberate breakages (a stored `stale` column, the epoch removed from the cache key, a cache that never stores) each made the matching test fail. |
 | **Twin rules kept equal** | SQL guards and their Python twins are paired and tested: `procedure_shape`, `rls_read_using`, `LEGAL_LIFECYCLE`, `authority_rank`, slot normalisation. |
 | **Catalog rules for every future migration** | Every foreign key between tenant tables carries `user_id`, and every engine function pins `search_path` with `pg_temp` last (`tests/integration/test_tenant_integrity_db.py`). |
-| **Append-only migrations** | 38 migrations, each with a rollback that restores the previous catalog fingerprint **exactly**; shipped sources are never edited. |
+| **Append-only migrations** | 39 migrations, each with a rollback that restores the previous catalog fingerprint **exactly**; shipped sources are never edited. |
 | **Frozen research records** | Proposal, methodology checklist and changelog are MD5-checked in CI (`validation/document_hashes.txt`). |
 | **Automated verification scripts** | `scripts/plan_status.py --check` (derives live API/migration/invariant status and verifies links and contributor-neutrality), `check_evidence.py`, `check_statistics.py`, `check_test_split_gate.py`, and `verify_deploy_artifacts.py`. |
 | **Evidence-backed verification** | PRs and issue closures cite runnable commands and tests verified by `check_evidence.py` (`PLAN/CONTRIBUTING.md` §1.1). |

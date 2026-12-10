@@ -156,8 +156,8 @@ Yes. Set `LANGFUSE_TRACING_ENABLED=false` (or omit the Langfuse keys). The agent
 
 **Memory / semantic search returns nothing**
 - Verify the `pgvector` extension is enabled in your PostgreSQL instance
-- Confirm `OPENAI_API_KEY` is valid (mem0 calls OpenAI for fact extraction + embeddings)
-- Check `MEMORY_ENGINE_URL` and `MEMORY_SLOT_CLASSIFIER_MODEL` are set in `.env.development`
+- Check `MEMORY_ENGINE_URL` and `MEMORY_ENGINE_TOKEN` are set in `.env.development` and the engine host (`GET /healthz`) is reachable
+- Ensure `CME_ENQUEUE_SLOW_LANE=1` is set on the engine host and the slow-lane worker (`core/memory-engine/scripts/run_worker.py`) is running for open-slot claim extraction
 
 **Rate limiting is too aggressive**
 Limits are defined in `apps/api/app/core/limiter.py` (slowapi). Adjust per-route decorators or the default rate in that file. See [apps/api/docs/configuration.md](apps/api/docs/configuration.md) for the related env vars.

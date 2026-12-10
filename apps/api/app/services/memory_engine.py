@@ -1,41 +1,35 @@
-"""Long-term memory over the ChronaMind memory engine, replacing the ``mem0ai`` client (``V2-D93``).
+"""Long-term memory over the ChronaMind memory engine, replacing the ``mem0ai`` client (``V2-D93``, ``V2-D140``).
 
-The API workspace has two problems with its memory layer, and the review named both:
+The API workspace and the memory engine run on **different interpreters on purpose** — CPython 3.12 for the engine
+(its own Ruff, Pyright, lock file and CI job) against CPython 3.14 for the app. An in-process import would erase that
+boundary and drag the engine's dependency set into the app.
 
-* ``mem0ai`` (the OSS Python engine, v2.2.1) writes ADD-only with no supersession, keeps deleted plaintext in its SQLite
-  ``history``/``messages`` tables, and does not check tenant ownership on ``get``/``delete(id)``. It cannot express the
-  guarantees the FastAPI agent is being built on top of.
-* The engine and the app use **different interpreters on purpose** — CPython 3.12 for the engine (its own Ruff, Pyright,
-  lock file and CI job: ``PLAN/INDEPENDENCE_BOUNDARY.md`` §4) against 3.14 for the app. An in-process import would erase
-  that boundary and drag the engine's dependency set into the app.
-
-So the boundary is a **narrow HTTP contract over the engine's own public operations**, and this module is the app's side
-of it. Nothing here knows how the engine stores anything: it sends ``query``, ``ingest_episode`` and ``assert`` and reads
-the four channels back. That is deliberate — the engine's value is its contract, and a client that reached past it would
-be the same mistake mem0 made with its own storage.
+So the boundary is a **narrow HTTP contract over the engine's own public operations**, and this module is the app's
+side of it. Nothing here knows how the engine stores anything or runs an app-side slot classifier: it sends ``query``
+and ``ingest_turn`` (or ``ingest_episode`` for non-dialogue roles such as ``system``/``tool``) and reads the four
+channels back. Open-slot extraction, entity resolution, and semantic conflict adjudication run in the engine's
+asynchronous slow lane (``worker/loop.py``) under PostgreSQL RLS (``V2-D140``).
 
 **The wire contract.** Every operation is ``POST {MEMORY_ENGINE_URL}/v1/call`` with ``Authorization: Bearer
 {MEMORY_ENGINE_TOKEN}`` and the body ``{"operation", "principal", "arguments"}``. The token is a *delegating* service
 token on the engine host (``CME_HOST_TOKENS``, ``"delegate": true``): the tier comes from the token, and ``principal``
 names the end user, who becomes the engine caller with their own ``/u/<user_id>/`` namespace. The answer is
-``{"result": {...}}``, or ``{"error": {"code", "detail"?}}`` with a 4xx/5xx status. The engine's host serves every
-operation; ``apps/api/tests/integration/test_app_engine_boundary.py`` drives this client against a real host and database, and
-``apps/api/tests/test_memory_engine_boundary.py`` pins the request shapes without one.
+``{"result": {...}}``, or ``{"error": {"code", "detail"?}}`` with a 4xx/5xx status.
 
 **What the agent actually needs** is three methods, and each maps onto one operation:
 
-=====================  ==================================  ====================================================
-agent call             engine operation                    notes
-=====================  ==================================  ====================================================
-``initialize()``       ``GET /healthz``                    a pre-warm, not a migration; failure is logged, not fatal
-``search(user, text)``  ``query`` with ``text``             renders the channels as a labelled context block,
-                                                           ``conflicts`` as an explicit warning
-``add(user, messages)`` ``ingest_episode`` + ``assert``     the turn is recorded first (fast lane), then each
-                                                           user-role message becomes a grounded claim
-=====================  ==================================  ====================================================
+=====================  ====================================  ========================================================
+agent call             engine operation                      notes
+=====================  ====================================  ========================================================
+``initialize()``       ``GET /healthz``                      a pre-warm, not a migration; failure is logged, not fatal
+``search(user, text)``  ``query`` with ``text``              renders the channels as a labelled context block,
+                                                             ``conflicts`` as an explicit warning
+``add(user, messages)`` ``ingest_turn`` / ``ingest_episode`` commits each chat turn durably (fast lane) and enqueues
+                                                             ``semantic_extraction`` for the engine slow lane
+=====================  ====================================  ========================================================
 
-**Why search renders rather than returning JSON.** The LangGraph node pastes the result into a prompt, so the shape is a
-string. What matters is that the *channels* survive the rendering: a hypothesis is labelled as one, an open
+**Why search renders rather than returning JSON.** The LangGraph node pastes the result into a prompt, so the shape is
+a string. What matters is that the *channels* survive the rendering: a hypothesis is labelled as one, an open
 contradiction is shown as a warning rather than silently resolved, and a recorded conversation turn (an ``episode``,
 which the engine returns in its ``facts`` channel as "what was said") is shown as an earlier message, never as a known
 fact. A flat list of "memories" — which is what mem0 returns — is exactly the epistemic flattening the engine exists to
@@ -50,25 +44,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import unicodedata
-from collections import OrderedDict, deque
 from typing import Any, Literal
 
 import httpx
 
 from app.core.config import settings
 from app.core.logging import logger
-from app.services.memory_slots import (
-    CONTEXT_MESSAGES,
-    NullSlotClassifier,
-    SlotClassification,
-    SlotClassifier,
-    configured_classifier,
-    configured_preference_profile,
-)
-
-#: How many per-message classifications one client remembers (#320). Only identities and typed decisions are kept,
-#: never text. The oldest decision is forgotten first, and a fresh client classifies replayed history before asserting.
-_CLASSIFICATION_LIMIT = 10_000
 
 #: The four channels the engine returns, and how each is rendered into prompt context. A hypothesis is never rendered
 #: as a fact, and a conflict is never rendered as a fact either: that separation is the engine's product guarantee.
@@ -82,6 +63,9 @@ _CHANNEL_LABELS: dict[str, str] = {
 #: episode is verbatim conversation — the user's or the assistant's words, which the result does not attribute — and it
 #: is never superseded, so an old turn can contradict the current belief. The label says all three things.
 _EPISODE_LABEL = "Earlier conversation (verbatim; may be outdated; not confirmed facts)"
+
+#: Dialogue roles that ``ingest_turn`` persists as verbatim ``turn`` rows under RLS.
+_TURN_ROLES = frozenset({"user", "assistant"})
 
 type Backend = Literal["engine", "none"]
 
@@ -120,26 +104,20 @@ class MemoryEngineClient:
         self,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
-        slot_classifier: SlotClassifier | None = None,
         token_setting: str = "MEMORY_ENGINE_TOKEN",
         read_timeout: float = 5.0,
     ) -> None:
         """Build the client.
 
-        ``transport`` exists so a test can drive the wire contract without a server; ``slot_classifier`` so a test can
-        supply recorded classifications. The default classifier is the one the settings select (``V2-D121``).
-        ``token_setting`` names the setting that holds this client's bearer token: the agent's client uses the Tier B
-        ``MEMORY_ENGINE_TOKEN``, the inspector the Tier C ``MEMORY_ENGINE_USER_TOKEN``. The tier is never sent; the
-        host derives it from the token (``T-34``).
+        ``transport`` exists so a test can drive the wire contract without a server. ``token_setting`` names the
+        setting that holds this client's bearer token: the agent's client uses the Tier B ``MEMORY_ENGINE_TOKEN``, the
+        inspector the Tier C ``MEMORY_ENGINE_USER_TOKEN``. The tier is never sent; the host derives it from the token
+        (``T-34``).
         """
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
-        self._slot_classifier = slot_classifier if slot_classifier is not None else configured_classifier()
         self._token_setting = token_setting
         self._read_timeout = read_timeout
-        #: ``(user_id, turn_id)`` -> the safe typed decision for a user message. The bounded cache avoids repeated model
-        #: calls during whole-history resends while letting a fresh client classify old questions before asserting.
-        self._classifications: OrderedDict[tuple[str, str], SlotClassification] = OrderedDict()
         #: One lock per (user, session), with the number of turns holding or awaiting it; dropped when that reaches 0.
         self._turn_locks: dict[tuple[str, str | None], tuple[asyncio.Lock, int]] = {}
 
@@ -214,38 +192,22 @@ class MemoryEngineClient:
         session_id: str | None = None,
         history_epoch: int = 0,
     ) -> None:
-        """Record the conversation: the turn as an episode, then each user message as a grounded claim.
+        """Record each conversation turn through the engine's public turn ingestion path (``V2-D140``).
 
         The agent passes the session's **whole** history on every turn, so each message needs an identity that is
-        stable across those resends (a resend must replay, not duplicate) yet distinct for the same words said again
-        later (a user who returns to "I live in Berlin" after "I moved to Paris" must win the slot back, not replay
-        the superseded claim). With ``session_id`` the identity is (session, ``history_epoch``, position, role, text).
-        Position alone is not enough: the history is append-only *within* an epoch, but ``DELETE /messages`` clears it
-        and restarts the positions, so without the epoch a message repeated afterwards would collide with the one
-        before the clear and replay a claim that had already been superseded. Without a session, the text alone is the
-        identity, which dedupes resends but cannot tell a repeated statement from a resent one.
+        stable across those resends (a resend replays idempotently without duplicating turns or jobs) yet distinct
+        after ``DELETE /messages`` clears the session and advances ``history_epoch``.
 
-        The episode is written first, so the turn is durable and inside the deletion boundary even if the claim step
-        fails. Only ``role == "user"`` messages become claims: an assistant's text is not evidence about the user, and
-        the engine would (correctly) rank it below the user's own words anyway.
-
-        Each user message is classified once per client and its typed decision is kept in a bounded identity cache.
-        Whole-history resends therefore do not repeat model calls, while a fresh client classifies replayed history in
-        session order before it can assert anything. This preserves the question guard across process restarts without
-        retaining message text or allowing the cache to grow without bound.
-
-        **A question is not a claim** (#320). When the classifier answers :data:`~app.services.memory_slots.QUESTION`,
-        the message is recorded as an episode and nothing is asserted, so it appears in the conversation record and
-        never under known facts. A disabled or failed classifier answers ``MULTI``, so a statement is never withheld.
+        Dialogue turns (``user`` and ``assistant``) call ``ingest_turn``, which persists the verbatim ``turn`` row and
+        its ``observed`` episode with ``USER`` / ``ASSISTANT`` authority under RLS and enqueues ``semantic_extraction``
+        for the engine's asynchronous slow lane (open-slot extraction, entity resolution, and conflict adjudication).
+        Non-dialogue messages (such as ``system`` or ``tool``) are recorded via ``ingest_episode`` with an external
+        source reference so they remain auditable without entering dialogue extraction.
         """
         if user_id is None or self.backend == "none" or not messages:
             return
         scope = f"/u/{user_id}/"
-        del metadata  # carried by the turn in a later protocol revision; nothing is silently dropped today
-        # In #348 a later background task replayed Berlin as multi while the first task awaited its classifier.
-        # The first task's single-valued assert then reused that idempotency key, leaving Berlin alongside Paris.
-        # Replays now use typed decisions. Serialize classification and writes for each session within this process;
-        # separate app workers can still interleave.
+        del metadata
         key = (user_id, session_id)
         lock, users = self._turn_locks.get(key, (asyncio.Lock(), 0))
         self._turn_locks[key] = (lock, users + 1)
@@ -263,56 +225,49 @@ class MemoryEngineClient:
         self, user_id: str, scope: str, messages: list[dict], *, session_id: str | None, history_epoch: int
     ) -> None:
         """The body of :meth:`add`, run under the session's lock."""
-        context: deque[str] = deque(maxlen=CONTEXT_MESSAGES)
         try:
             for position, message in enumerate(messages):
                 text = str(message.get("content") or "")
                 if not text.strip():
                     continue
                 role = str(message.get("role") or "")
-                turn_id = _turn_id(session_id, position, role, text, history_epoch)
-                await self._post(
-                    user_id,
-                    "ingest_episode",
-                    {
-                        "scope": scope,
-                        "content": text,
-                        "source": {
-                            "type": "external",
-                            "ref": f"app://session/{turn_id}",
-                            "span": text[:64],
-                            "content_hash": canonical_hash(text),
-                            # The external reference may name a speaker only for roles the host accepts.
-                            **({"role": role} if role in ("user", "assistant", "system") else {}),
+                turn_key = _turn_id(session_id, position, role, text, history_epoch)
+                if role in _TURN_ROLES:
+                    await self._post(
+                        user_id,
+                        "ingest_turn",
+                        {
+                            "scope": scope,
+                            "session_ref": _session_ref(session_id, history_epoch, turn_key),
+                            "sequence_no": position if session_id is not None else 0,
+                            "role": role,
+                            "content": text,
+                            "event_time": message.get("occurred_at"),
+                            "idempotency_key": f"turn:{turn_key}",
+                            "legacy_episode_key": f"episode:{turn_key}",
                         },
-                        "event_time": message.get("occurred_at"),
-                        "idempotency_key": f"episode:{turn_id}",
-                    },
-                )
-                if role == "user":
-                    key = (user_id, turn_id)
-                    classification = self._classifications.get(key)
-                    if classification is None:
-                        classification = await self._slot_classifier.classify(text, context)
-                        self._remember_classification(key, classification)
-                    else:
-                        self._classifications.move_to_end(key)
-                    if classification.claim:
-                        await self._post(user_id, "assert", _claim_arguments(scope, text, turn_id, classification))
-                if not (settings.MEMORY_SLOT_TEMPORAL_ROUTING or configured_preference_profile()):
-                    context.append(text)
-                elif role in ("user", "assistant"):
-                    context.append(f"{role}: {text}")
+                    )
+                else:
+                    await self._post(
+                        user_id,
+                        "ingest_episode",
+                        {
+                            "scope": scope,
+                            "content": text,
+                            "source": {
+                                "type": "external",
+                                "ref": f"app://session/{turn_key}",
+                                "span": text[:64],
+                                "content_hash": canonical_hash(text),
+                                **({"role": role} if role == "system" else {}),
+                            },
+                            "event_time": message.get("occurred_at"),
+                            "idempotency_key": f"episode:{turn_key}",
+                        },
+                    )
             logger.info("long_term_memory_updated_successfully", user_id=user_id, messages=len(messages))
         except Exception as error:  # noqa: BLE001 - see `search`
             logger.exception("failed_to_update_long_term_memory", user_id=user_id, error=str(error))
-
-    def _remember_classification(self, key: tuple[str, str], classification: SlotClassification) -> None:
-        """Remember one typed decision, evicting the oldest identity when the process bound is reached."""
-        self._classifications[key] = classification
-        self._classifications.move_to_end(key)
-        while len(self._classifications) > _CLASSIFICATION_LIMIT:
-            self._classifications.popitem(last=False)
 
     async def health(self) -> bool:
         """Whether the host answers its content-free ``/healthz`` with 200. Never raises."""
@@ -372,41 +327,11 @@ def _turn_id(session_id: str | None, position: int, role: str, text: str, histor
     return f"turn-{canonical_hash(identity)[:32]}"
 
 
-def _claim_arguments(scope: str, text: str, turn_id: str, classification: SlotClassification) -> dict[str, Any]:
-    """The ``assert`` arguments for one user message, with the cardinality the classifier justified (``V2-D115``).
-
-    A message the slot classifier recognises as the speaker's current value of a slot ("I moved to Paris",
-    "انتقلت إلى باريس") is sent as ``cardinality="single"`` with its ``semantic_slot``, so the engine supersedes the
-    previous value of that slot. Everything else is ``"multi"`` with no slot: a single-valued claim *without* a slot
-    would make every such message exclusive with every other one.
-    """
-    arguments: dict[str, Any] = {
-        "scope": scope,
-        "kind": "claim",
-        "content": text,
-        "evidence": [
-            {
-                "type": "external",
-                "ref": f"app://session/{turn_id}",
-                "span": text[:64],
-                "content_hash": canonical_hash(text),
-                "role": "user",
-            }
-        ],
-        "event_range": None,
-        "cardinality": classification.cardinality,
-        "idempotency_key": f"claim:{turn_id}",
-    }
-    if classification.semantic_slot is not None:
-        arguments["semantic_slot"] = classification.semantic_slot
-    if classification.preference:
-        clause = text.strip()
-        arguments["um_facet"] = "preference"
-        arguments["content"] = clause
-        arguments["evidence"][0]["span"] = clause
-    if classification.assertion_mode is not None:
-        arguments["assertion_mode"] = classification.assertion_mode
-    return arguments
+def _session_ref(session_id: str | None, history_epoch: int, turn_key: str) -> str:
+    """Session reference for ``ingest_turn``: epoch-scoped when a session is known, per-turn otherwise."""
+    if session_id is None:
+        return f"standalone:{turn_key}"
+    return f"{session_id}:epoch:{history_epoch}"
 
 
 def _lines(items: object) -> list[str]:
@@ -451,10 +376,9 @@ def _render(result: dict[str, Any]) -> str:
 
 memory_engine = MemoryEngineClient()
 
-#: The memory inspector's client (`apps/api/app/api/v1/memory.py`): the Tier C delegating token, a longer read timeout (a
-#: `delete` walks the whole provenance closure), and no slot classifier, because it never writes a turn.
+#: The memory inspector's client (`apps/api/app/api/v1/memory.py`): the Tier C delegating token, and a longer read
+#: timeout (a `delete` walks the whole provenance closure).
 memory_inspector = MemoryEngineClient(
-    slot_classifier=NullSlotClassifier(),
     token_setting="MEMORY_ENGINE_USER_TOKEN",
     read_timeout=15.0,
 )

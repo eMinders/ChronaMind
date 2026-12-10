@@ -69,7 +69,7 @@ Plan first, in three lines: what the change does, which guarantees it could brea
 |---|---|---|
 | `core/memory-engine/src/**` | invariants, threat mitigations, channels, static error codes | `PLAN/V2/ARCHITECTURE_V2.md`, `INVARIANT_LEDGER.md`, `THREAT_MODEL.md`, `API_V2.md` |
 | `core/memory-engine/src/**/schema/*.sql`, `rollback/*` | triggers, RLS policies, constraints, grants, reversibility | `schema/README.md`, `INVARIANT_LEDGER.md`, `security/provisioning.py::TABLE_GRANTS`, `security/rls.sql`, migration tests |
-| `core/memory-engine/src/**/api/**` | public contract (33 operations, tiers, preconditions, 7 error codes) | `api/contract.py`, `API_V2.md` §1.1/§3/§4, `test_api_contract.py`, `test_api_entry.py`, `test_tier_permissions.py`, `UNWIRED_OPERATIONS` |
+| `core/memory-engine/src/**/api/**` | public contract (34 operations, tiers, preconditions, 7 error codes) | `api/contract.py`, `API_V2.md` §1.1/§3/§4, `test_api_contract.py`, `test_api_entry.py`, `test_tier_permissions.py`, `UNWIRED_OPERATIONS` |
 | `apps/api/**` | FastAPI routes, token separation (Tier B vs Tier C), OpenAPI sync | `AGENTS.md`, `apps/api/docs/memory.md`, `apps/api/docs/api/openapi.json` |
 | `apps/studio/**` | UI contract, OpenAPI types, E2E behavior | `apps/studio/README.md`, `src/api/schema.d.ts` |
 | `**/tests/**` | test validity & regression coverage | Verify tests fail without the fix, include positive/negative controls, and never weaken assertions |

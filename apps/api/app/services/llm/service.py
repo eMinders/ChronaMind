@@ -126,7 +126,7 @@ class LLMService:
             config: Optional LangChain ``RunnableConfig`` forwarding callbacks and metadata.
             fallback: When ``False`` only the resolved model is tried (with its own retries).
                 A caller whose answer must be trustworthy refuses to be quietly served by
-                a model it was never evaluated on; see ``services.memory_slots``.
+                a model it was never evaluated on.
             **model_kwargs: Extra kwargs forwarded to ``LLMRegistry.get`` when
                 constructing a one-off model instance (e.g. ``temperature``,
                 ``max_tokens``, ``reasoning``).

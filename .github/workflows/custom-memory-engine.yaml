@@ -142,6 +142,7 @@ jobs:
           tests/integration/test_refutation_workflow_db.py
           tests/integration/test_migration_m36_cost_db.py
           tests/integration/test_migration_m37_negative_control_pins_db.py
+          tests/integration/test_migration_m39_external_authority_db.py
           tests/integration/test_heldout_admission_db.py
           tests/integration/test_personalization_db.py
           tests/integration/test_own_u_public_facet_replay_db.py

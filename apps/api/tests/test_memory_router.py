@@ -25,7 +25,6 @@ from app.core.limiter import limiter
 from app.main import app
 from app.models.user import User
 from app.services.memory_engine import MemoryEngineClient
-from app.services.memory_slots import NullSlotClassifier
 
 USER_ID = 42
 
@@ -147,7 +146,6 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> FakeEngine:
     monkeypatch.setattr(settings, "MEMORY_ENGINE_USER_TOKEN", "inspector-token", raising=False)
     client = MemoryEngineClient(
         transport=httpx.MockTransport(fake),
-        slot_classifier=NullSlotClassifier(),
         token_setting="MEMORY_ENGINE_USER_TOKEN",
         read_timeout=15.0,
     )
@@ -272,7 +270,6 @@ def test_an_unreachable_engine_is_502_engine_unavailable(client, monkeypatch) ->
         "memory_inspector",
         MemoryEngineClient(
             transport=httpx.MockTransport(refuse),
-            slot_classifier=NullSlotClassifier(),
             token_setting="MEMORY_ENGINE_USER_TOKEN",
         ),  # fmt: skip
     )

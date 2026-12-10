@@ -20,7 +20,7 @@ Citation syntax: `path::symbol`. For a site the symbol must occur in the file; f
 a test function or method defined in the file. A row may split an invariant (`Invariant 7 / runtime
 role`) so a gap in one half is not hidden by the other.
 
-**Entry-point reachability (`V2-D63`).** All 33 public API operations are wired through `Engine.call`
+**Entry-point reachability (`V2-D63`).** All 34 public API operations are wired through `Engine.call`
 (`api/wiring.UNWIRED_OPERATIONS` is empty), and every v1 and V2 invariant row below is `ENFORCED` with
 resolvable mechanisms and regression tests.
 

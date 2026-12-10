@@ -42,10 +42,15 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` Â
 | `036_cost_accounting.sql` | Migration 36 (`C-027`, #328): durable, tenant-scoped, content-free provider-attempt accounting with bounded dimensions, idempotency and RLS |
 | `037_negative_control_pins.sql` | Migration 37 extends verification provenance to negative-control artifacts. The existing primary key prevents sharing artifacts between roles. Rollback refuses while any negative-control pins remain. |
 | `038_clock_audit_index.sql` | Migration 38 indexes clock allocation receipts by tenant (`A-014`). |
+| `039_external_authority_rank.sql` | Migration 39 (`V2-D140`): extends `memory_evidence.authority_rank` so authenticated `external` sources carrying `evidence_role` (`user`/`system`/`assistant`) preserve their speaker rank instead of demoting to `THIRD_PARTY`. |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
 [`migrate.py`](migrate.py) implements the `RL-041` migration runner described below. `RL-042` owns transactional supersession and `archive_version`. `RL-043` owns retrieval functions as engine APIs. `bitemporal_on_full.sql` still defines the design-check query helpers locally so the 43 assertions can run before those tasks.
+
+## External speaker authority (migration 39, `V2-D140`)
+
+Migration 24 forced `memory_evidence.authority_rank = 3` (`THIRD_PARTY`) whenever `source_type <> 'turn'`, which demoted authenticated `external` writes carrying `evidence_role = 'user'` (or `'system'` / `'assistant'`) to third-party authority. Migration 39 renames the original generated column to `_authority_rank_v24` and adds the updated `authority_rank` generated column so `source_type IN ('turn', 'external')` maps `user -> 0`, `system -> 1`, `assistant -> 2`, while unattributed `external` rows (e.g. `'primary'`) and all `tool`, `file`, and `event` rows remain `3` (`THIRD_PARTY`). `authority_rank` stays a stored generated column so no runtime statement can forge it. Rollback (`rollback/039_external_authority_rank.sql`) drops the v39 column, renames `_authority_rank_v24` back to `authority_rank` (preserving the exact physical `attnum` expected by v38 catalog fingerprints), and removes the version 39 history row.
 
 ## Clock allocation (migration 38)
 
@@ -554,7 +559,7 @@ The database stops deciding *domain* vocabulary and keeps enforcing *invariants*
 |---|---|
 | `memory_version.semantic_slot` | open-ended, normalized grouping key (`residence`, `preferred_editor`, ...), `NULL` for none; â‰¤ 120 characters, trimmed, no control characters, immutable in place |
 | `memory_version.cardinality_hint` | the extractor's contextual judgement (`single` / `multi` / `event`), recorded so the decision that produced `single_valued` stays auditable and distinguishable from its consequence |
-| `memory_evidence.authority_rank` | `GENERATED ALWAYS AS (CASE WHEN source_type <> 'turn' THEN 3 WHEN evidence_role = 'user' THEN 0 WHEN evidence_role = 'system' THEN 1 WHEN evidence_role = 'assistant' THEN 2 ELSE 3 END) STORED` |
+| `memory_evidence.authority_rank` | `GENERATED ALWAYS AS (CASE WHEN source_type <> 'turn' THEN 3 WHEN evidence_role = 'user' THEN 0 WHEN evidence_role = 'system' THEN 1 WHEN evidence_role = 'assistant' THEN 2 ELSE 3 END) STORED` *(extended in migration 39 to `source_type IN ('turn', 'external')`)* |
 
 `predicate_key` stays a foreign key into `predicate_schema`, because the closed **structural** vocabulary (`episode`,
 `statement`, `plans_to`) is exactly what a foreign key should protect. V1's mistake was not having a catalog; it was

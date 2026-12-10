@@ -44,12 +44,17 @@ THIRD_PARTY: Authority = 3
 LEVELS: tuple[Authority, ...] = (USER, SYSTEM, ASSISTANT, THIRD_PARTY)
 NAMES: dict[Authority, str] = {USER: "user", SYSTEM: "system", ASSISTANT: "assistant", THIRD_PARTY: "third_party"}
 
+#: Source types whose authenticated speaker role (`user`/`system`/`assistant`) carries authority directly.
+#: `turn` carries the role on the cited turn row; `external` carries the role declared by an authenticated
+#: application (e.g. ChronaMind API session log, `V2-D140`). `tool`, `file`, and `event` are always third-party.
+ROLE_AUTHORITY_SOURCES: frozenset[str] = frozenset({"turn", "external"})
 #: Source types that are third-party by definition: the engine did not hear them from the user. ``tool``, ``file``,
-#: ``event`` and ``external`` all describe something fetched or produced, so all four are ranked alike. A ``tool``
-#: result is not less forgeable than a web page -- both are text the engine did not author.
+#: ``event`` and ``external`` all describe something fetched or produced. An unattributed ``external`` source (with no
+#: speaker role) ranks third-party; an authenticated ``external`` source carrying a speaker role ranks by that role
+#: (`V2-D140`), matching migration 39's generated ``authority_rank`` column.
 THIRD_PARTY_SOURCES: frozenset[str] = frozenset({"external", "tool", "file", "event"})
-#: Roles on a ``turn`` that carry a rank of their own. Anything else is third-party: an unrecognised role is untrusted,
-#: not trusted by default, which is the opposite of what a permissive default would do.
+#: Roles on a ``turn`` or authenticated ``external`` source that carry a rank of their own. Anything else is
+#: third-party: an unrecognised role is untrusted, not trusted by default.
 TURN_ROLES: dict[str, Authority] = {"user": USER, "system": SYSTEM, "assistant": ASSISTANT}
 
 
@@ -62,13 +67,13 @@ class AuthorityError(ValueError):
 
 
 def rank_for(source_type: str, evidence_role: str | None = None) -> Authority:
-    """The ladder rank of one evidence item. Mirrors migration 24's generated column exactly."""
+    """The ladder rank of one evidence item. Mirrors migration 39's generated column exactly."""
     if not isinstance(source_type, str) or not source_type:
         raise AuthorityError("source_type_required")
-    if source_type != "turn":
+    if source_type not in ROLE_AUTHORITY_SOURCES:
         return THIRD_PARTY
     if evidence_role is None:
-        # A turn with no role is not attributable to the user; the conservative rank is the only safe one.
+        # A source with no speaker role is not attributable to the user; the conservative rank is the only safe one.
         return THIRD_PARTY
     return TURN_ROLES.get(evidence_role, THIRD_PARTY)
 
@@ -144,6 +149,7 @@ __all__ = [
     "ASSISTANT",
     "LEVELS",
     "NAMES",
+    "ROLE_AUTHORITY_SOURCES",
     "SYSTEM",
     "THIRD_PARTY",
     "THIRD_PARTY_SOURCES",

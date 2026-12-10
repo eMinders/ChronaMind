@@ -1,14 +1,15 @@
-"""The memory inspector routes against the engine's real HTTP host and PostgreSQL. Nothing is mocked but the user.
+"""The memory inspector routes against the engine's real HTTP host, worker, and PostgreSQL (`V2-D140`).
 
 `tests/test_memory_router.py` proves what the routes send and how they map answers, against a scripted host. This
-module proves the same routes against the real one, so a changed result shape, a mode the engine refuses, or a tier the
-token does not carry fails here instead of in the interface. The host is configured the way a deployment is: the
-agent's Tier B delegating token writes memory through `MemoryEngineClient.add` (the agent's own path), and the
-inspector's Tier C delegating token serves the routes (`V2-D120`).
+module proves the same routes against the real host and slow-lane worker, so a changed result shape, a mode the engine
+refuses, or a tier the token does not carry fails here instead of in the interface. The host is configured the way a
+deployment is: the agent's Tier B delegating token writes turns through `MemoryEngineClient.add` (`ingest_turn`), the
+slow-lane worker extracts and adjudicates them, and the inspector's Tier C delegating token serves the routes
+(`V2-D120`, `V2-D140`).
 
 Runs when the engine's interpreter (`core/memory-engine/.venv`, `uv sync --locked --extra host`) and
 `CME_TEST_DATABASE_URL` both exist; otherwise it skips with the reason. CI's `app-engine-boundary` job provides both and
-fails on a skip. No model provider and no model files are needed: a lexical-only host answers everything used here.
+fails on a skip.
 """
 
 from __future__ import annotations
@@ -31,10 +32,8 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.main import app
 from app.models.user import User
-from app.services.memory_engine import MemoryEngineClient, _claim_arguments, canonical_hash
-from app.services.memory_slots import MULTI, NullSlotClassifier
+from app.services.memory_engine import MemoryEngineClient, canonical_hash
 from tests.integration.test_app_engine_boundary import (
-    ANSWERS,
     DATABASE_URL,
     DELETION_RECEIPT_KEY,
     ENGINE_DIRECTORY,
@@ -47,8 +46,9 @@ from tests.integration.test_app_engine_boundary import (
     _host_command,
     _run_engine,
     _wait_for_health,
+    drain_worker,
+    stub_llm_provider,
 )
-from tests.slot_fakes import recorded_classifier
 
 pytestmark = [
     pytest.mark.integration,
@@ -72,6 +72,29 @@ HOST_TOKENS = json.dumps(
 #: A pause around each recorded instant, so an instant falls strictly between two writes on the database clock.
 GAP_SECONDS = 0.05
 
+EXTRACTIONS: dict[str, list[dict[str, Any]]] = {
+    "I live in Berlin": [
+        {
+            "content": "I live in Berlin",
+            "quote": "I live in Berlin",
+            "kind": "claim",
+            "cardinality": "single",
+            "semantic_slot": "residence",
+            "confidence": 0.95,
+        }
+    ],
+    "I moved to Paris": [
+        {
+            "content": "I moved to Paris",
+            "quote": "I moved to Paris",
+            "kind": "claim",
+            "cardinality": "single",
+            "semantic_slot": "residence",
+            "confidence": 0.95,
+        }
+    ],
+}
+
 
 @pytest.fixture
 def anyio_backend() -> str:
@@ -81,7 +104,7 @@ def anyio_backend() -> str:
 
 @pytest.fixture(scope="module")
 def inspector_host(tmp_path_factory: pytest.TempPathFactory) -> Iterator[EngineHost]:
-    """A real host on a throwaway schema, holding both delegating tokens; removed afterwards."""
+    """A real host on a throwaway schema, holding both delegating tokens with slow-lane enqueueing enabled."""
     suffix = uuid4().hex[:12]
     schema, role = f"cme_inspector_{suffix}", f"cme_inspector_rt_{suffix}"
     owner = _engine_environment(RL_DATABASE_URL=DATABASE_URL)
@@ -105,12 +128,13 @@ def inspector_host(tmp_path_factory: pytest.TempPathFactory) -> Iterator[EngineH
                     CME_DELETION_RECEIPT_KEY=DELETION_RECEIPT_KEY,
                     CME_HOST_HOST="127.0.0.1",
                     CME_HOST_PORT=str(port),
+                    CME_ENQUEUE_SLOW_LANE="1",
                 ),
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
         _wait_for_health(url, host, log)
-        yield EngineHost(url=url, schema=schema)
+        yield EngineHost(url=url, schema=schema, role=role)
     finally:
         if host is not None:
             host.terminate()
@@ -137,9 +161,7 @@ async def routes(inspector_host: EngineHost, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(settings, "MEMORY_ENGINE_URL", inspector_host.url, raising=False)
     monkeypatch.setattr(settings, "MEMORY_ENGINE_TOKEN", AGENT_TOKEN, raising=False)
     monkeypatch.setattr(settings, "MEMORY_ENGINE_USER_TOKEN", INSPECTOR_TOKEN, raising=False)
-    inspector = MemoryEngineClient(
-        slot_classifier=NullSlotClassifier(), token_setting="MEMORY_ENGINE_USER_TOKEN", read_timeout=15.0
-    )
+    inspector = MemoryEngineClient(token_setting="MEMORY_ENGINE_USER_TOKEN", read_timeout=15.0)
     monkeypatch.setattr(memory_routes, "memory_inspector", inspector)
     monkeypatch.setattr(memory_routes, "database_service", NoChats())
     limiter.reset()
@@ -153,8 +175,9 @@ async def routes(inspector_host: EngineHost, monkeypatch: pytest.MonkeyPatch) ->
 
 def act_as(user_id: int) -> None:
     """Make the routes see ``user_id`` as the signed-in user (the token check itself is the auth module's concern)."""
-    app.dependency_overrides[get_current_user] = lambda: User(id=user_id, email=f"u{user_id}@example.com",
-                                                              hashed_password="x")  # fmt: skip
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id=user_id, email=f"u{user_id}@example.com", hashed_password="x"
+    )
 
 
 def new_user() -> int:
@@ -162,15 +185,24 @@ def new_user() -> int:
     return uuid4().int % 10**12 + 1
 
 
-async def tell(user_id: int, *statements: str) -> None:
-    """Write memory exactly as the agent does: `MemoryEngineClient.add`, Tier B token, recorded slot answers."""
-    classifier, _ = recorded_classifier(ANSWERS)
-    agent_client = MemoryEngineClient(slot_classifier=classifier)
-    try:
-        for statement in statements:
-            await agent_client.add(str(user_id), [{"role": "user", "content": statement}])
-    finally:
-        await agent_client.aclose()
+async def tell(
+    host: EngineHost,
+    user_id: int,
+    *statements: str,
+    history: list[dict[str, str]] | None = None,
+) -> list[dict[str, str]]:
+    """Write turns via ``MemoryEngineClient.add`` (Tier B ``ingest_turn``) and drain the engine slow-lane worker."""
+    agent_client = MemoryEngineClient()
+    accumulated = list(history) if history is not None else []
+    async with stub_llm_provider(EXTRACTIONS, relation_decision="update") as provider:
+        try:
+            for statement in statements:
+                accumulated.append({"role": "user", "content": statement})
+                await agent_client.add(str(user_id), list(accumulated), session_id=f"s-{user_id}")
+                await drain_worker(host, str(user_id), provider.base_url)
+        finally:
+            await agent_client.aclose()
+    return accumulated
 
 
 async def instant() -> datetime:
@@ -182,24 +214,43 @@ async def instant() -> datetime:
 
 
 async def hedged_claim(user_id: int, text: str) -> str:
-    """A claim the gate holds (`assertion_mode: hedged`); returns its id from the `assert` receipt.
-
-    A held claim is `contested`, but `query` does not deliver it in any mode until it is adjudicated: it is readable by
-    id only (`API_V2.md` §4.2, "an artifact still staged at `conflict_pending` is readable by id even though
-    `current_state` does not yet deliver it"). So the id the receipt carries is the only handle on it.
-    """
-    inspector = MemoryEngineClient(slot_classifier=NullSlotClassifier(), token_setting="MEMORY_ENGINE_USER_TOKEN")
+    """A claim the gate holds (`assertion_mode: hedged`); returns its id from the `assert` receipt."""
+    inspector = MemoryEngineClient(token_setting="MEMORY_ENGINE_USER_TOKEN")
     turn_id = f"turn-{uuid4().hex[:16]}"
     scope = f"/u/{user_id}/"
-    source = {"type": "external", "ref": f"app://session/{turn_id}", "span": text[:64],
-              "content_hash": canonical_hash(text), "role": "user"}  # fmt: skip
+    source = {
+        "type": "external",
+        "ref": f"app://session/{turn_id}",
+        "span": text[:64],
+        "content_hash": canonical_hash(text),
+        "role": "user",
+    }
     try:
-        await inspector.call(str(user_id), "ingest_episode", {"scope": scope, "content": text, "source": source,
-                                                              "event_time": None,
-                                                              "idempotency_key": f"episode:{turn_id}"})  # fmt: skip
-        arguments = _claim_arguments(scope, text, turn_id, MULTI)
-        arguments["assertion_mode"] = "hedged"
-        receipt = await inspector.call(str(user_id), "assert", arguments)
+        await inspector.call(
+            str(user_id),
+            "ingest_episode",
+            {
+                "scope": scope,
+                "content": text,
+                "source": source,
+                "event_time": None,
+                "idempotency_key": f"episode:{turn_id}",
+            },
+        )
+        receipt = await inspector.call(
+            str(user_id),
+            "assert",
+            {
+                "scope": scope,
+                "kind": "claim",
+                "content": text,
+                "evidence": [source],
+                "event_range": None,
+                "cardinality": "multi",
+                "assertion_mode": "hedged",
+                "idempotency_key": f"claim:{turn_id}",
+            },
+        )
     finally:
         await inspector.aclose()
     assert receipt["effect"] == "contested"
@@ -213,9 +264,11 @@ def contents(items: list[dict[str, Any]]) -> list[str]:
 # ------------------------------------------------------------------------------------------------ reading
 
 
-async def test_the_list_shows_one_current_residence_and_keeps_both_turns_as_conversation(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_the_list_shows_one_current_residence_and_keeps_both_turns_as_conversation(
+    routes: httpx.AsyncClient, inspector_host: EngineHost
+) -> None:
     user = new_user()
-    await tell(user, "I live in Berlin", "I moved to Paris")
+    await tell(inspector_host, user, "I live in Berlin", "I moved to Paris")
     act_as(user)
 
     response = await routes.get("/api/v1/memory/")
@@ -227,9 +280,11 @@ async def test_the_list_shows_one_current_residence_and_keeps_both_turns_as_conv
     assert "scope_path" not in response.text
 
 
-async def test_an_item_and_its_provenance_point_at_the_users_own_message(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_an_item_and_its_provenance_point_at_the_users_own_turn(
+    routes: httpx.AsyncClient, inspector_host: EngineHost
+) -> None:
     user = new_user()
-    await tell(user, "I moved to Paris")
+    await tell(inspector_host, user, "I moved to Paris")
     act_as(user)
     (paris,) = (await routes.get("/api/v1/memory/")).json()["known_facts"]
 
@@ -238,13 +293,18 @@ async def test_an_item_and_its_provenance_point_at_the_users_own_message(routes)
 
     assert item.status_code == 200, item.text
     assert (item.json()["lifecycle"], item.json()["channel"]) == ("asserted", "facts")
-    assert any(source["readable"] and source["ref"].startswith("app://session/") for source in item.json()["sources"])
+    assert any(
+        source["readable"] and source["source_type"] == "turn" and source["ref"].startswith("turn_")
+        for source in item.json()["sources"]
+    )
     assert provenance.status_code == 200, provenance.text
 
 
-async def test_another_users_item_is_not_found_exactly_like_a_missing_one(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_another_users_item_is_not_found_exactly_like_a_missing_one(
+    routes: httpx.AsyncClient, inspector_host: EngineHost
+) -> None:
     owner, stranger = new_user(), new_user()
-    await tell(owner, "I moved to Paris")
+    await tell(inspector_host, owner, "I moved to Paris")
     act_as(owner)
     (paris,) = (await routes.get("/api/v1/memory/")).json()["known_facts"]
 
@@ -256,9 +316,9 @@ async def test_another_users_item_is_not_found_exactly_like_a_missing_one(routes
     assert (missing.status_code, missing.json()["detail"]["code"]) == (404, "forbidden")
 
 
-async def test_search_finds_the_current_fact(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_search_finds_the_current_fact(routes: httpx.AsyncClient, inspector_host: EngineHost) -> None:
     user = new_user()
-    await tell(user, "I live in Berlin", "I moved to Paris")
+    await tell(inspector_host, user, "I live in Berlin", "I moved to Paris")
     act_as(user)
 
     response = await routes.post("/api/v1/memory/search", json={"text": "Paris"})
@@ -270,12 +330,14 @@ async def test_search_finds_the_current_fact(routes) -> None:  # type: ignore[no
 # ------------------------------------------------------------------------------------------------ time
 
 
-async def test_the_timeline_shows_what_was_believed_at_each_instant(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_the_timeline_shows_what_was_believed_at_each_instant(
+    routes: httpx.AsyncClient, inspector_host: EngineHost
+) -> None:
     user = new_user()
     t0 = await instant()
-    await tell(user, "I live in Berlin")
+    history = await tell(inspector_host, user, "I live in Berlin")
     t1 = await instant()
-    await tell(user, "I moved to Paris")
+    await tell(inspector_host, user, "I moved to Paris", history=history)
     t2 = await instant()
     act_as(user)
 
@@ -288,11 +350,11 @@ async def test_the_timeline_shows_what_was_believed_at_each_instant(routes) -> N
     assert contents(now["beliefs"]) == ["I moved to Paris"]
 
 
-async def test_changes_report_the_move_with_both_values(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_changes_report_the_move_with_both_values(routes: httpx.AsyncClient, inspector_host: EngineHost) -> None:
     user = new_user()
-    await tell(user, "I live in Berlin")
+    history = await tell(inspector_host, user, "I live in Berlin")
     t1 = await instant()
-    await tell(user, "I moved to Paris")
+    await tell(inspector_host, user, "I moved to Paris", history=history)
     t2 = await instant()
     act_as(user)
 
@@ -302,14 +364,12 @@ async def test_changes_report_the_move_with_both_values(routes) -> None:  # type
     changes = response.json()["changes"]
     assert changes, "the move from Berlin to Paris must appear as a change"
     assert any("I moved to Paris" in contents(change["current"]) for change in changes)
-    # The outcome word the interface shows for this move (recorded for WEB-09).
-    print("observed change outcomes:", sorted({change["outcome"] for change in changes}))
 
 
 # ------------------------------------------------------------------------------------------------ adjudicate
 
 
-async def test_a_held_claim_is_readable_by_id_and_listed_nowhere_until_adjudicated(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_a_held_claim_is_readable_by_id_and_listed_nowhere_until_adjudicated(routes: httpx.AsyncClient) -> None:
     """The engine's rule the interface has to design around (`API_V2.md` §4.2)."""
     user = new_user()
     held = await hedged_claim(user, "I might take up the oud")
@@ -323,7 +383,7 @@ async def test_a_held_claim_is_readable_by_id_and_listed_nowhere_until_adjudicat
     assert held not in [entry["id"] for entry in [*listed["known_facts"], *listed["conflicts"]]]
 
 
-async def test_only_the_users_confirmation_turns_a_held_claim_into_a_known_fact(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_only_the_users_confirmation_turns_a_held_claim_into_a_known_fact(routes: httpx.AsyncClient) -> None:
     user = new_user()
     held = await hedged_claim(user, "I might switch to a vegetarian diet")
     act_as(user)
@@ -338,7 +398,7 @@ async def test_only_the_users_confirmation_turns_a_held_claim_into_a_known_fact(
     assert (again.status_code, again.json()["detail"]["code"]) == (409, "precondition_failed")
 
 
-async def test_a_denied_claim_is_retired_and_listed_nowhere(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_a_denied_claim_is_retired_and_listed_nowhere(routes: httpx.AsyncClient) -> None:
     user = new_user()
     held = await hedged_claim(user, "I might move to Rome")
     act_as(user)
@@ -355,9 +415,11 @@ async def test_a_denied_claim_is_retired_and_listed_nowhere(routes) -> None:  # 
 # ------------------------------------------------------------------------------------------------ forget
 
 
-async def test_forget_erases_everything_and_every_after_check_holds(routes) -> None:  # type: ignore[no-untyped-def]
+async def test_forget_erases_everything_and_every_after_check_holds(
+    routes: httpx.AsyncClient, inspector_host: EngineHost
+) -> None:
     user = new_user()
-    await tell(user, "I live in Berlin", "I moved to Paris")
+    await tell(inspector_host, user, "I live in Berlin", "I moved to Paris")
     act_as(user)
 
     response = await routes.post("/api/v1/memory/forget", json={"confirm": "DELETE"})
@@ -372,17 +434,17 @@ async def test_forget_erases_everything_and_every_after_check_holds(routes) -> N
         "old_item_not_found": True,
     }
 
-    agent_client = MemoryEngineClient(slot_classifier=NullSlotClassifier())
+    agent_client = MemoryEngineClient()
     try:
         assert await agent_client.search(str(user), "Where do I live?") == ""
     finally:
         await agent_client.aclose()
 
 
-async def test_the_agents_tier_b_token_cannot_erase(routes, inspector_host: EngineHost) -> None:  # type: ignore[no-untyped-def]
+async def test_the_agents_tier_b_token_cannot_erase(routes: httpx.AsyncClient, inspector_host: EngineHost) -> None:
     """The reason the inspector holds its own token: Tier B never deletes (`TB1`)."""
-    del routes
-    agent_client = MemoryEngineClient(slot_classifier=NullSlotClassifier())
+    del routes, inspector_host
+    agent_client = MemoryEngineClient()
     try:
         with pytest.raises(Exception) as refused:
             await agent_client.call(str(new_user()), "delete", {"scope": "all"})
