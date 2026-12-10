@@ -292,14 +292,181 @@ async def test_ingest_turn_persists_turn_episode_authority_and_enqueues_slow_lan
         assert bob_jobs == [("semantic_extraction", "queued")]
 
 
+async def test_ingest_turn_persists_long_incompressible_multibyte_message_and_following_turn(database) -> None:  # noqa: F811
+    """Long multibyte turns stay under PostgreSQL's B-tree index limit while preserving full verbatim content."""
+    # ~10,000 UTF-8 bytes of varied CJK/Arabic/Latin codepoints that compress poorly and exceed 2,704 bytes.
+    long_content = "".join(chr(0x4E00 + (i * 37) % 10_000) for i in range(3_500))
+    assert len(long_content.encode("utf-8")) > 10_000
+
+    async with world(database) as (conn, engine, _):
+        register_ingest_handlers(engine, engine.resolver.runtime, enqueue_extraction=True)  # type: ignore[attr-defined]
+        r1 = await engine.call(
+            caller("alice", "B"),
+            "ingest_turn",
+            {
+                "scope": "/u/alice/",
+                "session_ref": "long-chat",
+                "sequence_no": 0,
+                "role": "user",
+                "content": long_content,
+                "event_time": T0.isoformat(),
+                "idempotency_key": "turn:long-0",
+            },
+        )
+        r2 = await engine.call(
+            caller("alice", "B"),
+            "ingest_turn",
+            {
+                "scope": "/u/alice/",
+                "session_ref": "long-chat",
+                "sequence_no": 1,
+                "role": "user",
+                "content": "Follow-up turn after long message",
+                "event_time": T0.isoformat(),
+                "idempotency_key": "turn:long-1",
+            },
+        )
+        assert isinstance(r1, Receipt) and isinstance(r2, Receipt)
+        stored_turns = await rows(
+            conn,
+            "SELECT sequence_no, content FROM turn WHERE user_id = 'alice' AND session_id <> 's-alice' ORDER BY 1",
+        )
+        assert stored_turns == [(0, long_content), (1, "Follow-up turn after long message")]
+        stored_versions = await rows(
+            conn, "SELECT id, content FROM memory_version WHERE id IN (%s, %s)", (r1.id, r2.id)
+        )
+        assert {str(vid): str(text) for vid, text in stored_versions} == {
+            r1.id: long_content,
+            r2.id: "Follow-up turn after long message",
+        }
+        spans = await rows(conn, "SELECT evidence_span FROM memory_evidence WHERE version_id = %s", (r1.id,))
+        assert len(spans) == 1 and 0 < len(str(spans[0][0]).encode("utf-8")) <= 256
+        assert long_content.startswith(str(spans[0][0]))
+        jobs = await rows(conn, "SELECT count(*) FROM job WHERE user_id = 'alice' AND status = 'queued'")
+        assert jobs == [(2,)]
+
+
+async def test_ingest_turn_isolates_sessions_across_scopes(database) -> None:  # noqa: F811
+    """Reusing ``session_ref`` in two scopes produces distinct session ids so extraction context never leaks."""
+    async with world(database) as (conn, engine, _):
+        register_ingest_handlers(engine, engine.resolver.runtime, enqueue_extraction=True)  # type: ignore[attr-defined]
+        for idx, scope in enumerate(("/u/alice/", "/u/alice/work/")):
+            r = await engine.call(
+                caller("alice", "B"),
+                "ingest_turn",
+                {
+                    "scope": scope,
+                    "session_ref": "shared-ref",
+                    "sequence_no": 0,
+                    "role": "user",
+                    "content": f"Message in {scope}",
+                    "event_time": T0.isoformat(),
+                    "idempotency_key": f"turn:scope-{idx}",
+                },
+            )
+            assert isinstance(r, Receipt)
+        sessions = await rows(
+            conn, "SELECT DISTINCT session_id FROM turn WHERE user_id = 'alice' AND session_id <> 's-alice'"
+        )
+        assert len(sessions) == 2
+
+
+async def test_ingest_turn_bridges_legacy_ingest_episode_replays_and_erasure_markers(database) -> None:  # noqa: F811
+    """Upgrading from legacy ``ingest_episode`` (``episode:<k>``) to ``ingest_turn`` (``turn:<k>``) neither duplicates
+    live legacy episodes nor resurrects chats erased before upgrade (including via durable erasure markers).
+    """
+    from custom_memory_engine.api.wiring import wire_engine
+
+    async with world(database) as (conn, engine, _):
+        runtime = engine.resolver.runtime  # type: ignore[attr-defined]
+        full_engine = wire_engine(runtime, enqueue_extraction=True)
+
+        live_text = "I live in Kyoto"
+        live_legacy = await full_engine.call(
+            caller("alice", "B"),
+            "ingest_episode",
+            {
+                "scope": "/u/alice/",
+                "content": live_text,
+                "source": {
+                    "type": "external",
+                    "ref": "app://session/turn-live-1",
+                    "span": live_text,
+                    "content_hash": canonical_hash(live_text),
+                    "role": "user",
+                },
+                "event_time": T0.isoformat(),
+                "idempotency_key": "episode:turn-live-1",
+            },
+        )
+        assert isinstance(live_legacy, Receipt)
+
+        # Upgraded resend of live legacy history replays the existing receipt without creating a duplicate turn/job.
+        upgraded_live = await full_engine.call(
+            caller("alice", "B"),
+            "ingest_turn",
+            {
+                "scope": "/u/alice/",
+                "session_ref": "s-1:epoch:0",
+                "sequence_no": 0,
+                "role": "user",
+                "content": live_text,
+                "event_time": T0.isoformat(),
+                "idempotency_key": "turn:turn-live-1",
+            },
+        )
+        assert upgraded_live == live_legacy
+        assert await rows(conn, "SELECT count(*) FROM turn WHERE user_id = 'alice' AND session_id <> 's-alice'") == [
+            (0,)
+        ]
+        assert await rows(conn, "SELECT count(*) FROM memory_version WHERE user_id = 'alice'") == [(1,)]
+        assert await rows(conn, "SELECT count(*) FROM job WHERE user_id = 'alice'") == [(0,)]
+
+        # Now erase all memory (recording durable write erasure markers) and remove api_idempotency to simulate a
+        # post-restore database where only durable erasure_marker rows remain.
+        await full_engine.call(caller("alice", "C"), "delete", {"scope": "all"})
+        await conn.execute("DELETE FROM api_idempotency WHERE user_id = 'alice'")
+
+        resurrect_attempt = await full_engine.call(
+            caller("alice", "B"),
+            "ingest_turn",
+            {
+                "scope": "/u/alice/",
+                "session_ref": "s-1:epoch:0",
+                "sequence_no": 0,
+                "role": "user",
+                "content": live_text,
+                "event_time": T0.isoformat(),
+                "idempotency_key": "turn:turn-live-1",
+            },
+        )
+        assert isinstance(resurrect_attempt, Receipt) and resurrect_attempt.id == live_legacy.id
+        assert await rows(conn, "SELECT count(*) FROM turn WHERE user_id = 'alice' AND session_id <> 's-alice'") == [
+            (0,)
+        ]
+        assert await rows(conn, "SELECT count(*) FROM memory_version WHERE user_id = 'alice'") == [(0,)]
+        assert await rows(conn, "SELECT count(*) FROM job WHERE user_id = 'alice'") == [(0,)]
+
+
 async def test_migration_039_rollback_restores_v38_catalog_and_reapply_works(database) -> None:  # noqa: F811
     config, schema = database
     runner = migrate.MigrationRunner(migrate.MigrationConfig(database_url=config.database_url, schema_name=schema))
     async with connect(database) as conn:
         before = await runner._catalog(conn)
+        orig_attnum = await rows(
+            conn,
+            "SELECT attnum FROM pg_catalog.pg_attribute "
+            "WHERE attrelid = 'memory_evidence'::regclass AND attname = '_authority_rank_v24' AND NOT attisdropped",
+        )
         await conn.execute(
             cast(LiteralString, rollback_sql(from_version=migrate.VERSION, to_version=M39 - 1)), prepare=False
         )
+        restored_attnum = await rows(
+            conn,
+            "SELECT attnum FROM pg_catalog.pg_attribute "
+            "WHERE attrelid = 'memory_evidence'::regclass AND attname = 'authority_rank' AND NOT attisdropped",
+        )
+        assert restored_attnum == orig_attnum
         recorded = await rows(conn, "SELECT catalog_sha256 FROM _cme_schema_migrations WHERE version = %s", (M39 - 1,))
         assert await runner._catalog(conn) == recorded[0][0]
         assert before != recorded[0][0]

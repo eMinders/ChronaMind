@@ -6,14 +6,6 @@
 -- rank 3 (`THIRD_PARTY`); no stored `source_type` or `evidence_role` values are lost.
 
 ALTER TABLE memory_evidence DROP COLUMN IF EXISTS authority_rank;
-ALTER TABLE memory_evidence ADD COLUMN authority_rank smallint GENERATED ALWAYS AS (
-  CASE
-    WHEN source_type <> 'turn' THEN 3
-    WHEN evidence_role = 'user' THEN 0
-    WHEN evidence_role = 'system' THEN 1
-    WHEN evidence_role = 'assistant' THEN 2
-    ELSE 3
-  END
-) STORED;
+ALTER TABLE memory_evidence RENAME COLUMN _authority_rank_v24 TO authority_rank;
 
 DELETE FROM _cme_schema_migrations WHERE version = 39;

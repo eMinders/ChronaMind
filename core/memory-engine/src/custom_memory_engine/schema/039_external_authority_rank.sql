@@ -14,7 +14,9 @@
 --
 -- `authority_rank` remains a stored generated column, so no runtime statement can forge it directly.
 
-ALTER TABLE memory_evidence DROP COLUMN authority_rank;
+-- Preserve the original v24 generated column under a private compatibility name so rolling back
+-- migration 39 restores the exact physical `attnum` expected by v38 catalog fingerprints.
+ALTER TABLE memory_evidence RENAME COLUMN authority_rank TO _authority_rank_v24;
 ALTER TABLE memory_evidence ADD COLUMN authority_rank smallint GENERATED ALWAYS AS (
   CASE
     WHEN source_type IN ('turn', 'external') AND evidence_role = 'user' THEN 0

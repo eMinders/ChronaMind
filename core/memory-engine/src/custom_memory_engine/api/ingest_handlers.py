@@ -187,9 +187,28 @@ def _sequence_no(value: object) -> int:
     return value
 
 
-def _tenant_session_id(user: str, session_ref: str) -> str:
-    """Derive a tenant-scoped session identifier from ``(user, session_ref)`` so two tenants never collide (T-27)."""
-    return f"sess_{canonical_hash(f'{user}\x1f{session_ref}')[:32]}"
+def _tenant_session_id(user: str, scope: str | None, session_ref: str) -> str:
+    """Derive a tenant- and scope-isolated session id from ``(user, scope, session_ref)`` (T-27)."""
+    resolved_scope = scope or f"/u/{user}/"
+    return f"sess_{canonical_hash(f'{user}\x1f{resolved_scope}\x1f{session_ref}')[:32]}"
+
+
+def _bounded_evidence_span(text: str, *, max_bytes: int = 256) -> str:
+    """Return a non-blank verbatim prefix of ``text`` fitting within ``max_bytes`` UTF-8 bytes.
+
+    ``memory_evidence.span`` is part of a B-tree primary key (2,704-byte PostgreSQL index tuple cap), so storing
+    a 20,000-character message verbatim in ``evidence_span`` can fail with ``ProgramLimitExceeded`` even though
+    ``turn.content`` and ``memory_version.content`` store the full text verbatim.
+    """
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    prefix = encoded[:max_bytes].decode("utf-8", errors="ignore")
+    if prefix.strip():
+        return prefix
+    # Rare fallback: leading whitespace exceeded max_bytes; slice from the first non-space character.
+    stripped = text.lstrip()
+    return stripped.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore") or stripped[0]
 
 
 def _procedure_shape(kind: object, preconditions: object, steps: object) -> ProcedureShape | None:
@@ -438,11 +457,24 @@ class IngestHandlers:
         self._require_kind("episode")
         self._require_source_type("turn")
         document = await self._document_vector(content)
-        session_id = _tenant_session_id(user, session_ref)
+        session_id = _tenant_session_id(user, scope, session_ref)
+        legacy_episode_key = f"episode:{key.removeprefix('turn:')}" if key.startswith("turn:") else None
         try:
             async with self.runtime.session(user) as connection:
                 if (found := await replayed(self.runtime, connection, user, "ingest_turn", key)) is not None:
                     answer = await _original_answer(self.runtime, connection, user, found, "observed")
+                    assert isinstance(answer, Receipt)
+                    return answer
+                # Bridge pre-V2-D140 `ingest_episode` (`episode:<key>`) receipts and durable erasure markers so
+                # upgrading whole-history resends never duplicate live legacy episodes or resurrect erased chats.
+                if (
+                    legacy_episode_key is not None
+                    and (
+                        legacy := await replayed(self.runtime, connection, user, "ingest_episode", legacy_episode_key)
+                    )
+                    is not None
+                ):
+                    answer = await _original_answer(self.runtime, connection, user, legacy, "observed")
                     assert isinstance(answer, Receipt)
                     return answer
                 recorded = await now(connection)
@@ -461,7 +493,11 @@ class IngestHandlers:
                     ),
                     schema_name=self.runtime.schema_name,
                 )
-                evidence = EvidenceInput(turn_id=turn_id, evidence_span=content, evidence_role=role)
+                evidence = EvidenceInput(
+                    turn_id=turn_id,
+                    evidence_span=_bounded_evidence_span(content),
+                    evidence_role=role,
+                )
                 version_id = new_id("v")
                 candidate = CandidateVersionInput(
                     version_id=version_id,
