@@ -36,7 +36,11 @@ def host(target: Database, role: str) -> HostService:
     config, schema = target
     return HostService(
         HostSettings(
-            dsn=config.database_url.get_secret_value(), role=role, schema_name=schema, deletion_key=b"d" * 32
+            dsn=config.database_url.get_secret_value(),
+            role=role,
+            schema_name=schema,
+            provenance_key=b"p" * 32,
+            deletion_key=b"d" * 32,
         ),
         HostCredentials({"test-erasure-upgrade-token": Credential("u1", "C")}),
     )

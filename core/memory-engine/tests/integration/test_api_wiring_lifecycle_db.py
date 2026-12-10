@@ -105,6 +105,7 @@ async def inferred(
     content: str = "alice prefers morning meetings",
     facet: str | None = None,
     method_id: str | None = None,
+    event_start: datetime = T0,
 ) -> None:
     """One ``inferred`` abstraction with its derivation, ledger and method: the shape ``I1'`` and ``I15`` require.
 
@@ -119,7 +120,7 @@ async def inferred(
             "retention) "
             "VALUES (%s, %s, %s, 'active', 'asserted', 'claim', 'self', 'statement', false, 'support for ' || %s, "
             "tstzrange(%s, NULL), tstzrange(clock_now(), NULL), 'semantic', %s, 'private', 'durable')",
-            ("src-" + version_id, "src-" + version_id, user, version_id, T0, f"/u/{user}/"),
+            ("src-" + version_id, "src-" + version_id, user, version_id, event_start, f"/u/{user}/"),
         )
         await conn.execute(
             "INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role) "
@@ -132,7 +133,7 @@ async def inferred(
             "created_by, created_tier, um_facet) "
             "VALUES (%s, %s, %s, 'active', 'inferred', 'abstraction', 'self', 'statement', false, %s, "
             "tstzrange(%s, NULL), tstzrange(clock_now(), NULL), 'persona', %s, 'private', %s, 'B', %s)",
-            (version_id, version_id, user, content, T0, f"/u/{user}/", user, facet),
+            (version_id, version_id, user, content, event_start, f"/u/{user}/", user, facet),
         )
         await conn.execute(
             "INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role) "
@@ -459,14 +460,20 @@ async def test_a_retried_expire_changes_nothing_the_first_one_did(database) -> N
         assert await rows(conn, "SELECT expires_at FROM abstraction_stats WHERE version_id = 'v-retry'") == stamped
 
 
-async def test_expire_without_a_policy_expires_nothing_and_says_so(database) -> None:  # noqa: F811
-    """``V2-D14``'s numbers are not this handler's to invent: no policy means zero, with the count that shows why."""
+async def test_expire_without_a_profile_applies_default_v2_d14_windows(database) -> None:  # noqa: F811
+    """``V2-D14`` / ``V2-D141``: ``expire`` uses ``facet_expiry_days(profile)`` so all six defaults apply."""
     async with world(database) as (conn, engine, _):
-        await inferred(conn, "v-nopolicy", facet="preference")
+        # T0 is well over 180 days ago -> preference (180d default) expires even without a custom profile.
+        await inferred(conn, "v-default-old", facet="preference", event_start=T0)
+        # Recent belief (1 day ago) -> preference (180d default) is considered but not yet due.
+        recent = datetime.now(UTC) - timedelta(days=1)
+        await inferred(conn, "v-default-fresh", facet="preference", event_start=recent)
         receipt = await engine.call(caller("alice", "C", admin=True), "expire", {"scope": "/u/alice/"})
         assert isinstance(receipt, ExpiryReceipt)
-        # no profile means no window, so nothing is due *and* nothing is even considered: the handler owns no defaults
-        assert (receipt.expired, receipt.considered) == (0, 0)
+        assert (receipt.expired, receipt.considered) == (1, 2)
+        assert await rows(
+            conn, "SELECT version_id, expires_at IS NOT NULL FROM abstraction_stats ORDER BY version_id"
+        ) == [("v-default-fresh", False), ("v-default-old", True)]
 
 
 async def test_expire_refuses_an_as_of_in_the_future(database) -> None:  # noqa: F811

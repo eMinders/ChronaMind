@@ -24,6 +24,7 @@ import structlog
 from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
 from psycopg_pool import AsyncConnectionPool
+from pydantic import ValidationError
 
 from custom_memory_engine.api.entry import CallerContext, Credential, Engine, EntryError
 from custom_memory_engine.api.refine import ResultStore
@@ -32,22 +33,26 @@ from custom_memory_engine.api.wiring import wire_engine
 from custom_memory_engine.deletion.markers import MarkerError, RestoreNotReconciled, is_reconciled
 from custom_memory_engine.engine.cost import CostStore
 from custom_memory_engine.engine.deletion import RECEIPT_KEY_ENV
+from custom_memory_engine.engine.export import parse_selector
 from custom_memory_engine.engine.hybrid import JUDGE_RELEVANCE_FLOOR, RecallError, RelevanceJudge, slot_for_dimension
 from custom_memory_engine.engine.staleness import ClosureCache
 from custom_memory_engine.host.credentials import HostCredentials
 from custom_memory_engine.host.limits import ConcurrencyLimiter, RateLimiter, ResourceLimitError
 from custom_memory_engine.host.metrics import HostMetrics
-from custom_memory_engine.profile import Profile
+from custom_memory_engine.profile import Profile, ProfileError, resolve_profile
 from custom_memory_engine.scope.access import Selector, resolve_read_set
-from custom_memory_engine.scope.paths import ScopeError, parse_scope, user_scope
+from custom_memory_engine.scope.paths import MAX_READ_SCOPE_PREFIXES, ScopeError, user_scope
 from custom_memory_engine.scope.provenance import ProvenanceKey
 from custom_memory_engine.semantic.contracts import Embedder
 
 logger = structlog.get_logger(__name__)
 
 PROVENANCE_KEY_ENV = "CME_PROVENANCE_KEY"
-#: How many selectors one call may name. The scope layer has its own bound; this one fails earlier and cheaper.
-MAX_READ_SELECTORS = 8
+PROFILE_ENV = "CME_PROFILE"
+DEV_MODE_ENV = "CME_HOST_DEV_MODE"
+RATE_LIMIT_RPS_ENV = "CME_HOST_RATE_LIMIT_RPS"
+#: How many selectors one call may name. Matches ``API_V2.md`` §6 (``MAX_SELECTORS = 16``, ``V2-D141``).
+MAX_READ_SELECTORS = MAX_READ_SCOPE_PREFIXES
 
 
 class _InstrumentedEmbedder:
@@ -132,6 +137,8 @@ class HostSettings:
     #: the same model, so a deployment that swaps the model must re-derive the floor (``reports/retrieval``).
     judge: RelevanceJudge | None = None
     judge_floor: float = JUDGE_RELEVANCE_FLOOR
+    #: Explicitly opt into dev mode (relaxes startup requirement for persistent ``CME_PROVENANCE_KEY``).
+    dev_mode: bool = False
     enqueue_extraction: bool = False
 
     def __post_init__(self) -> None:
@@ -171,6 +178,10 @@ class HostSettings:
             or not (0.0 < self.tau_confidence <= 1.0)
         ):
             raise EntryError("validation_error", "tau_confidence_invalid")
+        if isinstance(self.dev_mode, bool) is False:
+            raise EntryError("validation_error", "dev_mode_invalid")
+        if not self.dev_mode and self.provenance_key is None:
+            raise EntryError("validation_error", "cme_provenance_key_required")
         if (
             isinstance(self.tau_coverage, bool)
             or not isfinite(self.tau_coverage)
@@ -204,6 +215,13 @@ class HostService:
         )
         self._judge: RelevanceJudge | None = (
             _InstrumentedJudge(settings.judge, self.metrics) if settings.judge is not None else None
+        )
+        # Keep one process-wide fallback provenance key when dev_mode=True and no key was configured, so
+        # opaque handles stay consistent across requests within one dev process instead of changing per request.
+        self._provenance_key: ProvenanceKey = (
+            ProvenanceKey(settings.provenance_key)
+            if settings.provenance_key is not None
+            else ProvenanceKey(os.urandom(32))
         )
 
     @property
@@ -387,24 +405,20 @@ class HostService:
 
     def _runtime(self, connection: AsyncConnection) -> Runtime:
         """A ``Runtime`` on this connection with the deployment's keys, so signatures verify across requests."""
-        provenance_key = (
-            ProvenanceKey(self.settings.provenance_key) if self.settings.provenance_key is not None else None
-        )
-        if provenance_key is not None and self.settings.deletion_key is not None:
+        if self.settings.deletion_key is not None:
             return Runtime(
                 connection,
                 self.settings.role,
                 self.settings.schema_name,
-                provenance_key=provenance_key,
+                provenance_key=self._provenance_key,
                 deletion_key=self.settings.deletion_key,
             )
-        if provenance_key is not None:
-            return Runtime(connection, self.settings.role, self.settings.schema_name, provenance_key=provenance_key)
-        if self.settings.deletion_key is not None:
-            return Runtime(
-                connection, self.settings.role, self.settings.schema_name, deletion_key=self.settings.deletion_key
-            )
-        return Runtime(connection, self.settings.role, self.settings.schema_name)
+        return Runtime(
+            connection,
+            self.settings.role,
+            self.settings.schema_name,
+            provenance_key=self._provenance_key,
+        )
 
     async def _context(
         self,
@@ -426,6 +440,8 @@ class HostService:
         try:
             read_set = resolve_read_set(credential.principal, selectors, grants)
         except ScopeError as error:
+            if error.code == "read_prefix_limit_exceeded":
+                raise EntryError("resource_limit", "read_prefix_limit_exceeded") from error
             raise EntryError("validation_error", "read_scope_invalid") from error
         del engine  # the conditions re-check every target; this only decides what the call may look at
         return CallerContext.from_credential(credential, write_scope=own, read_set=read_set)
@@ -434,20 +450,22 @@ class HostService:
     def _selectors(arguments: Mapping[str, object], own: str) -> list[Selector]:
         """The request's ``read_scopes`` if it named any, else the caller's own subtree.
 
-        A selector is a *request*, not a permission: it is intersected with the caller's namespace and active grants.
-        Bounding the count here means a call with a thousand selectors is refused before the scope layer allocates.
+        Accepts canonical path strings (``subtree``) as well as structured ``exact``, ``subtree``, and
+        ``with_visibility`` selectors (``API_V2.md`` §6, ``V2-D141``). A selector is a *request*, not a permission:
+        it is intersected with the caller's namespace and active grants. Exceeding ``MAX_READ_SELECTORS`` (16)
+        raises ``resource_limit`` (``read_prefix_limit_exceeded``) with zero truncation (``T-16``).
         """
         named = arguments.get("read_scopes")
         if named is None:
             return [Selector.of(own)]
-        if not isinstance(named, list) or not named or len(named) > MAX_READ_SELECTORS:
+        if not isinstance(named, list) or not named:
             raise EntryError("validation_error", "read_scopes_invalid")
+        if len(named) > MAX_READ_SELECTORS:
+            raise EntryError("resource_limit", "read_prefix_limit_exceeded")
         selectors: list[Selector] = []
         for item in named:
-            if not isinstance(item, str):
-                raise EntryError("validation_error", "read_scopes_invalid")
             try:
-                selectors.append(Selector.of(parse_scope(item).text))
+                selectors.append(parse_selector(item))
             except ScopeError:
                 raise EntryError("validation_error", "read_scopes_invalid") from None
         return selectors
@@ -539,6 +557,17 @@ def judge_floor_from_environment(environment: Mapping[str, str]) -> float:
     return value
 
 
+def profile_from_environment(environment: Mapping[str, str]) -> Profile | None:
+    """Load the host's explicit ``Profile`` from ``CME_PROFILE``, or ``None`` when unset."""
+    raw = environment.get(PROFILE_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        return resolve_profile(raw)
+    except (ProfileError, ValidationError):
+        raise EntryError("validation_error", "cme_profile_invalid") from None
+
+
 def settings_from_environment(environment: Mapping[str, str] | None = None) -> HostSettings:
     """Read the host's configuration. Every failure names a variable and never its value."""
     env = dict(os.environ if environment is None else environment)
@@ -578,6 +607,25 @@ def settings_from_environment(environment: Mapping[str, str] | None = None) -> H
         except ValueError:
             raise EntryError("validation_error", f"{name.lower()}_invalid") from None
 
+    def parse_bool(name: str, default: bool = False) -> bool:
+        raw = env.get(name, "").strip().lower()
+        if not raw:
+            return default
+        if raw in {"1", "true", "yes"}:
+            return True
+        if raw in {"0", "false", "no"}:
+            return False
+        raise EntryError("validation_error", f"{name.lower()}_invalid")
+
+    dev_mode = parse_bool(DEV_MODE_ENV, default=False)
+    rate_limit_rps = parse_float(RATE_LIMIT_RPS_ENV, "0.0")
+    if rate_limit_rps == 0.0 and not dev_mode:
+        logger.warning(
+            "host_rate_limit_disabled",
+            rate_limit_rps=0.0,
+            dev_mode=False,
+        )
+
     raw_per_principal = env.get("CME_HOST_PER_PRINCIPAL_MAX_INFLIGHT", "").strip()
     if not raw_per_principal:
         per_principal_max_inflight: int | None = None
@@ -587,39 +635,53 @@ def settings_from_environment(environment: Mapping[str, str] | None = None) -> H
         except ValueError:
             raise EntryError("validation_error", "cme_host_per_principal_max_inflight_invalid") from None
 
+    dsn = required("CME_DATABASE_URL")
+    role = required("CME_RUNTIME_ROLE")
+    provenance_key = key(PROVENANCE_KEY_ENV) if dev_mode else required_key(PROVENANCE_KEY_ENV)
+    deletion_key = required_key(RECEIPT_KEY_ENV)
+
     return HostSettings(
-        dsn=required("CME_DATABASE_URL"),
-        role=required("CME_RUNTIME_ROLE"),
+        dsn=dsn,
+        role=role,
         schema_name=env.get("CME_SCHEMA", "cme_engine").strip() or "cme_engine",
+        profile=profile_from_environment(env),
         tau_confidence=parse_float("CME_TAU_CONFIDENCE", "0.90"),
         tau_coverage=parse_float("CME_TAU_COVERAGE", "0.60"),
         max_body_bytes=parse_int("CME_HOST_MAX_BODY_BYTES", "1048576"),
         pool_min=parse_int("CME_HOST_POOL_MIN", "1"),
         pool_max=parse_int("CME_HOST_POOL_MAX", "8"),
-        rate_limit_rps=parse_float("CME_HOST_RATE_LIMIT_RPS", "0.0"),
+        rate_limit_rps=rate_limit_rps,
         rate_limit_burst=parse_int("CME_HOST_RATE_LIMIT_BURST", "20"),
         max_inflight=parse_int("CME_HOST_MAX_INFLIGHT", "6"),
         per_principal_max_inflight=per_principal_max_inflight,
         inflight_acquire_timeout=parse_float("CME_HOST_INFLIGHT_TIMEOUT_SECONDS", "0.05"),
-        provenance_key=key(PROVENANCE_KEY_ENV),
+        # Required in non-dev mode (`V2-D141`, `T-10`): a random key per restart breaks cross-request and
+        # cross-restart opaque provenance handle stability.
+        provenance_key=provenance_key,
         # required, never defaulted: `engine.deletion.default_receipt_key` invents a random key per process when this
         # is absent, and a digest made under a random key can never be matched by the erasure journal's replay (it
         # reads as "a target the backup never held") or by an idempotent retry after a restart. Refusing here is the
         # one place that failure is caught before it becomes silent.
-        deletion_key=required_key(RECEIPT_KEY_ENV),
+        deletion_key=deletion_key,
         embedder=embedder_from_environment(env),
         judge=judge_from_environment(env),
         judge_floor=judge_floor_from_environment(env),
+        dev_mode=dev_mode,
         enqueue_extraction=env.get("CME_ENQUEUE_SLOW_LANE", "0").strip().lower() in {"1", "true", "yes"},
     )
 
 
 __all__ = [
+    "DEV_MODE_ENV",
     "HostService",
     "HostSettings",
     "MAX_READ_SELECTORS",
+    "PROFILE_ENV",
+    "PROVENANCE_KEY_ENV",
+    "RATE_LIMIT_RPS_ENV",
     "embedder_from_environment",
     "judge_floor_from_environment",
     "judge_from_environment",
+    "profile_from_environment",
     "settings_from_environment",
 ]

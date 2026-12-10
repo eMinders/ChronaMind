@@ -63,12 +63,14 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_DATABASE_URL` | host, worker, maintenance | owner-level DSN. The runtime role is dropped to per transaction (`security.tenant_scope`); the worker keeps the owner only for `REINDEX ... CONCURRENTLY`, which needs the index owner |
 | `CME_RUNTIME_ROLE` | host, worker, maintenance, probe | the restricted, `NOBYPASSRLS` role every tenant statement runs as — including every slow-lane write, maintenance call, and the health probe's queue read (`V2-D106`) |
 | `CME_SCHEMA` | host, worker, maintenance | the engine schema (default `cme_engine`) |
-| `CME_PROVENANCE_KEY`, `CME_DELETION_RECEIPT_KEY` | host | ≥32-char process-wide keys; a random one per restart breaks receipt replay. Backed up separately from database dumps (`V2-D119`) |
+| `CME_PROFILE` | host | optional path (`.json`/`.toml`) or packaged profile name; binds profile source filtering (`V2-D69`), retention defaults, durable promotion (`V2-D70`), and `V2-D14` expiry overrides (`V2-D141`) |
+| `CME_HOST_DEV_MODE` | host | set `1` only in local development; relaxes the startup requirement for persistent `CME_PROVENANCE_KEY` (`V2-D141`). Default `0` (production fail-fast) |
+| `CME_PROVENANCE_KEY`, `CME_DELETION_RECEIPT_KEY` | host | ≥32-char process-wide keys; both required in non-dev mode (`V2-D141`, `T-10`). A random key per restart breaks opaque provenance handle stability and deletion receipt replay. Backed up separately from database dumps (`V2-D119`) |
 | `CME_HOST_TOKENS` | host | JSON `{token: {principal, tier, admin, delegate}}`. Tokens are the *only* source of tier. `delegate: true` marks a service token (the FastAPI app's) that names the end user per request in the envelope's `principal`; it cannot be `admin` and can never act as a principal that owns a token (`V2-D120`). Never logged (the registry's repr shows a count) |
 | `CME_HOST_HOST`, `CME_HOST_PORT` | host | bind host and port (default `127.0.0.1:8100`) |
 | `CME_HOST_MAX_BODY_BYTES` | host | maximum request body bytes enforced before JSON parsing (default `1048576`) |
 | `CME_HOST_POOL_MIN`, `CME_HOST_POOL_MAX` | host | psycopg async pool bounds (default `1`..`8`) |
-| `CME_HOST_RATE_LIMIT_RPS`, `CME_HOST_RATE_LIMIT_BURST` | host | per-principal token-bucket rate limiter (`0.0` disables by default; burst default `20`; `V2-D117`) |
+| `CME_HOST_RATE_LIMIT_RPS`, `CME_HOST_RATE_LIMIT_BURST` | host | per-principal token-bucket rate limiter (`0.0` disables by default and emits a startup warning in non-dev mode; production deployments should set an explicit positive `CME_HOST_RATE_LIMIT_RPS`, e.g. `20.0`, with burst default `20`; `V2-D117`, `V2-D141`) |
 | `CME_HOST_MAX_INFLIGHT`, `CME_HOST_PER_PRINCIPAL_MAX_INFLIGHT`, `CME_HOST_INFLIGHT_TIMEOUT_SECONDS` | host | global & per-principal in-flight semaphores (`pool_max >= max_inflight + 1` enforced at startup so `/healthz` and `/metrics` always retain a connection; per-principal defaults to `max(1, max_inflight - 1)` when unset so one caller cannot starve another; timeout default `0.05`s, returning `429 resource_limit`) |
 | `CME_TAU_CONFIDENCE`, `CME_TAU_COVERAGE` | host | soundness admission defaults (`0.90` and `0.60`, `V2-D30`) |
 | `CME_ENQUEUE_SLOW_LANE` | host | set `1` to automatically enqueue a slow-lane `semantic_extraction` job on user turns (`ingest_turn` and turn-backed `ingest_episode`, default `0`) |
@@ -83,7 +85,7 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_WORKER_IDLE_POLL` | worker | seconds between polls when idle (default `5`); also the cadence at which expired leases are returned |
 | `CME_MAINTENANCE_INTERVAL_SECONDS` | maintenance | loop interval in seconds when `run_maintenance.py` runs without `--once` (default `86400`) |
 | `CME_MAINTENANCE_INDEXES` | maintenance | comma-separated logical indexes to enqueue (`fts,vector,closure_hash`) |
-| `CME_MAINTENANCE_PROFILE` | maintenance | optional path to a JSON/TOML profile overriding the default `V2-D14` expiry windows |
+| `CME_MAINTENANCE_PROFILE` | maintenance | optional profile path (`.json`/`.toml`) or packaged profile name overriding `CME_PROFILE` / default `V2-D14` expiry windows (falls back to `CME_PROFILE` when unset) |
 | `CME_RERANKER_ASSET`, `CME_RERANKER_DIR`, `CME_RERANKER_FLOOR` | host | relevance judge (`V2-D104`): `bge-reranker-v2-m3`, or unset to return the fused page unjudged (default floor `-8.8`) |
 | `CME_EMBEDDING_PROVIDER` | host, worker | `onnx` (default) or `gemini`. Use the same provider, model and dimensions for reads and writes. Gemini sends document and query text to Google. |
 | `CME_GEMINI_API_KEY` | host, worker | Google API key required for `gemini`. Supply it through the deployment secret environment. |
@@ -101,7 +103,10 @@ excluded by both `.gitignore` and `.dockerignore`.
   (`CME_HOST_RATE_LIMIT_RPS` / `CME_HOST_RATE_LIMIT_BURST`) and bounded semaphore acquisition
   (`CME_HOST_MAX_INFLIGHT` / `CME_HOST_PER_PRINCIPAL_MAX_INFLIGHT`). Excess requests fail fast with HTTP `429`
   (`{"error": {"code": "resource_limit", ...}}`) with static codes only and zero caller content. Startup refuses any
-  configuration where `pool_max < max_inflight + 1`.
+  configuration where `pool_max < max_inflight + 1`, requires persistent `CME_PROVENANCE_KEY` and
+  `CME_DELETION_RECEIPT_KEY` in non-dev mode (`CME_HOST_DEV_MODE=0`), and logs a warning if
+  `CME_HOST_RATE_LIMIT_RPS=0.0` outside dev mode (`V2-D141`). Production deployments should configure an explicit
+  positive `CME_HOST_RATE_LIMIT_RPS` sized for expected per-principal traffic.
 - **Prometheus `/metrics` (`host/metrics.py`)**: Dependency-free Prometheus v0.0.4 exposition on `GET /metrics`
   (unauthenticated like `/healthz`; binds `127.0.0.1:8100` by default and bypasses the request concurrency semaphore on
   reserved pool capacity). Metrics cover `cme_host_calls_total`, `cme_host_call_duration_seconds`,

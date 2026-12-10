@@ -89,6 +89,22 @@ def test_the_smoke_script_sweeps_every_variable_the_worker_requires(smoke: str) 
     assert {"CME_DATABASE_URL", "CME_RUNTIME_ROLE", "CME_WORKER_USERS"} <= required, "control: the scan found nothing"
 
 
+def test_the_smoke_script_sweeps_every_variable_the_host_requires(smoke: str) -> None:
+    """Every required host variable in non-dev mode must also be swept in deploy/ci_smoke.sh."""
+    service = (ENGINE / "src" / "custom_memory_engine" / "host" / "service.py").read_text(encoding="utf-8")
+    settings = service[service.index("def settings_from_environment") :]
+    required = set(re.findall(r'required\("(CME_[A-Z0-9_]+)"\)', settings))
+    # Map constant-based required_key(...) calls (`PROVENANCE_KEY_ENV`, `RECEIPT_KEY_ENV`).
+    if "required_key(PROVENANCE_KEY_ENV)" in settings:
+        required.add("CME_PROVENANCE_KEY")
+    if "required_key(RECEIPT_KEY_ENV)" in settings:
+        required.add("CME_DELETION_RECEIPT_KEY")
+    swept = re.search(r"^HOST_REQUIRED_VARS=\(([^)]*)\)$", smoke, re.M)
+    assert swept, "HOST_REQUIRED_VARS missing from deploy/ci_smoke.sh"
+    assert set(swept.group(1).split()) == required
+    assert {"CME_DATABASE_URL", "CME_RUNTIME_ROLE", "CME_PROVENANCE_KEY", "CME_DELETION_RECEIPT_KEY"} <= required
+
+
 def test_the_deploy_readme_no_longer_says_the_image_is_not_executed_in_ci() -> None:
     readme = README.read_text(encoding="utf-8")
     assert "What is still not executed is systemd or Docker itself" not in readme

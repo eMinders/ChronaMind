@@ -45,6 +45,7 @@ PRINCIPAL="deploysmoke"
 SMOKE_API_KEY="smoke-not-a-credential-${SUFFIX}"  # pragma: allowlist secret
 WORK="$(mktemp -d)"
 COMPOSE=(docker compose -p "$PROJECT" -f deploy/compose.worker.yaml -f "$WORK/compose.smoke.yaml" --env-file "$WORK/worker.env")
+HOST_REQUIRED_VARS=(CME_DATABASE_URL CME_RUNTIME_ROLE CME_PROVENANCE_KEY CME_DELETION_RECEIPT_KEY)
 REQUIRED_VARS=(CME_DATABASE_URL CME_RUNTIME_ROLE CME_WORKER_USERS CME_LLM_BASE_URL CME_LLM_API_KEY CME_EXTRACTOR_MODEL)
 
 step() { printf '\n== %s\n' "$*"; }
@@ -238,6 +239,63 @@ for name in "${REQUIRED_VARS[@]}"; do
   fi
   ok "without $name: exit 2, stderr '$expected', no configured value echoed"
 done
+
+# ---------------------------------------------------------------------------------------------------------------------
+step "5b/6 host env contract (V2-D141): fail-fast on missing required vars, dev mode, and CME_PROFILE"
+HOST_PROV_KEY="smoke-provenance-key-32-bytes-${SUFFIX}"  # pragma: allowlist secret
+HOST_DEL_KEY="smoke-deletion-key-32-bytes---${SUFFIX}"  # pragma: allowlist secret
+HOST_TOKENS_JSON="{\"smoke-token-1234567890\":{\"principal\":\"${PRINCIPAL}\",\"tier\":\"B\"}}"
+HOST_BASE_ENV=(
+  "CME_DATABASE_URL=${CME_TEST_DATABASE_URL}"
+  "CME_RUNTIME_ROLE=${ROLE}"
+  "CME_SCHEMA=${SCHEMA}"
+  "CME_HOST_TOKENS=${HOST_TOKENS_JSON}"
+  "CME_PROVENANCE_KEY=${HOST_PROV_KEY}"
+  "CME_DELETION_RECEIPT_KEY=${HOST_DEL_KEY}"
+  "CME_PROFILE=conversational"
+  "CME_HOST_RATE_LIMIT_RPS=10.0"
+)
+
+# Positive control: baseline host settings and JSON token credentials parse cleanly without shell evaluation.
+env -i PATH="$PATH" "${HOST_BASE_ENV[@]}" uv run --no-sync python -c \
+  'import os; from custom_memory_engine.host import HostCredentials, settings_from_environment; settings_from_environment(); HostCredentials.from_environment(os.environ.get("CME_HOST_TOKENS"))' \
+  || fail "baseline host env contract failed validation"
+ok "baseline host env contract parses settings, profile, and JSON credentials cleanly"
+
+for name in "${HOST_REQUIRED_VARS[@]}"; do
+  filtered_env=()
+  for entry in "${HOST_BASE_ENV[@]}"; do
+    [[ "$entry" == "${name}="* ]] || filtered_env+=("$entry")
+  done
+  set +e
+  output="$(env -i PATH="$PATH" "${filtered_env[@]}" uv run --no-sync python scripts/run_host.py 2>&1)"
+  code=$?
+  set -e
+  expected="$(tr '[:upper:]' '[:lower:]' <<<"$name")_required"
+  [ "$code" = 2 ] || fail "host without $name exited $code: $output"
+  grep -qx "$expected" <<<"$output" || fail "host without $name did not name it: $output"
+  if grep -qF -e "$HOST_PROV_KEY" -e "$HOST_DEL_KEY" -e "$CME_TEST_DATABASE_URL" <<<"$output"; then
+    fail "host without $name echoed a configured value"
+  fi
+  ok "host without $name: exit 2, stderr '$expected', no configured value echoed"
+done
+
+# Bad CME_PROFILE must also fail fast with exit 2 and static code.
+bad_profile_env=()
+for entry in "${HOST_BASE_ENV[@]}"; do
+  if [[ "$entry" == "CME_PROFILE="* ]]; then
+    bad_profile_env+=("CME_PROFILE=does_not_exist_profile")
+  else
+    bad_profile_env+=("$entry")
+  fi
+done
+set +e
+output="$(env -i PATH="$PATH" "${bad_profile_env[@]}" uv run --no-sync python scripts/run_host.py 2>&1)"
+code=$?
+set -e
+[ "$code" = 2 ] || fail "host with bad CME_PROFILE exited $code: $output"
+grep -qx "cme_profile_invalid" <<<"$output" || fail "host with bad CME_PROFILE returned unexpected stderr: $output"
+ok "host with bad CME_PROFILE: exit 2, stderr 'cme_profile_invalid'"
 
 # ---------------------------------------------------------------------------------------------------------------------
 step "6/6 docker compose -f deploy/compose.worker.yaml up -d, until healthy"

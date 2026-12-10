@@ -18,7 +18,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import uuid4
@@ -33,7 +33,8 @@ from psycopg.rows import tuple_row
 
 from custom_memory_engine.api.entry import Credential
 from custom_memory_engine.grounding.sources import canonical_hash
-from custom_memory_engine.host import HostCredentials, HostService, HostSettings, create_app
+from custom_memory_engine.host import HostCredentials, HostService, HostSettings, create_app, settings_from_environment
+from custom_memory_engine.profile import DEFAULT_FACET_EXPIRY_DAYS, Profile, resolve_profile
 from custom_memory_engine.security import provision_runtime_role
 from tests.integration.test_migration_m1 import connect, database  # noqa: F401  (fixture)
 
@@ -131,6 +132,9 @@ async def make_inferred(
 async def live(
     database,  # noqa: F811
     *,
+    profile: Profile | None = None,
+    provenance_key: bytes | None = PROVENANCE,
+    deletion_key: bytes | None = DELETION,
     embedder: object = None,
     judge: object = None,
     pool_max: int = 8,
@@ -156,14 +160,15 @@ async def live(
             dsn=config.database_url.get_secret_value(),
             role=role,
             schema_name=schema,
+            profile=profile,
             pool_max=pool_max,
             max_inflight=max_inflight,
             per_principal_max_inflight=per_principal_max_inflight,
             rate_limit_rps=rate_limit_rps,
             rate_limit_burst=rate_limit_burst,
             inflight_acquire_timeout=inflight_acquire_timeout,
-            provenance_key=PROVENANCE,
-            deletion_key=DELETION,
+            provenance_key=provenance_key,
+            deletion_key=deletion_key,
             embedder=embedder,  # type: ignore[arg-type]
             judge=judge,  # type: ignore[arg-type]
         )
@@ -981,7 +986,9 @@ async def test_a_host_login_without_bypassrls_reports_the_queue_unmeasured_not_z
     try:
         dsn = make_conninfo(config.database_url.get_secret_value(), user=login, password=password)
         credentials = HostCredentials({TOKENS["alice-b"]: Credential("alice", "B")})
-        service = await HostService.open(HostSettings(dsn=dsn, role=runtime, schema_name=schema), credentials)
+        service = await HostService.open(
+            HostSettings(dsn=dsn, role=runtime, schema_name=schema, provenance_key=PROVENANCE), credentials
+        )
         try:
             assert await service.collect_queue_metrics() is None
             body = service.metrics.render(queue_counts=None)
@@ -991,7 +998,10 @@ async def test_a_host_login_without_bypassrls_reports_the_queue_unmeasured_not_z
         assert "cme_queue_dead_letters_total" not in body
         # the owner-level login (a superuser here) does measure it
         owner = await HostService.open(
-            HostSettings(dsn=config.database_url.get_secret_value(), role=runtime, schema_name=schema), credentials
+            HostSettings(
+                dsn=config.database_url.get_secret_value(), role=runtime, schema_name=schema, provenance_key=PROVENANCE
+            ),
+            credentials,
         )
         try:
             assert await owner.collect_queue_metrics() == {}
@@ -1002,3 +1012,507 @@ async def test_a_host_login_without_bypassrls_reports_the_queue_unmeasured_not_z
             await conn.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(login)))
             await conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(login)))
             await conn.commit()
+
+
+# ------------------------------------------------------------------ V2-D141: profile, provenance, selectors, expire
+
+
+CODING_PROFILE_PATH = Path(__file__).resolve().parents[2] / "src" / "custom_memory_engine" / "profiles" / "coding.json"
+
+
+async def test_cme_profile_enforces_source_filtering_retention_and_durable_promotion_over_http(
+    database,  # noqa: F811
+) -> None:
+    """``V2-D141`` / ``V2-D69`` / ``V2-D70``: ``CME_PROFILE`` binds source filtering, retention, and promotion."""
+    config, schema = database
+    role = "cme_rt_prof_" + uuid4().hex[:10]
+    coding_profile_path = CODING_PROFILE_PATH
+    async with connect(database) as conn:
+        await seed(conn)
+        await provision_runtime_role(conn, schema, role)
+        await conn.commit()
+
+    settings = settings_from_environment(
+        {
+            "CME_DATABASE_URL": config.database_url.get_secret_value(),
+            "CME_RUNTIME_ROLE": role,
+            "CME_SCHEMA": schema,
+            "CME_PROFILE": str(coding_profile_path),
+            "CME_PROVENANCE_KEY": "p" * 32,
+            "CME_DELETION_RECEIPT_KEY": "d" * 32,
+            "CME_HOST_RATE_LIMIT_RPS": "50.0",
+        }
+    )
+    assert settings.profile == resolve_profile(coding_profile_path)
+    credentials = HostCredentials(
+        {
+            TOKENS["alice-b"]: Credential("alice", "B"),
+            TOKENS["alice-c"]: Credential("alice", "C", admin=True),
+        }
+    )
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(HostService(settings, credentials)), host="127.0.0.1", port=0, log_level="warning")
+    )
+    task = asyncio.create_task(server.serve())
+    try:
+        for _ in range(1000):
+            if server.started:
+                break
+            await asyncio.sleep(0.01)
+        assert server.started
+        port = server.servers[0].sockets[0].getsockname()[1]
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=20.0) as client:
+            alice_b = bearer(TOKENS["alice-b"])
+            alice_c = bearer(TOKENS["alice-c"])
+            # `coding` profile excludes `external` sources -> rejected with static code (`V2-D69`).
+            rejected = await call(
+                client,
+                alice_b,
+                "ingest_episode",
+                scope="/u/alice/",
+                content="external note",
+                source={
+                    "type": "external",
+                    "ref": "ext://1",
+                    "span": "external note",
+                    "content_hash": canonical_hash("external note"),
+                },
+                event_time=T0.isoformat(),
+                idempotency_key="prof-ext-1",
+            )
+            assert rejected.status_code == 400, rejected.text
+            assert rejected.json()["error"] == {
+                "code": "validation_error",
+                "detail": "source_type_not_enabled_by_profile",
+            }
+
+            # `tool` source is enabled by `coding` and defaults to `session` retention.
+            accepted = await call(
+                client,
+                alice_b,
+                "ingest_episode",
+                scope="/u/alice/",
+                content="pytest passed cleanly",
+                source={
+                    "type": "tool",
+                    "ref": "tool://pytest/1",
+                    "span": "pytest passed cleanly",
+                    "content_hash": canonical_hash("pytest passed cleanly"),
+                },
+                event_time=T0.isoformat(),
+                idempotency_key="prof-tool-1",
+            )
+            assert accepted.status_code == 200, accepted.text
+            source_id = accepted.json()["result"]["id"]
+
+            async with connect(database, user="alice") as conn:
+                cur = await conn.execute("SELECT retention FROM memory_version WHERE id = %s", (source_id,))
+                assert await cur.fetchone() == ("session",)
+
+            # Registering a method and inferring a durable abstraction promotes the `session` source (`V2-D70`).
+            registered = await call(
+                client,
+                alice_c,
+                "register_method",
+                name="prof_test_method",
+                version="1",
+                params_schema_hash="a" * 64,
+                description="test promotion",
+                idempotency_key="prof-m-1",
+            )
+            assert registered.status_code == 200, registered.text
+            method_id = registered.json()["result"]
+
+            inferred = await call(
+                client,
+                alice_b,
+                "infer",
+                scope="/u/alice/",
+                method={"id": method_id, "version": "1", "params_hash": "a" * 64},
+                sources=[source_id],
+                statement="alice runs pytest before merging",
+                idempotency_key="prof-inf-1",
+            )
+            assert inferred.status_code == 200, inferred.text
+            assert inferred.json()["result"]["effect"] == "inferred"
+
+            async with connect(database, user="alice") as conn:
+                cur = await conn.execute("SELECT retention FROM memory_version WHERE id = %s", (source_id,))
+                assert await cur.fetchone() == ("durable",)
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(task, timeout=20)
+        async with connect(database) as cleanup:
+            await cleanup.execute("RESET ROLE")
+            await cleanup.commit()
+            await cleanup.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+            await cleanup.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+            await cleanup.commit()
+
+
+async def test_opaque_provenance_handles_persist_across_host_restarts(database) -> None:  # noqa: F811
+    """``V2-D141`` / ``T-10`` / ``V2-D37``: same ``CME_PROVENANCE_KEY`` keeps opaque handles stable across restarts."""
+    config, schema = database
+    role = "cme_rt_prov_" + uuid4().hex[:10]
+    async with connect(database) as conn:
+        await seed(conn)
+        await provision_runtime_role(conn, schema, role)
+        # Alice owns a source in `/u/alice/secret/` and a derived claim in `/u/alice/shared/`.
+        # When Alice queries provenance with `read_scopes=["/u/alice/shared/"]`, RLS admits the source row
+        # (Alice owns her namespace) while the narrower read set hides `/u/alice/secret/`, so the source
+        # renders as a keyed opaque handle (`V2-D37`, `T-10`).
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.user_id', 'alice', false)")
+            await conn.execute(
+                "INSERT INTO memory_version (id, memory_key, user_id, status, lifecycle, kind, subject_key, "
+                "predicate_key, single_valued, content, event_range, recorded_range, layer, scope_path, visibility, "
+                "created_by, created_tier, retention) VALUES ('src-priv', 'src-priv', 'alice', 'active', 'asserted', "
+                "'claim', 'user', 'statement', false, 'private secret source', tstzrange(%s, NULL), "
+                "tstzrange(clock_now(), NULL), 'semantic', '/u/alice/secret/', 'private', 'alice', 'B', 'durable')",
+                (T0,),
+            )
+            await conn.execute(
+                "INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role) "
+                "VALUES ('src-priv', 't-alice', 'alice', 'x', 'support')"
+            )
+            await conn.execute(
+                "INSERT INTO memory_version (id, memory_key, user_id, status, lifecycle, kind, subject_key, "
+                "predicate_key, single_valued, content, event_range, recorded_range, layer, scope_path, visibility, "
+                "created_by, created_tier, retention, method_id) VALUES ('derived-shared', 'derived-shared', 'alice', "
+                "'active', 'inferred', 'claim', 'user', 'statement', false, 'shared summary', tstzrange(%s, NULL), "
+                "tstzrange(clock_now(), NULL), 'semantic', '/u/alice/shared/', 'shared', 'alice', 'B', 'durable', "
+                "'m-v1-consolidation')",
+                (T0,),
+            )
+            await conn.execute(
+                "INSERT INTO memory_derivation VALUES ('derived-shared', 'src-priv', 'alice', 'consolidation')"
+            )
+        await conn.commit()
+
+    async def fetch_handle(prov_key: str) -> str:
+        settings = settings_from_environment(
+            {
+                "CME_DATABASE_URL": config.database_url.get_secret_value(),
+                "CME_RUNTIME_ROLE": role,
+                "CME_SCHEMA": schema,
+                "CME_PROVENANCE_KEY": prov_key,
+                "CME_DELETION_RECEIPT_KEY": "d" * 32,
+                "CME_HOST_RATE_LIMIT_RPS": "50.0",
+            }
+        )
+        credentials = HostCredentials({TOKENS["alice-b"]: Credential("alice", "B")})
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(HostService(settings, credentials)), host="127.0.0.1", port=0, log_level="warning"
+            )
+        )
+        task = asyncio.create_task(server.serve())
+        try:
+            for _ in range(1000):
+                if server.started:
+                    break
+                await asyncio.sleep(0.01)
+            assert server.started
+            port = server.servers[0].sockets[0].getsockname()[1]
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=20.0) as client:
+                resp = await call(
+                    client,
+                    bearer(TOKENS["alice-b"]),
+                    "provenance",
+                    artifact_id="derived-shared",
+                    depth=1,
+                    read_scopes=["/u/alice/shared/"],
+                )
+                assert resp.status_code == 200, resp.text
+                edges = resp.json()["result"]["edges"]
+                assert len(edges) == 1
+                ref = edges[0]["reference"]
+                assert ref["readable"] is False
+                assert "src-priv" not in resp.text and "/u/alice/secret/" not in resp.text
+                handle = str(ref["opaque_ref"])
+                assert handle.startswith("opq_")
+                return handle
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(task, timeout=20)
+
+    try:
+        first = await fetch_handle("p" * 32)
+        second = await fetch_handle("p" * 32)
+        rotated = await fetch_handle("q" * 32)
+        assert first == second, "same CME_PROVENANCE_KEY must produce identical opaque handles across restarts"
+        assert first != rotated, "control: a different key must yield a distinct opaque handle"
+    finally:
+        async with connect(database) as cleanup:
+            await cleanup.execute("RESET ROLE")
+            await cleanup.commit()
+            await cleanup.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+            await cleanup.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+            await cleanup.commit()
+
+
+async def test_selector_limit_is_16_and_overflow_returns_resource_limit_over_http(database) -> None:  # noqa: F811
+    """``V2-D141`` / ``T-16``: both ``read_scopes`` and ``export.selectors`` allow 16 and return HTTP 429 on 17."""
+    async with live(database) as host:
+        await assert_claim(host.client, host.alice_b, "Alice works in Prague", "c-sel-16")
+        sixteen = ["/u/alice/", *(f"/u/alice/s{i}/" for i in range(15))]
+        seventeen = [*sixteen, "/u/alice/s15/"]
+
+        ok_read = await call(
+            host.client,
+            host.alice_b,
+            "query",
+            request={"text": "Prague"},
+            read_scopes=sixteen,
+        )
+        assert ok_read.status_code == 200, ok_read.text
+        assert {item["content"] for item in ok_read.json()["result"]["facts"]} == {"Alice works in Prague"}
+
+        over_read = await call(
+            host.client,
+            host.alice_b,
+            "query",
+            request={"text": "Prague"},
+            read_scopes=seventeen,
+        )
+        assert over_read.status_code == 429, over_read.text
+        assert over_read.json()["error"] == {"code": "resource_limit", "detail": "read_prefix_limit_exceeded"}
+
+        ok_export = await call(host.client, host.alice_c, "export", selectors=sixteen)
+        assert ok_export.status_code == 200, ok_export.text
+        assert ok_export.json()["result"]["artifact_count"] >= 1
+
+        over_export = await call(host.client, host.alice_c, "export", selectors=seventeen)
+        assert over_export.status_code == 429, over_export.text
+        assert over_export.json()["error"] == {"code": "resource_limit", "detail": "read_prefix_limit_exceeded"}
+
+
+async def test_structured_exact_and_with_visibility_selectors_work_over_http(database) -> None:  # noqa: F811
+    """``V2-D141`` / ``API_V2.md`` §6: structured ``exact`` and ``with_visibility`` selectors narrow HTTP reads."""
+    async with live(database) as host:
+        root_claim = await call(
+            host.client,
+            host.alice_b,
+            "assert",
+            scope="/u/alice/",
+            kind="claim",
+            content="root private note",
+            evidence=[
+                {
+                    "type": "external",
+                    "ref": "app://s/1",
+                    "span": "root private note",
+                    "content_hash": canonical_hash("root private note"),
+                    "role": "user",
+                }
+            ],
+            event_range=None,
+            visibility="private",
+            idempotency_key="sel-root-priv",
+        )
+        assert root_claim.status_code == 200, root_claim.text
+
+        sub_scope = await call(
+            host.client,
+            host.alice_c,
+            "create_scope",
+            parent="/u/alice/",
+            segment="proj",
+            kind="project",
+            idempotency_key="sel-scope-proj",
+        )
+        assert sub_scope.status_code == 200, sub_scope.text
+
+        sub_shared = await call(
+            host.client,
+            host.alice_b,
+            "assert",
+            scope="/u/alice/proj/",
+            kind="claim",
+            content="project shared note",
+            evidence=[
+                {
+                    "type": "external",
+                    "ref": "app://s/2",
+                    "span": "project shared note",
+                    "content_hash": canonical_hash("project shared note"),
+                    "role": "user",
+                }
+            ],
+            event_range=None,
+            visibility="shared",
+            idempotency_key="sel-sub-shared",
+        )
+        assert sub_shared.status_code == 200, sub_shared.text
+
+        # `exact` on `/u/alice/` sees only root rows and excludes descendant `/u/alice/proj/`.
+        exact_res = await call(
+            host.client,
+            host.alice_b,
+            "query",
+            request={"text": "note"},
+            read_scopes=[{"kind": "exact", "path": "/u/alice/"}],
+        )
+        assert exact_res.status_code == 200, exact_res.text
+        assert [item["content"] for item in exact_res.json()["result"]["facts"]] == ["root private note"]
+
+        # `with_visibility` for `shared` over `/u/alice/` excludes `private` root rows and returns only `shared`.
+        vis_res = await call(
+            host.client,
+            host.alice_b,
+            "query",
+            request={"text": "note"},
+            read_scopes=[{"kind": "with_visibility", "path": "/u/alice/", "visibilities": ["shared"]}],
+        )
+        assert vis_res.status_code == 200, vis_res.text
+        assert [item["content"] for item in vis_res.json()["result"]["facts"]] == ["project shared note"]
+
+        # Control: `export` also accepts structured selectors and exports only the matched subset.
+        exact_export = await call(
+            host.client,
+            host.alice_c,
+            "export",
+            selectors=[{"exact": "/u/alice/"}],
+        )
+        assert exact_export.status_code == 200, exact_export.text
+        assert exact_export.json()["result"]["artifact_count"] == 1
+
+        vis_export = await call(
+            host.client,
+            host.alice_c,
+            "export",
+            selectors=[{"with_visibility": {"path": "/u/alice/", "visibilities": ["shared"]}}],
+        )
+        assert vis_export.status_code == 200, vis_export.text
+        assert vis_export.json()["result"]["artifact_count"] == 1
+
+        # Security regression: a private child artifact at `/u/alice/proj/` must NOT be included when the caller's
+        # `read_scopes` only names parent `/u/alice/` (even via an `exact` export selector on `/u/alice/proj/`),
+        # and MUST be included when `/u/alice/proj/` is explicitly in `read_scopes`.
+        sub_private = await call(
+            host.client,
+            host.alice_b,
+            "assert",
+            scope="/u/alice/proj/",
+            kind="claim",
+            content="project private secret",
+            evidence=[
+                {
+                    "type": "external",
+                    "ref": "app://s/3",
+                    "span": "project private secret",
+                    "content_hash": canonical_hash("project private secret"),
+                    "role": "user",
+                }
+            ],
+            event_range=None,
+            visibility="private",
+            idempotency_key="sel-sub-private",
+        )
+        assert sub_private.status_code == 200, sub_private.text
+
+        parent_only_export = await call(
+            host.client,
+            host.alice_c,
+            "export",
+            selectors=[{"kind": "with_visibility", "path": "/u/alice/proj/", "visibilities": ["private"]}],
+            read_scopes=["/u/alice/"],
+        )
+        assert parent_only_export.status_code == 200, parent_only_export.text
+        assert parent_only_export.json()["result"]["artifact_count"] == 0
+
+        explicit_child_export = await call(
+            host.client,
+            host.alice_c,
+            "export",
+            selectors=[{"kind": "with_visibility", "path": "/u/alice/proj/", "visibilities": ["private"]}],
+            read_scopes=["/u/alice/proj/"],
+        )
+        assert explicit_child_export.status_code == 200, explicit_child_export.text
+        assert explicit_child_export.json()["result"]["artifact_count"] == 1
+
+        # Regression: unhashable JSON inside `visibilities` (`[[1]]`, `[{}]`) returns 400 validation_error, not 500.
+        for bad_vis in ([[1]], [{}]):
+            bad_read = await call(
+                host.client,
+                host.alice_b,
+                "query",
+                request={"text": "note"},
+                read_scopes=[{"kind": "with_visibility", "path": "/u/alice/", "visibilities": bad_vis}],
+            )
+            assert bad_read.status_code == 400, bad_read.text
+            assert bad_read.json()["error"]["code"] == "validation_error"
+
+            bad_export = await call(
+                host.client,
+                host.alice_c,
+                "export",
+                selectors=[{"kind": "with_visibility", "path": "/u/alice/", "visibilities": bad_vis}],
+            )
+            assert bad_export.status_code == 400, bad_export.text
+            assert bad_export.json()["error"]["code"] == "validation_error"
+
+
+async def test_expire_over_http_applies_default_facet_expiry_days_without_manual_overrides(database) -> None:  # noqa: F811
+    """``V2-D14`` / ``V2-D141``: ``expire`` over HTTP enforces all six ``DEFAULT_FACET_EXPIRY_DAYS`` windows."""
+    async with live(database) as host:
+        now = datetime.now(UTC)
+        async with connect(database) as conn:
+            async with conn.transaction():
+                await conn.execute("SELECT set_config('app.user_id', 'alice', false)")
+                # Seed one overdue abstraction and one fresh abstraction for every canonical facet.
+                for facet, days in DEFAULT_FACET_EXPIRY_DAYS.items():
+                    for suffix, age_days in (("overdue", days + 5), ("fresh", max(1, days - 5))):
+                        vid = f"abs-{facet}-{suffix}"
+                        believed_from = now - timedelta(days=age_days)
+                        await conn.execute(
+                            "INSERT INTO memory_version (id, memory_key, user_id, status, lifecycle, kind, "
+                            "subject_key, predicate_key, single_valued, content, event_range, recorded_range, "
+                            "layer, scope_path, visibility, created_by, created_tier, um_facet) "
+                            "VALUES (%s, %s, 'alice', 'active', 'inferred', 'abstraction', 'self', 'statement', "
+                            "false, %s, tstzrange(%s, NULL), tstzrange(clock_now(), NULL), 'persona', '/u/alice/', "
+                            "'private', 'alice', 'B', %s)",
+                            (vid, vid, f"alice {facet} {suffix}", believed_from, facet),
+                        )
+                        await conn.execute(
+                            "INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role) "
+                            "VALUES (%s, 't-alice', 'alice', 'x', 'support')",
+                            (vid,),
+                        )
+                        await conn.execute(
+                            "INSERT INTO memory_version (id, memory_key, user_id, status, lifecycle, kind, "
+                            "subject_key, predicate_key, single_valued, content, event_range, recorded_range, "
+                            "layer, scope_path, visibility, created_by, created_tier, retention) "
+                            "VALUES (%s, %s, 'alice', 'active', 'asserted', 'claim', 'self', 'statement', false, "
+                            "'support', tstzrange(%s, NULL), tstzrange(clock_now(), NULL), 'semantic', '/u/alice/', "
+                            "'private', 'alice', 'B', 'durable')",
+                            (f"src-{vid}", f"src-{vid}", believed_from),
+                        )
+                        await conn.execute(
+                            "INSERT INTO memory_evidence (version_id, turn_id, user_id, evidence_span, evidence_role) "
+                            "VALUES (%s, 't-alice', 'alice', 'x', 'support')",
+                            (f"src-{vid}",),
+                        )
+                        await conn.execute(
+                            "INSERT INTO memory_derivation VALUES (%s, %s, 'alice', 'consolidation')",
+                            (vid, f"src-{vid}"),
+                        )
+                        await conn.execute(
+                            "UPDATE memory_version SET method_id = 'm-v1-persona' WHERE id = %s", (vid,)
+                        )
+            await conn.commit()
+
+        resp = await call(host.client, host.alice_c, "expire", scope="/u/alice/")
+        assert resp.status_code == 200, resp.text
+        receipt = resp.json()["result"]
+        assert receipt["considered"] == len(DEFAULT_FACET_EXPIRY_DAYS) * 2
+        assert receipt["expired"] == len(DEFAULT_FACET_EXPIRY_DAYS)
+
+        async with connect(database, user="alice") as conn:
+            cur = await conn.execute(
+                "SELECT version_id, expires_at IS NOT NULL FROM abstraction_stats ORDER BY version_id"
+            )
+            statuses = dict(await cur.fetchall())
+        for facet in DEFAULT_FACET_EXPIRY_DAYS:
+            assert statuses[f"abs-{facet}-overdue"] is True, facet
+            assert statuses[f"abs-{facet}-fresh"] is False, facet

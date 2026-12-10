@@ -12,11 +12,11 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from math import isfinite
-from pathlib import Path
 
 import structlog
 from psycopg import AsyncConnection, pq, sql
 from psycopg.rows import tuple_row
+from pydantic import ValidationError
 
 from custom_memory_engine.api.entry import CallerContext, Credential
 from custom_memory_engine.api.runtime import Runtime
@@ -29,9 +29,10 @@ from custom_memory_engine.profile import (
     DEFAULT_FACET_EXPIRY_DAYS,
     ExpiryPolicy,
     Profile,
+    ProfileError,
     RenderConventions,
     RetentionPolicy,
-    load_profile,
+    resolve_profile,
 )
 from custom_memory_engine.scope.access import Selector, resolve_read_set
 from custom_memory_engine.scope.paths import user_scope
@@ -177,8 +178,14 @@ def settings_from_environment(environment: Mapping[str, str]) -> MaintenanceSett
     else:
         indexes = DEFAULT_INDEXES
 
-    profile_path = environment.get("CME_MAINTENANCE_PROFILE", "").strip()
-    profile = load_profile(Path(profile_path)) if profile_path else None
+    profile_spec = environment.get("CME_MAINTENANCE_PROFILE", "").strip() or environment.get("CME_PROFILE", "").strip()
+    if profile_spec:
+        try:
+            profile = resolve_profile(profile_spec)
+        except (ProfileError, ValidationError):
+            raise ValueError("cme_maintenance_profile_invalid") from None
+    else:
+        profile = None
 
     return MaintenanceSettings(
         role=required("CME_RUNTIME_ROLE"),

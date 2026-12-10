@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
+import structlog
 
 from custom_memory_engine.api.entry import EntryError
+from custom_memory_engine.engine.export import MAX_EXPORT_SELECTORS, ExportError, parse_selector, parse_selectors
 from custom_memory_engine.host.limits import ConcurrencyLimiter, RateLimiter, ResourceLimitError
-from custom_memory_engine.host.service import HostSettings, settings_from_environment
+from custom_memory_engine.host.service import (
+    MAX_READ_SELECTORS,
+    HostService,
+    HostSettings,
+    settings_from_environment,
+)
+from custom_memory_engine.profile import conversational
+from custom_memory_engine.scope.access import Selector
 
 BASE_ENV = {
     "CME_DATABASE_URL": "postgresql://u:p@127.0.0.1:5432/db",
     "CME_RUNTIME_ROLE": "cme_rt",
-    # process-wide and required: a random per-process key would make every deletion digest unverifiable after a
-    # restart, which is exactly what the erasure journal's replay depends on (V2-D122)
+    # process-wide and required in non-dev mode (V2-D141, T-10, V2-D122)
+    "CME_PROVENANCE_KEY": "p" * 32,
     "CME_DELETION_RECEIPT_KEY": "k" * 32,
 }
 
@@ -213,33 +223,57 @@ def test_concurrency_limiter_rejects_invalid_configuration(kwargs: dict[str, obj
 
 
 def test_host_settings_enforces_pool_headroom_and_default_principal_isolation() -> None:
-    default_settings = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt")
+    default_settings = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", provenance_key=b"p" * 32)
     assert default_settings.pool_max == 8
     assert default_settings.max_inflight == 6
     # Default per-principal bound leaves at least 1 slot for a second caller when max_inflight >= 2.
     assert default_settings.per_principal_max_inflight == 5
 
-    small = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=3, max_inflight=2)
+    small = HostSettings(
+        dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=3, max_inflight=2, provenance_key=b"p" * 32
+    )
     assert small.per_principal_max_inflight == 1
 
-    single = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=2, max_inflight=1)
+    single = HostSettings(
+        dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=2, max_inflight=1, provenance_key=b"p" * 32
+    )
     assert single.per_principal_max_inflight == 1
 
     # Explicit <= max_inflight is accepted; > max_inflight is rejected; pool_max < max_inflight + 1 is rejected.
     explicit = HostSettings(
-        dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=5, max_inflight=4, per_principal_max_inflight=4
+        dsn=BASE_ENV["CME_DATABASE_URL"],
+        role="cme_rt",
+        pool_max=5,
+        max_inflight=4,
+        per_principal_max_inflight=4,
+        provenance_key=b"p" * 32,
     )
     assert explicit.per_principal_max_inflight == 4
 
     with pytest.raises(EntryError) as pool_err:
-        HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=4, max_inflight=4)
+        HostSettings(
+            dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=4, max_inflight=4, provenance_key=b"p" * 32
+        )
     assert (pool_err.value.code, pool_err.value.detail) == ("validation_error", "pool_max_must_exceed_max_inflight")
 
     with pytest.raises(EntryError) as cap_err:
         HostSettings(
-            dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=6, max_inflight=4, per_principal_max_inflight=5
+            dsn=BASE_ENV["CME_DATABASE_URL"],
+            role="cme_rt",
+            pool_max=6,
+            max_inflight=4,
+            per_principal_max_inflight=5,
+            provenance_key=b"p" * 32,
         )
     assert (cap_err.value.code, cap_err.value.detail) == ("validation_error", "per_principal_max_inflight_invalid")
+
+    # Direct HostSettings construction also enforces the non-dev provenance key requirement.
+    with pytest.raises(EntryError) as missing_key:
+        HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt")
+    assert (missing_key.value.code, missing_key.value.detail) == ("validation_error", "cme_provenance_key_required")
+
+    dev_direct = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", dev_mode=True)
+    assert dev_direct.dev_mode is True and dev_direct.provenance_key is None
 
 
 def test_settings_from_environment_parses_limits_and_never_leaks_secrets() -> None:
@@ -272,7 +306,11 @@ def test_settings_from_environment_parses_limits_and_never_leaks_secrets() -> No
 
 def test_the_host_refuses_to_start_without_a_process_wide_deletion_key() -> None:
     """The key cannot default: a random one per process makes every journalled digest unmatchable (V2-D122)."""
-    env = {"CME_DATABASE_URL": BASE_ENV["CME_DATABASE_URL"], "CME_RUNTIME_ROLE": "cme_rt"}
+    env = {
+        "CME_DATABASE_URL": BASE_ENV["CME_DATABASE_URL"],
+        "CME_RUNTIME_ROLE": "cme_rt",
+        "CME_PROVENANCE_KEY": "p" * 32,
+    }
     with pytest.raises(EntryError) as absent:
         settings_from_environment(env)
     assert (absent.value.code, absent.value.detail) == ("validation_error", "cme_deletion_receipt_key_required")
@@ -284,3 +322,146 @@ def test_the_host_refuses_to_start_without_a_process_wide_deletion_key() -> None
     parsed = settings_from_environment({**env, "CME_DELETION_RECEIPT_KEY": "k" * 32})
     assert parsed.deletion_key == b"k" * 32
     assert "k" * 32 not in repr(parsed)
+
+
+def test_the_host_requires_provenance_key_in_non_dev_mode_and_allows_dev_opt_in() -> None:
+    """V2-D141 / T-10: non-dev host fails fast without CME_PROVENANCE_KEY; dev mode opts in explicitly."""
+    env = {
+        "CME_DATABASE_URL": BASE_ENV["CME_DATABASE_URL"],
+        "CME_RUNTIME_ROLE": "cme_rt",
+        "CME_DELETION_RECEIPT_KEY": "k" * 32,
+    }
+    with pytest.raises(EntryError) as absent:
+        settings_from_environment(env)
+    assert (absent.value.code, absent.value.detail) == ("validation_error", "cme_provenance_key_required")
+
+    with pytest.raises(EntryError) as short:
+        settings_from_environment({**env, "CME_PROVENANCE_KEY": "too-short"})
+    assert (short.value.code, short.value.detail) == ("validation_error", "cme_provenance_key_too_short")
+
+    # Even in dev mode, a short explicit key is still refused rather than silently downgraded.
+    with pytest.raises(EntryError) as short_dev:
+        settings_from_environment({**env, "CME_HOST_DEV_MODE": "1", "CME_PROVENANCE_KEY": "too-short"})
+    assert (short_dev.value.code, short_dev.value.detail) == ("validation_error", "cme_provenance_key_too_short")
+
+    dev_parsed = settings_from_environment({**env, "CME_HOST_DEV_MODE": "1"})
+    assert dev_parsed.dev_mode is True
+    assert dev_parsed.provenance_key is None
+
+    with pytest.raises(EntryError) as bad_dev:
+        settings_from_environment({**env, "CME_HOST_DEV_MODE": "maybe"})
+    assert (bad_dev.value.code, bad_dev.value.detail) == ("validation_error", "cme_host_dev_mode_invalid")
+
+    prod_parsed = settings_from_environment({**env, "CME_PROVENANCE_KEY": "p" * 32})
+    assert prod_parsed.dev_mode is False
+    assert prod_parsed.provenance_key == b"p" * 32
+    assert "p" * 32 not in repr(prod_parsed)
+
+
+def test_settings_from_environment_loads_profile_by_name_or_path_and_rejects_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V2-D141: CME_PROFILE loads either a packaged profile name or a JSON/TOML file path."""
+    # Even if an unrelated entry named "conversational" exists in CWD, packaged name resolution must not be shadowed.
+    (tmp_path / "conversational").mkdir()
+    monkeypatch.chdir(tmp_path)
+    by_name = settings_from_environment({**BASE_ENV, "CME_PROFILE": "conversational"})
+    assert by_name.profile == conversational()
+
+    # Scheduled maintenance also inherits CME_PROFILE when CME_MAINTENANCE_PROFILE is unset.
+    from custom_memory_engine.worker.maintenance import settings_from_environment as maintenance_from_env
+
+    maint = maintenance_from_env(
+        {"CME_RUNTIME_ROLE": "cme_rt", "CME_WORKER_USERS": "alice", "CME_PROFILE": "conversational"}
+    )
+    assert maint.profile == conversational()
+
+    profile_file = tmp_path / "custom.json"
+    profile_file.write_text(conversational().model_dump_json(), encoding="utf-8")
+    by_path = settings_from_environment({**BASE_ENV, "CME_PROFILE": str(profile_file)})
+    assert by_path.profile == conversational()
+
+    unset = settings_from_environment(BASE_ENV)
+    assert unset.profile is None
+
+    with pytest.raises(EntryError) as bad:
+        settings_from_environment({**BASE_ENV, "CME_PROFILE": "nonexistent_profile"})
+    assert (bad.value.code, bad.value.detail) == ("validation_error", "cme_profile_invalid")
+
+    malformed = tmp_path / "bad.json"
+    malformed.write_text("{invalid json", encoding="utf-8")
+    with pytest.raises(EntryError) as bad_file:
+        settings_from_environment({**BASE_ENV, "CME_PROFILE": str(malformed)})
+    assert (bad_file.value.code, bad_file.value.detail) == ("validation_error", "cme_profile_invalid")
+
+
+def test_settings_from_environment_warns_when_rate_limit_disabled_in_non_dev_mode() -> None:
+    """V2-D141: rate_limit_rps=0.0 logs a startup warning in non-dev mode, and stays quiet when > 0 or in dev."""
+    with structlog.testing.capture_logs() as prod_zero:
+        settings_from_environment(BASE_ENV)
+    assert any(rec.get("event") == "host_rate_limit_disabled" for rec in prod_zero)
+
+    with structlog.testing.capture_logs() as prod_enabled:
+        settings_from_environment({**BASE_ENV, "CME_HOST_RATE_LIMIT_RPS": "25.0"})
+    assert not any(rec.get("event") == "host_rate_limit_disabled" for rec in prod_enabled)
+
+    with structlog.testing.capture_logs() as dev_zero:
+        settings_from_environment({**BASE_ENV, "CME_HOST_DEV_MODE": "1"})
+    assert not any(rec.get("event") == "host_rate_limit_disabled" for rec in dev_zero)
+
+
+def test_host_and_export_selector_limits_and_structured_forms_match_api_v2() -> None:
+    """V2-D141 / T-16: MAX_READ_SELECTORS == MAX_EXPORT_SELECTORS == 16; overflow is resource_limit."""
+    assert MAX_READ_SELECTORS == 16
+    assert MAX_EXPORT_SELECTORS == 16
+
+    sixteen = [f"/u/alice/s{i}/" for i in range(16)]
+    seventeen = [*sixteen, "/u/alice/s16/"]
+
+    assert len(HostService._selectors({"read_scopes": sixteen}, "/u/alice/")) == 16
+    with pytest.raises(EntryError) as host_over:
+        HostService._selectors({"read_scopes": seventeen}, "/u/alice/")
+    assert (host_over.value.code, host_over.value.detail) == ("resource_limit", "read_prefix_limit_exceeded")
+
+    assert len(parse_selectors(sixteen)) == 16
+    with pytest.raises(ExportError) as export_over:
+        parse_selectors(seventeen)
+    assert export_over.value.code == "read_prefix_limit_exceeded"
+
+    # Structured selector forms: exact, subtree, with_visibility, and canonical dict.
+    assert parse_selector("/u/alice/") == Selector.subtree("/u/alice/")
+    assert parse_selector({"kind": "exact", "path": "/u/alice/"}) == Selector.exact("/u/alice/")
+    assert parse_selector({"exact": "/u/alice/"}) == Selector.exact("/u/alice/")
+    assert parse_selector({"kind": "subtree", "path": "/u/alice/"}) == Selector.subtree("/u/alice/")
+    assert parse_selector({"subtree": "/u/alice/"}) == Selector.subtree("/u/alice/")
+    assert parse_selector(
+        {"kind": "with_visibility", "path": "/u/alice/", "visibilities": ["project", "shared"]}
+    ) == Selector.with_visibility("/u/alice/", ("project", "shared"))
+    assert parse_selector(
+        {"with_visibility": {"path": "/u/alice/", "visibilities": ["shared"]}}
+    ) == Selector.with_visibility("/u/alice/", ("shared",))
+    assert parse_selector({"path": "/u/alice/", "mode": "exact", "visibilities": ["private"]}) == Selector.of(
+        "/u/alice/", ("private",), "exact"
+    )
+
+    # Malformed structured selectors (including unhashable nested lists/dicts) fail closed with validation_error.
+    for bad in (
+        {"kind": "exact"},
+        {"kind": "exact", "path": "/u/alice/", "extra": 1},
+        {"kind": "unknown", "path": "/u/alice/"},
+        {"kind": "with_visibility", "path": "/u/alice/", "visibilities": "shared"},
+        {"kind": "with_visibility", "path": "/u/alice/", "visibilities": ["secret"]},
+        {"kind": "with_visibility", "path": "/u/alice/", "visibilities": [[1]]},
+        {"kind": "with_visibility", "path": "/u/alice/", "visibilities": [{}]},
+        {"with_visibility": {"path": "/u/alice/", "visibilities": [[1]]}},
+        {"path": "/u/alice/", "visibilities": [{}]},
+        {"with_visibility": {"path": "/u/alice/"}},
+        {},
+        123,
+    ):
+        with pytest.raises(EntryError) as invalid:
+            HostService._selectors({"read_scopes": [bad]}, "/u/alice/")
+        assert (invalid.value.code, invalid.value.detail) == ("validation_error", "read_scopes_invalid"), bad
+        with pytest.raises(ExportError) as export_invalid:
+            parse_selectors([bad])
+        assert export_invalid.value.code in {"selectors_invalid", "selector_invalid_scope"}, bad

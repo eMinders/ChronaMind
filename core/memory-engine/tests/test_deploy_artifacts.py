@@ -42,11 +42,34 @@ def test_real_deploy_artifacts_verify_cleanly() -> None:
     assert {
         "CME_DATABASE_URL",
         "CME_RUNTIME_ROLE",
+        "CME_PROVENANCE_KEY",
+        "CME_DELETION_RECEIPT_KEY",
+        "CME_PROFILE",
+        "CME_HOST_DEV_MODE",
+        "CME_HOST_RATE_LIMIT_RPS",
+        "CME_HOST_RATE_LIMIT_BURST",
         "CME_WORKER_USERS",
         "CME_MAINTENANCE_INDEXES",
         "CME_HOST_MAX_INFLIGHT",
         "CME_MODEL_CACHE",
     } <= checked
+
+
+def test_host_env_contract_regressions_fail_loudly(tmp_path: Path) -> None:
+    """Dropping a host env var or defaulting CME_HOST_DEV_MODE=1 in .env.example must fail verification."""
+    _copy_deploy_tree(tmp_path)
+    env_example = tmp_path / ".env.example"
+    env_example.write_text(
+        env_example.read_text(encoding="utf-8")
+        .replace("CME_PROFILE=\n", "")
+        .replace("CME_HOST_DEV_MODE=0", "CME_HOST_DEV_MODE=1"),
+        encoding="utf-8",
+    )
+    code, payload = _run_verifier(tmp_path)
+    assert code == 1
+    errors: list[str] = payload["errors"]  # type: ignore[assignment]
+    assert "host_contract_var_missing_from_env_example:CME_PROFILE" in errors
+    assert "env_example_host_dev_mode_must_default_disabled" in errors
 
 
 def test_bogus_execstart_in_systemd_unit_fails_loudly(tmp_path: Path) -> None:

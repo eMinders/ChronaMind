@@ -10,9 +10,9 @@ Two consequences follow, and both are improvements on the declaration they repla
 * the contract's ``deletes`` flag was wrong for this operation and is corrected to ``false``. A declared deletion that
   never happens is worse than no declaration: it invites a reviewer to assume a guarantee, and ``TB1``'s protection is
   aimed at an operation that never destroys anything;
-* the *numbers* stay where ``V2-D14`` put them — in the profile (``abstraction_expiry.days_by_facet``). This module
-  supplies the arithmetic (``valid_from + days``) and refuses to invent a default, so a deployment without a policy
-  expires nothing and says so.
+* the *numbers* follow ``V2-D14`` via :func:`~custom_memory_engine.profile.facet_expiry_days`
+  (``DEFAULT_FACET_EXPIRY_DAYS`` merged with ``profile.abstraction_expiry.days_by_facet``). This module
+  supplies the pure arithmetic (``valid_from + days``).
 """
 
 from __future__ import annotations
