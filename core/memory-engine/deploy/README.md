@@ -85,7 +85,7 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_WORKER_IDLE_POLL` | worker | seconds between polls when idle (default `5`); also the cadence at which expired leases are returned |
 | `CME_MAINTENANCE_INTERVAL_SECONDS` | maintenance | loop interval in seconds when `run_maintenance.py` runs without `--once` (default `86400`) |
 | `CME_MAINTENANCE_INDEXES` | maintenance | comma-separated logical indexes to enqueue (`fts,vector,closure_hash`) |
-| `CME_MAINTENANCE_PROFILE` | maintenance | optional path to a JSON/TOML profile overriding the default `V2-D14` expiry windows |
+| `CME_MAINTENANCE_PROFILE` | maintenance | optional profile path (`.json`/`.toml`) or packaged profile name overriding `CME_PROFILE` / default `V2-D14` expiry windows (falls back to `CME_PROFILE` when unset) |
 | `CME_RERANKER_ASSET`, `CME_RERANKER_DIR`, `CME_RERANKER_FLOOR` | host | relevance judge (`V2-D104`): `bge-reranker-v2-m3`, or unset to return the fused page unjudged (default floor `-8.8`) |
 | `CME_EMBEDDING_PROVIDER` | host, worker | `onnx` (default) or `gemini`. Use the same provider, model and dimensions for reads and writes. Gemini sends document and query text to Google. |
 | `CME_GEMINI_API_KEY` | host, worker | Google API key required for `gemini`. Supply it through the deployment secret environment. |

@@ -31,7 +31,7 @@ from custom_memory_engine.engine.export import (
     export_snapshot,
     parse_selectors,
 )
-from custom_memory_engine.scope.access import ReadEntry, ReadSet, Selector
+from custom_memory_engine.scope.access import ReadEntry, ReadSet, Selector, SelectorMode
 
 
 class ExportHandlers:
@@ -78,13 +78,19 @@ class ExportHandlers:
             selector = item if isinstance(item, Selector) else Selector.subtree(item)
             path = selector.path.text
             for entry in read_set.entries:
-                if not (path == entry.path or (entry.mode == "subtree" and path.startswith(entry.path))):
-                    continue
-                visibilities = entry.visibilities & selector.visibilities
-                if not visibilities:
-                    continue
-                mode = "exact" if (entry.mode == "exact" or selector.mode == "exact") else "subtree"
-                entries.append(ReadEntry(path, visibilities, mode))
+                if path == entry.path:
+                    visibilities = entry.visibilities & selector.visibilities
+                    if not visibilities:
+                        continue
+                    mode: SelectorMode = "exact" if (entry.mode == "exact" or selector.mode == "exact") else "subtree"
+                    entries.append(ReadEntry(path, visibilities, mode))
+                elif entry.mode == "subtree" and path.startswith(entry.path):
+                    # A held subtree entry admits `private` only at its own anchor (`row_visible` / `_read_clauses`),
+                    # never at descendants; strip `private` before re-anchoring to a descendant path.
+                    visibilities = (entry.visibilities - {"private"}) & selector.visibilities
+                    if not visibilities:
+                        continue
+                    entries.append(ReadEntry(path, visibilities, selector.mode))
         # An empty result is a real answer: the caller can read nothing inside those paths. `read_predicate_named`
         # turns an empty read set into `false`, so the manifest is empty rather than a prefix of someone else's.
         return ReadSet(tuple(entries), ())

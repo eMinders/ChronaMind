@@ -261,7 +261,7 @@ def resolve_profile(spec: str | Path) -> Profile:
     if not text:
         raise ProfileError("profile_required")
     target = Path(text)
-    if target.suffix in {".json", ".toml"} or "/" in text or "\\" in text or target.exists():
+    if target.suffix in {".json", ".toml"} or "/" in text or "\\" in text:
         return load_profile(target)
     if not text.replace("-", "").replace("_", "").isalnum():
         raise ProfileError("profile_unreadable")

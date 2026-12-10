@@ -986,7 +986,9 @@ async def test_a_host_login_without_bypassrls_reports_the_queue_unmeasured_not_z
     try:
         dsn = make_conninfo(config.database_url.get_secret_value(), user=login, password=password)
         credentials = HostCredentials({TOKENS["alice-b"]: Credential("alice", "B")})
-        service = await HostService.open(HostSettings(dsn=dsn, role=runtime, schema_name=schema), credentials)
+        service = await HostService.open(
+            HostSettings(dsn=dsn, role=runtime, schema_name=schema, provenance_key=PROVENANCE), credentials
+        )
         try:
             assert await service.collect_queue_metrics() is None
             body = service.metrics.render(queue_counts=None)
@@ -996,7 +998,10 @@ async def test_a_host_login_without_bypassrls_reports_the_queue_unmeasured_not_z
         assert "cme_queue_dead_letters_total" not in body
         # the owner-level login (a superuser here) does measure it
         owner = await HostService.open(
-            HostSettings(dsn=config.database_url.get_secret_value(), role=runtime, schema_name=schema), credentials
+            HostSettings(
+                dsn=config.database_url.get_secret_value(), role=runtime, schema_name=schema, provenance_key=PROVENANCE
+            ),
+            credentials,
         )
         try:
             assert await owner.collect_queue_metrics() == {}
@@ -1380,6 +1385,72 @@ async def test_structured_exact_and_with_visibility_selectors_work_over_http(dat
         )
         assert vis_export.status_code == 200, vis_export.text
         assert vis_export.json()["result"]["artifact_count"] == 1
+
+        # Security regression: a private child artifact at `/u/alice/proj/` must NOT be included when the caller's
+        # `read_scopes` only names parent `/u/alice/` (even via an `exact` export selector on `/u/alice/proj/`),
+        # and MUST be included when `/u/alice/proj/` is explicitly in `read_scopes`.
+        sub_private = await call(
+            host.client,
+            host.alice_b,
+            "assert",
+            scope="/u/alice/proj/",
+            kind="claim",
+            content="project private secret",
+            evidence=[
+                {
+                    "type": "external",
+                    "ref": "app://s/3",
+                    "span": "project private secret",
+                    "content_hash": canonical_hash("project private secret"),
+                    "role": "user",
+                }
+            ],
+            event_range=None,
+            visibility="private",
+            idempotency_key="sel-sub-private",
+        )
+        assert sub_private.status_code == 200, sub_private.text
+
+        parent_only_export = await call(
+            host.client,
+            host.alice_c,
+            "export",
+            selectors=[{"kind": "with_visibility", "path": "/u/alice/proj/", "visibilities": ["private"]}],
+            read_scopes=["/u/alice/"],
+        )
+        assert parent_only_export.status_code == 200, parent_only_export.text
+        assert parent_only_export.json()["result"]["artifact_count"] == 0
+
+        explicit_child_export = await call(
+            host.client,
+            host.alice_c,
+            "export",
+            selectors=[{"kind": "with_visibility", "path": "/u/alice/proj/", "visibilities": ["private"]}],
+            read_scopes=["/u/alice/proj/"],
+        )
+        assert explicit_child_export.status_code == 200, explicit_child_export.text
+        assert explicit_child_export.json()["result"]["artifact_count"] == 1
+
+        # Regression: unhashable JSON inside `visibilities` (`[[1]]`, `[{}]`) returns 400 validation_error, not 500.
+        for bad_vis in ([[1]], [{}]):
+            bad_read = await call(
+                host.client,
+                host.alice_b,
+                "query",
+                request={"text": "note"},
+                read_scopes=[{"kind": "with_visibility", "path": "/u/alice/", "visibilities": bad_vis}],
+            )
+            assert bad_read.status_code == 400, bad_read.text
+            assert bad_read.json()["error"]["code"] == "validation_error"
+
+            bad_export = await call(
+                host.client,
+                host.alice_c,
+                "export",
+                selectors=[{"kind": "with_visibility", "path": "/u/alice/", "visibilities": bad_vis}],
+            )
+            assert bad_export.status_code == 400, bad_export.text
+            assert bad_export.json()["error"]["code"] == "validation_error"
 
 
 async def test_expire_over_http_applies_default_facet_expiry_days_without_manual_overrides(database) -> None:  # noqa: F811

@@ -74,9 +74,12 @@ class Selector:
         visibilities: Iterable[object] = VISIBILITIES,
         mode: object = "subtree",
     ) -> Selector:
-        wanted = frozenset(visibilities)
-        if not wanted:
+        items = tuple(visibilities)
+        if not items:
             raise ScopeError("selector_visibility_required")
+        if any(not isinstance(item, str) for item in items):
+            raise ScopeError("selector_visibility_invalid")
+        wanted = frozenset(items)
         unknown = wanted - set(VISIBILITIES)
         if unknown:
             raise ScopeError("selector_visibility_invalid")

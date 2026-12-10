@@ -223,33 +223,57 @@ def test_concurrency_limiter_rejects_invalid_configuration(kwargs: dict[str, obj
 
 
 def test_host_settings_enforces_pool_headroom_and_default_principal_isolation() -> None:
-    default_settings = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt")
+    default_settings = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", provenance_key=b"p" * 32)
     assert default_settings.pool_max == 8
     assert default_settings.max_inflight == 6
     # Default per-principal bound leaves at least 1 slot for a second caller when max_inflight >= 2.
     assert default_settings.per_principal_max_inflight == 5
 
-    small = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=3, max_inflight=2)
+    small = HostSettings(
+        dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=3, max_inflight=2, provenance_key=b"p" * 32
+    )
     assert small.per_principal_max_inflight == 1
 
-    single = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=2, max_inflight=1)
+    single = HostSettings(
+        dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=2, max_inflight=1, provenance_key=b"p" * 32
+    )
     assert single.per_principal_max_inflight == 1
 
     # Explicit <= max_inflight is accepted; > max_inflight is rejected; pool_max < max_inflight + 1 is rejected.
     explicit = HostSettings(
-        dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=5, max_inflight=4, per_principal_max_inflight=4
+        dsn=BASE_ENV["CME_DATABASE_URL"],
+        role="cme_rt",
+        pool_max=5,
+        max_inflight=4,
+        per_principal_max_inflight=4,
+        provenance_key=b"p" * 32,
     )
     assert explicit.per_principal_max_inflight == 4
 
     with pytest.raises(EntryError) as pool_err:
-        HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=4, max_inflight=4)
+        HostSettings(
+            dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=4, max_inflight=4, provenance_key=b"p" * 32
+        )
     assert (pool_err.value.code, pool_err.value.detail) == ("validation_error", "pool_max_must_exceed_max_inflight")
 
     with pytest.raises(EntryError) as cap_err:
         HostSettings(
-            dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", pool_max=6, max_inflight=4, per_principal_max_inflight=5
+            dsn=BASE_ENV["CME_DATABASE_URL"],
+            role="cme_rt",
+            pool_max=6,
+            max_inflight=4,
+            per_principal_max_inflight=5,
+            provenance_key=b"p" * 32,
         )
     assert (cap_err.value.code, cap_err.value.detail) == ("validation_error", "per_principal_max_inflight_invalid")
+
+    # Direct HostSettings construction also enforces the non-dev provenance key requirement.
+    with pytest.raises(EntryError) as missing_key:
+        HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt")
+    assert (missing_key.value.code, missing_key.value.detail) == ("validation_error", "cme_provenance_key_required")
+
+    dev_direct = HostSettings(dsn=BASE_ENV["CME_DATABASE_URL"], role="cme_rt", dev_mode=True)
+    assert dev_direct.dev_mode is True and dev_direct.provenance_key is None
 
 
 def test_settings_from_environment_parses_limits_and_never_leaks_secrets() -> None:
@@ -334,10 +358,23 @@ def test_the_host_requires_provenance_key_in_non_dev_mode_and_allows_dev_opt_in(
     assert "p" * 32 not in repr(prod_parsed)
 
 
-def test_settings_from_environment_loads_profile_by_name_or_path_and_rejects_invalid(tmp_path: Path) -> None:
+def test_settings_from_environment_loads_profile_by_name_or_path_and_rejects_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """V2-D141: CME_PROFILE loads either a packaged profile name or a JSON/TOML file path."""
+    # Even if an unrelated entry named "conversational" exists in CWD, packaged name resolution must not be shadowed.
+    (tmp_path / "conversational").mkdir()
+    monkeypatch.chdir(tmp_path)
     by_name = settings_from_environment({**BASE_ENV, "CME_PROFILE": "conversational"})
     assert by_name.profile == conversational()
+
+    # Scheduled maintenance also inherits CME_PROFILE when CME_MAINTENANCE_PROFILE is unset.
+    from custom_memory_engine.worker.maintenance import settings_from_environment as maintenance_from_env
+
+    maint = maintenance_from_env(
+        {"CME_RUNTIME_ROLE": "cme_rt", "CME_WORKER_USERS": "alice", "CME_PROFILE": "conversational"}
+    )
+    assert maint.profile == conversational()
 
     profile_file = tmp_path / "custom.json"
     profile_file.write_text(conversational().model_dump_json(), encoding="utf-8")
@@ -407,13 +444,17 @@ def test_host_and_export_selector_limits_and_structured_forms_match_api_v2() -> 
         "/u/alice/", ("private",), "exact"
     )
 
-    # Malformed structured selectors fail closed with validation_error.
+    # Malformed structured selectors (including unhashable nested lists/dicts) fail closed with validation_error.
     for bad in (
         {"kind": "exact"},
         {"kind": "exact", "path": "/u/alice/", "extra": 1},
         {"kind": "unknown", "path": "/u/alice/"},
         {"kind": "with_visibility", "path": "/u/alice/", "visibilities": "shared"},
         {"kind": "with_visibility", "path": "/u/alice/", "visibilities": ["secret"]},
+        {"kind": "with_visibility", "path": "/u/alice/", "visibilities": [[1]]},
+        {"kind": "with_visibility", "path": "/u/alice/", "visibilities": [{}]},
+        {"with_visibility": {"path": "/u/alice/", "visibilities": [[1]]}},
+        {"path": "/u/alice/", "visibilities": [{}]},
         {"with_visibility": {"path": "/u/alice/"}},
         {},
         123,
@@ -421,3 +462,6 @@ def test_host_and_export_selector_limits_and_structured_forms_match_api_v2() -> 
         with pytest.raises(EntryError) as invalid:
             HostService._selectors({"read_scopes": [bad]}, "/u/alice/")
         assert (invalid.value.code, invalid.value.detail) == ("validation_error", "read_scopes_invalid"), bad
+        with pytest.raises(ExportError) as export_invalid:
+            parse_selectors([bad])
+        assert export_invalid.value.code in {"selectors_invalid", "selector_invalid_scope"}, bad

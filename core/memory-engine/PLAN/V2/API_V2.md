@@ -499,8 +499,11 @@ flagged.
 ### 4.9 Export — Tier C only
 
 **`export(ctx, selectors: ScopeSelector[]) → ExportSnapshot`**
-User-facing data export of the caller's read set; excludes content whose deletion is pending. A snapshot made
-before a deletion must not be served after it (channel 11). *Errors:* `forbidden`, `resource_limit`.
+User-facing data export of the caller's read set; excludes content whose deletion is pending. Accepts 1..16 canonical
+path strings or structured `exact`/`subtree`/`with_visibility` selectors (narrowing strictly within the caller's read
+set without ever promoting `private` visibility to descendant scopes); `ExportManifest.scope_paths` records the
+canonical requested scope paths while `artifact_ids` / `manifest_digest` reflect the narrowed selection. A snapshot
+made before a deletion must not be served after it (channel 11). *Errors:* `forbidden`, `resource_limit`.
 
 ### 4.10 Scope — Tier C only (`V2-D46`)
 

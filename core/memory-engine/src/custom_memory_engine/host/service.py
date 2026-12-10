@@ -180,6 +180,8 @@ class HostSettings:
             raise EntryError("validation_error", "tau_confidence_invalid")
         if isinstance(self.dev_mode, bool) is False:
             raise EntryError("validation_error", "dev_mode_invalid")
+        if not self.dev_mode and self.provenance_key is None:
+            raise EntryError("validation_error", "cme_provenance_key_required")
         if (
             isinstance(self.tau_coverage, bool)
             or not isfinite(self.tau_coverage)
