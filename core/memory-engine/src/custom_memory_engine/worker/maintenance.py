@@ -9,12 +9,14 @@ row-level security, and content-free audit events are preserved identically to i
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from math import isfinite
 
 import structlog
 from psycopg import AsyncConnection, pq, sql
+from psycopg.errors import InsufficientPrivilege, ReadOnlySqlTransaction, UndefinedTable
 from psycopg.rows import tuple_row
 from pydantic import ValidationError
 
@@ -246,6 +248,72 @@ async def _target_users(connection: AsyncConnection, settings: MaintenanceSettin
     return settings.users
 
 
+async def _record_maintenance_status(
+    connection: AsyncConnection,
+    schema_name: str,
+    report: MaintenanceReport,
+    *,
+    duration_seconds: float,
+) -> bool:
+    """Persist content-free maintenance status into ``maintenance_status`` (``V2-D119``, ``V2-D144``)."""
+    tenants_total = len(report.tenants)
+    failed = report.failed_tenants
+    if failed == 0:
+        status = "ok"
+    elif tenants_total > 0 and failed >= tenants_total:
+        status = "failed"
+    else:
+        status = "degraded"
+    table = sql.Identifier(schema_name, "maintenance_status")
+    try:
+        async with connection.transaction():
+            await connection.execute(
+                sql.SQL(
+                    "INSERT INTO {t} ("
+                    "  id, status, last_run_at, last_success_at, duration_seconds,"
+                    "  tenants_total, failed_tenants, expired_total, purged_total,"
+                    "  jobs_enqueued_total, runs_total, failures_total, updated_at"
+                    ") VALUES ("
+                    "  1, %s, statement_timestamp(),"
+                    "  CASE WHEN %s = 'ok' THEN statement_timestamp() ELSE NULL END,"
+                    "  %s, %s, %s, %s, %s, %s, 1,"
+                    "  CASE WHEN %s = 'ok' THEN 0 ELSE 1 END,"
+                    "  statement_timestamp()"
+                    ") ON CONFLICT (id) DO UPDATE SET"
+                    "  status = EXCLUDED.status,"
+                    "  last_run_at = statement_timestamp(),"
+                    "  last_success_at = CASE"
+                    "    WHEN EXCLUDED.status = 'ok' THEN statement_timestamp()"
+                    "    ELSE {t}.last_success_at"
+                    "  END,"
+                    "  duration_seconds = EXCLUDED.duration_seconds,"
+                    "  tenants_total = EXCLUDED.tenants_total,"
+                    "  failed_tenants = EXCLUDED.failed_tenants,"
+                    "  expired_total = {t}.expired_total + EXCLUDED.expired_total,"
+                    "  purged_total = {t}.purged_total + EXCLUDED.purged_total,"
+                    "  jobs_enqueued_total = {t}.jobs_enqueued_total + EXCLUDED.jobs_enqueued_total,"
+                    "  runs_total = {t}.runs_total + 1,"
+                    "  failures_total = {t}.failures_total + EXCLUDED.failures_total,"
+                    "  updated_at = statement_timestamp()"
+                ).format(t=table),
+                (
+                    status,
+                    status,
+                    max(0.0, float(duration_seconds)),
+                    tenants_total,
+                    failed,
+                    report.total_expired,
+                    report.total_purged,
+                    report.total_jobs_enqueued,
+                    status,
+                ),
+            )
+    except (InsufficientPrivilege, ReadOnlySqlTransaction, UndefinedTable) as error:
+        logger.warning("maintenance_status_record_skipped", error_type=type(error).__name__)
+        return False
+    return True
+
+
 async def run_maintenance_once(
     connection: AsyncConnection,
     settings: MaintenanceSettings,
@@ -256,6 +324,7 @@ async def run_maintenance_once(
     if connection.info.transaction_status != pq.TransactionStatus.IDLE:
         raise RuntimeError("maintenance_requires_idle_connection")
 
+    started = time.perf_counter()
     effective_profile = settings.profile or default_maintenance_profile()
     results: list[TenantMaintenanceResult] = []
     for idx, user in enumerate(await _target_users(connection, settings)):
@@ -317,6 +386,13 @@ async def run_maintenance_once(
             results.append(TenantMaintenanceResult(user_id=user, dry_run=dry_run, error_type=type(error).__name__))
 
     report = MaintenanceReport(tenants=tuple(results), dry_run=dry_run)
+    if not dry_run:
+        await _record_maintenance_status(
+            connection,
+            settings.schema,
+            report,
+            duration_seconds=time.perf_counter() - started,
+        )
     logger.info(
         "maintenance_cycle_completed",
         tenants=len(report.tenants),

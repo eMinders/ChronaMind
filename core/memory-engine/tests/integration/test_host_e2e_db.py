@@ -961,56 +961,128 @@ async def test_returning_to_an_earlier_single_valued_value_supersedes_the_curren
                 assert [r[0] for r in await cursor.fetchall()] == ["I live in Berlin"]
 
 
-async def test_a_host_login_without_bypassrls_reports_the_queue_unmeasured_not_zero(database) -> None:  # noqa: F811
-    """Under forced RLS a non-BYPASSRLS login sees no tenant's jobs: that must not render as 0 dead letters."""
+async def test_a_host_login_without_bypassrls_reports_aggregate_telemetry_without_raw_table_access(
+    database,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """``V2-D144`` / ``T-45`` / ``T-48``: a non-BYPASSRLS host reports queue, journal lag, and maintenance telemetry.
+
+    The login role holds ONLY membership of the restricted runtime role (no ``BYPASSRLS``, no direct ``SELECT`` on
+    ``job`` or ``deletion_request``). It still cannot read any tenant's raw rows directly, yet ``/metrics`` reports
+    accurate aggregate queue depth, dead-letter ratio, erasure-journal export lag, and maintenance health.
+    """
+    from psycopg.errors import InsufficientPrivilege
+
+    from custom_memory_engine.deletion.journal import export_to_file
+    from custom_memory_engine.engine.deletion import delete_memory
+    from custom_memory_engine.queue.contracts import NewJob
+    from custom_memory_engine.queue.worker import enqueue
+    from custom_memory_engine.worker.maintenance import MaintenanceSettings, run_maintenance_once
+
     config, schema = database
     login = "cme_metrics_" + uuid4().hex[:10]
     runtime = "cme_rt_metrics_" + uuid4().hex[:10]
     password = uuid4().hex
     async with connect(database) as conn:
+        await seed(conn)
         await conn.execute(
             sql.SQL("CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD {}").format(
                 sql.Identifier(login), sql.Literal(password)
             )
         )
-        await conn.execute(
-            sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(schema), sql.Identifier(login))
-        )
-        # SELECT is granted, so what blanks the count is row-level security, not a permission error
-        await conn.execute(
-            sql.SQL("GRANT SELECT ON {} TO {}").format(sql.Identifier(schema, "job"), sql.Identifier(login))
-        )
-        # Startup checks erasure grants as the runtime role. Queue metrics use the original login.
         await provision_runtime_role(conn, schema, runtime, login_role=login)
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.user_id', 'alice', true)")
+            await enqueue(
+                conn,
+                NewJob(id="j-met-1", user_id="alice", kind="semantic_extraction", idempotency_key="km-1"),
+                schema_name=schema,
+            )
+            await enqueue(
+                conn,
+                NewJob(id="j-met-2", user_id="alice", kind="semantic_extraction", idempotency_key="km-2"),
+                schema_name=schema,
+            )
+            await conn.execute("UPDATE job SET status = 'dead_letter' WHERE id = 'j-met-2'")
+            await delete_memory(conn, "alice", scope="all", schema_name=schema, receipt_key=DELETION)
         await conn.commit()
+
     try:
         dsn = make_conninfo(config.database_url.get_secret_value(), user=login, password=password)
+        # Positive security control: the login role itself has no BYPASSRLS and cannot read `job` directly.
+        async with await AsyncConnection.connect(dsn, autocommit=True) as direct:
+            row = await (
+                await direct.execute(
+                    "SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user"
+                )
+            ).fetchone()
+            assert row == (False,)
+            with pytest.raises(InsufficientPrivilege):
+                await direct.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(schema, "job")))
+
         credentials = HostCredentials({TOKENS["alice-b"]: Credential("alice", "B")})
         service = await HostService.open(
-            HostSettings(dsn=dsn, role=runtime, schema_name=schema, provenance_key=PROVENANCE), credentials
-        )
-        try:
-            assert await service.collect_queue_metrics() is None
-            body = service.metrics.render(queue_counts=None)
-        finally:
-            await service.close()
-        assert "cme_queue_metrics_available 0" in body
-        assert "cme_queue_dead_letters_total" not in body
-        # the owner-level login (a superuser here) does measure it
-        owner = await HostService.open(
-            HostSettings(
-                dsn=config.database_url.get_secret_value(), role=runtime, schema_name=schema, provenance_key=PROVENANCE
-            ),
+            HostSettings(dsn=dsn, role=runtime, schema_name=schema, provenance_key=PROVENANCE, deletion_key=DELETION),
             credentials,
         )
         try:
-            assert await owner.collect_queue_metrics() == {}
+            app = create_app(service)
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://metrics.local") as client:
+                before = (await client.get("/metrics")).text
+                assert "cme_queue_metrics_available 1" in before
+                assert 'cme_queue_depth{kind="semantic_extraction",status="queued"} 1' in before
+                assert 'cme_queue_depth{kind="semantic_extraction",status="dead_letter"} 1' in before
+                assert "cme_queue_dead_letters_total 1" in before
+                assert "cme_queue_dead_letter_ratio 0.500000" in before
+                assert "cme_erasure_journal_metrics_available 1" in before
+                assert "cme_erasure_journal_unexported_deletions 1" in before
+                assert "cme_erasure_journal_completed_deletions_total 1" in before
+                assert "cme_maintenance_metrics_available 1" in before
+                assert "cme_maintenance_healthy 0" in before
+                assert "alice" not in before and "bob" not in before
+
+                # Export the erasure journal and run maintenance; non-BYPASSRLS /metrics reflects both updates.
+                async with connect(database) as admin:
+                    await export_to_file(admin, tmp_path / "journal.jsonl", key=DELETION, schema_name=schema)
+                    await admin.commit()
+                async with await AsyncConnection.connect(
+                    config.database_url.get_secret_value(), autocommit=True
+                ) as maint_conn:
+                    await maint_conn.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
+                    await maint_conn.execute("SET timezone = 'UTC'")
+                    await run_maintenance_once(
+                        maint_conn, MaintenanceSettings(role=runtime, users=("alice",), schema=schema), dry_run=False
+                    )
+
+                after = (await client.get("/metrics")).text
+                assert "cme_erasure_journal_unexported_deletions 0" in after
+                assert "cme_erasure_journal_lag_seconds 0.000000" in after
+                assert "cme_maintenance_healthy 1" in after
+                assert "cme_maintenance_runs_total 1" in after
+
+                # Negative control: revoking SELECT on queue_metrics_aggregate degrades honestly to 0.
+                async with connect(database) as admin:
+                    await admin.execute(
+                        sql.SQL("REVOKE SELECT ON {} FROM {}").format(
+                            sql.Identifier(schema, "queue_metrics_aggregate"), sql.Identifier(runtime)
+                        )
+                    )
+                    await admin.commit()
+                degraded = (await client.get("/metrics")).text
+                assert "cme_queue_metrics_available 0" in degraded
+                assert "cme_queue_dead_letters_total" not in degraded
+                # Journal and maintenance telemetry remain available independently.
+                assert "cme_erasure_journal_metrics_available 1" in degraded
+                assert "cme_maintenance_metrics_available 1" in degraded
         finally:
-            await owner.close()
+            await service.close()
     finally:
         async with connect(database) as conn:
             await conn.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(login)))
             await conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(login)))
+            await conn.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(runtime)))
+            await conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(runtime)))
             await conn.commit()
 
 
