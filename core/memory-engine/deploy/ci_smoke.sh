@@ -35,11 +35,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 SUFFIX="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 SCHEMA="cme_deploysmoke_${SUFFIX}"
 ROLE="cme_deploysmoke_rt_${SUFFIX}"
+LOGIN_ROLE="cme_deploysmoke_login_${SUFFIX}"
 IMAGE="chronamind/worker:smoke-${SUFFIX}"
 CONTROL_IMAGE="chronamind/worker:smoke-control-${SUFFIX}"
 CONTAINER="cme-deploysmoke-${SUFFIX}"
 PROJECT="cme-deploysmoke-${SUFFIX}"
 PRINCIPAL="deploysmoke"
+WORKER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 # Not a credential: the provider is never dialled. Present so the image's missing-variable check can prove it is never
 # echoed back.
 SMOKE_API_KEY="smoke-not-a-credential-${SUFFIX}"  # pragma: allowlist secret
@@ -56,7 +58,7 @@ fail() {
 }
 
 drop_database_objects() {
-  RL_DATABASE_URL="$CME_TEST_DATABASE_URL" uv run --no-sync python - "$SCHEMA" "$ROLE" <<'PY'
+  RL_DATABASE_URL="$CME_TEST_DATABASE_URL" uv run --no-sync python - "$SCHEMA" "$ROLE" "$LOGIN_ROLE" <<'PY'
 import asyncio
 import os
 import sys
@@ -64,17 +66,18 @@ import sys
 from psycopg import AsyncConnection, sql
 
 
-async def main(schema: str, role: str) -> None:
+async def main(schema: str, role: str, login_role: str) -> None:
     async with await AsyncConnection.connect(os.environ["RL_DATABASE_URL"], autocommit=True) as connection:
         await connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
-        cursor = await connection.execute("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s", (role,))
-        if await cursor.fetchone() is not None:
-            await connection.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
-            await connection.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+        for candidate in (login_role, role):
+            cursor = await connection.execute("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s", (candidate,))
+            if await cursor.fetchone() is not None:
+                await connection.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(candidate)))
+                await connection.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(candidate)))
         cursor = await connection.execute(
             "SELECT (SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname = %s),"
-            " (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = %s)",
-            (schema, role),
+            " (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN (%s, %s))",
+            (schema, role, login_role),
         )
         print("cleanup: schema_left=%s role_left=%s" % await cursor.fetchone())
 
@@ -191,6 +194,9 @@ CME_LLM_BASE_URL=http://127.0.0.1:9/v1
 CME_LLM_API_KEY=$SMOKE_API_KEY
 CME_EXTRACTOR_MODEL=stub-extractor
 CME_WORKER_IDLE_POLL=1
+CME_WORKER_CONCURRENCY=2
+CME_WORKER_HOST=127.0.0.1
+CME_WORKER_PORT=$WORKER_PORT
 EOF
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -217,6 +223,24 @@ set -e
 ok "health probe on the empty queue: exit 0 ($probe)"
 [ "$unreachable_status" = 2 ] || fail "control: probe with an unreachable database exited $unreachable_status"
 ok "control: health probe with an unreachable database: exit 2 ($unreachable)"
+
+worker_healthz="$(curl -fsS "http://127.0.0.1:${WORKER_PORT}/healthz")"
+jq -e '.status == "ok" and .verdict == "healthy"' <<<"$worker_healthz" >/dev/null \
+  || fail "worker /healthz unexpected body: $worker_healthz"
+if grep -qF -e "$PRINCIPAL" -e "$SMOKE_API_KEY" <<<"$worker_healthz"; then
+  fail "worker /healthz leaked principal or secret"
+fi
+ok "worker HTTP /healthz: $worker_healthz"
+
+worker_metrics="$(curl -fsS "http://127.0.0.1:${WORKER_PORT}/metrics")"
+for expected_metric in "cme_worker_db_connected 1" "cme_worker_concurrency_limit 2" "cme_queue_metrics_available 1" "cme_worker_queue_due 0"; do
+  grep -qF "$expected_metric" <<<"$worker_metrics" \
+    || fail "worker /metrics missing '$expected_metric'"
+done
+if grep -qF -e "$PRINCIPAL" -e "$SMOKE_API_KEY" <<<"$worker_metrics"; then
+  fail "worker /metrics leaked principal or secret"
+fi
+ok "worker HTTP /metrics: Prometheus v0.0.4 gauges and queue availability verified"
 
 docker stop --timeout 30 "$CONTAINER" >/dev/null
 stop_code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER")"
@@ -296,6 +320,82 @@ set -e
 [ "$code" = 2 ] || fail "host with bad CME_PROFILE exited $code: $output"
 grep -qx "cme_profile_invalid" <<<"$output" || fail "host with bad CME_PROFILE returned unexpected stderr: $output"
 ok "host with bad CME_PROFILE: exit 2, stderr 'cme_profile_invalid'"
+
+# Non-BYPASSRLS host telemetry verification (V2-D144, T-45, T-48): a login role holding ONLY membership in the
+# restricted runtime role (zero BYPASSRLS, zero direct table grants) must report queue, journal, and maintenance
+# aggregate metrics via `/metrics` without exposing any tenant identifier or raw `job` row.
+RL_DATABASE_URL="$CME_TEST_DATABASE_URL" uv run --no-sync python - "$SCHEMA" "$ROLE" "$LOGIN_ROLE" "$HOST_PROV_KEY" "$HOST_DEL_KEY" "$PRINCIPAL" <<'PY'
+import asyncio
+import os
+import sys
+from uuid import uuid4
+
+import httpx
+from psycopg import AsyncConnection, sql
+from psycopg.conninfo import make_conninfo
+from psycopg.errors import InsufficientPrivilege
+
+from custom_memory_engine.api.entry import Credential
+from custom_memory_engine.host import HostCredentials, HostService, HostSettings, create_app
+
+
+async def main(schema: str, role: str, login_role: str, prov_key: str, del_key: str, principal: str) -> None:
+    admin_dsn = os.environ["RL_DATABASE_URL"]
+    password = uuid4().hex
+    async with await AsyncConnection.connect(admin_dsn, autocommit=True) as conn:
+        await conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD {}").format(
+                sql.Identifier(login_role), sql.Literal(password)
+            )
+        )
+        await conn.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(role), sql.Identifier(login_role)))
+
+    login_dsn = make_conninfo(admin_dsn, user=login_role, password=password)
+    # Control: login role itself holds no BYPASSRLS and cannot read raw `job` rows directly.
+    async with await AsyncConnection.connect(login_dsn, autocommit=True) as direct:
+        row = await (
+            await direct.execute("SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user")
+        ).fetchone()
+        assert row == (False,), f"expected non-BYPASSRLS login role, got {row}"
+        try:
+            await direct.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(schema, "job")))
+            raise AssertionError("non-BYPASSRLS login role unexpectedly read job directly")
+        except InsufficientPrivilege:
+            pass
+
+    settings = HostSettings(
+        dsn=login_dsn,
+        role=role,
+        schema_name=schema,
+        provenance_key=prov_key.encode("utf-8"),
+        deletion_key=del_key.encode("utf-8"),
+    )
+    credentials = HostCredentials({"smoke-token-1234567890": Credential(principal, "B")})
+    service = await HostService.open(settings, credentials)
+    try:
+        app = create_app(service)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://smoke.local") as client:
+            resp = await client.get("/metrics")
+            assert resp.status_code == 200, resp.text
+            body = resp.text
+    finally:
+        await service.close()
+
+    for expected in (
+        "cme_queue_metrics_available 1",
+        "cme_queue_dead_letters_total 0",
+        "cme_erasure_journal_metrics_available 1",
+        "cme_erasure_journal_lag_seconds 0.000000",
+        "cme_maintenance_metrics_available 1",
+    ):
+        assert expected in body, f"missing {expected!r} in non-BYPASSRLS /metrics:\n{body}"
+    assert principal not in body
+
+
+asyncio.run(main(*sys.argv[1:]))
+PY
+ok "non-BYPASSRLS host /metrics reports aggregate queue, erasure-journal, and maintenance telemetry"
 
 # ---------------------------------------------------------------------------------------------------------------------
 step "6/6 docker compose -f deploy/compose.worker.yaml up -d, until healthy"

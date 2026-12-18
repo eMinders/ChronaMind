@@ -54,6 +54,7 @@ from typing import Literal, cast
 
 import structlog
 from psycopg import AsyncConnection, sql
+from psycopg.errors import InsufficientPrivilege, ReadOnlySqlTransaction, UndefinedTable
 from psycopg.rows import tuple_row
 
 from custom_memory_engine.api.delete_handlers import DeleteHandlers
@@ -360,6 +361,52 @@ def _exclusive(path: Path) -> Iterator[None]:
         os.close(descriptor)
 
 
+async def record_journal_export(
+    connection: AsyncConnection,
+    *,
+    exported_at: datetime,
+    exported_count: int,
+    schema_name: str = "cme_engine",
+) -> bool:
+    """Record a completed erasure-journal export checkpoint into ``erasure_journal_status`` (``T-48``, ``V2-D144``).
+
+    Best-effort on read-only or legacy journal credentials lacking ``INSERT``/``UPDATE`` on ``erasure_journal_status``,
+    and on pre-migration-41 schemas: journal export itself must never fail because telemetry recording is unavailable.
+    """
+    count = max(0, int(exported_count))
+    if not hasattr(connection, "transaction"):
+        return False
+    table = sql.Identifier(schema_name, "erasure_journal_status")
+    try:
+        async with connection.transaction():
+            await connection.execute(
+                sql.SQL(
+                    "INSERT INTO {t} ("
+                    "  id, completed_deletions, latest_deletion_at, oldest_unexported_at,"
+                    "  exported_deletions, last_exported_at, updated_at"
+                    ") VALUES (1, %s, NULL, NULL, %s, %s, statement_timestamp()) "
+                    "ON CONFLICT (id) DO UPDATE SET"
+                    "  last_exported_at = GREATEST("
+                    "    COALESCE({t}.last_exported_at, EXCLUDED.last_exported_at), EXCLUDED.last_exported_at"
+                    "  ),"
+                    "  exported_deletions = GREATEST({t}.exported_deletions, EXCLUDED.exported_deletions),"
+                    "  oldest_unexported_at = CASE"
+                    "    WHEN {t}.completed_deletions <= GREATEST({t}.exported_deletions, EXCLUDED.exported_deletions)"
+                    "      THEN NULL"
+                    "    ELSE GREATEST("
+                    "      COALESCE({t}.oldest_unexported_at, EXCLUDED.last_exported_at), EXCLUDED.last_exported_at"
+                    "    )"
+                    "  END,"
+                    "  updated_at = statement_timestamp()"
+                ).format(t=table),
+                (count, count, exported_at),
+            )
+    except (InsufficientPrivilege, ReadOnlySqlTransaction, UndefinedTable) as error:
+        logger.warning("erasure_journal_status_record_skipped", error_type=type(error).__name__)
+        return False
+    return True
+
+
 async def export_to_file(
     connection: AsyncConnection, path: Path, *, key: bytes, schema_name: str = "cme_engine"
 ) -> int:
@@ -381,6 +428,7 @@ async def export_to_file(
             raise JournalError("journal_key_mismatch")
         merged = merge_journal(existing.entries, exported)
         write_journal(path, merged, schema_name=schema_name, key=key, exported_at=read_at)
+    await record_journal_export(connection, exported_at=read_at, exported_count=len(exported), schema_name=schema_name)
     logger.info("erasure_journal_exported", entries=len(merged))
     return len(merged)
 
@@ -555,6 +603,7 @@ __all__ = [
     "key_check",
     "merge_journal",
     "read_journal",
+    "record_journal_export",
     "replay_entry",
     "replay_journal",
     "write_journal",

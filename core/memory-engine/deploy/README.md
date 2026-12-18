@@ -28,21 +28,24 @@ principal's retained W5 attempts in PostgreSQL across processes.
 
 ### Development reflection worker
 
-Run one reflection from the engine directory with an authorized development principal and a persistent queue file.
+Run one reflection from the engine directory with an authorized development principal and a PostgreSQL queue namespace (`V2-D07`, `V2-D144`).
 
 ```bash
-uv run --env-file .env python scripts/run_reflection.py --principal alice --queue reflection.db < work.json
+uv run --env-file .env python scripts/run_reflection.py --principal alice --queue default < work.json
 ```
 
 `CME_WORKER_USERS` must include the principal. `CME_DATABASE_URL`, `CME_RUNTIME_ROLE` and `CME_SCHEMA` select the
 development engine. The optional `CME_COGNITION_PROFILE` names a deployment profile file. Semantic discovery also
-uses the worker's configured extraction model and local embedding assets. Use the same queue file for every worker
-serving this development run so duplicate requests, leases and lifetime looks share one history.
+uses the worker's configured extraction model and local embedding assets. Scheduling metadata lives in PostgreSQL
+under `CME_COGNITION_SCHEMA` (default `cme_cognition`, via `CME_REFLECTION_DATABASE_URL` or `CME_DATABASE_URL`),
+isolated from `CME_SCHEMA` (`V2-D07`), so multiple replicas share duplicate protection, leases (`FOR UPDATE SKIP LOCKED`),
+and lifetime look budgets without any local SQLite file.
 
 The JSON request includes `operation`, `anchor` (a readable artifact ID), `method_family`, and `blocks` in their
 original order. Each completed development block has a 64-character SHA-256 `fingerprint` and a `failed` boolean.
 The request carries public artifact references from an eligible development run. The calling process retains
-custody of the original request for retries. SQLite stores the request digest and scheduling metadata.
+custody of the original request for retries. PostgreSQL (`CME_COGNITION_SCHEMA`) stores only the request digest and
+scheduling metadata.
 
 | Operation | Additional inputs | Result |
 | --- | --- | --- |
@@ -83,6 +86,11 @@ attempts and retries, reported input and output tokens, and local work. Missing 
 | `CME_SELF_PREFERENCE_RECALL` | worker | Set `1` to include current in-scope speaker preferences in the bounded shortlist when relation adjudication is enabled. Default `0` uses the similarity-based shortlist. |
 | `CME_ADJUDICATE` | worker | `0` disables both adjudicators; default on |
 | `CME_WORKER_IDLE_POLL` | worker | seconds between polls when idle (default `5`); also the cadence at which expired leases are returned |
+| `CME_WORKER_CONCURRENCY` | worker | maximum concurrent tenant jobs executed in parallel against the async pool (default `2`, `V2-D144`) |
+| `CME_WORKER_POOL_MIN`, `CME_WORKER_POOL_MAX` | worker | async connection pool bounds (defaults `1` and `max(pool_min, concurrency + 1)` to reserve probe capacity) |
+| `CME_WORKER_RECONNECT_INITIAL_SECONDS`, `CME_WORKER_RECONNECT_MAX_SECONDS` | worker | exponential backoff bounds for automatic database reconnect recovery (defaults `0.5`s..`30`s) |
+| `CME_WORKER_HOST`, `CME_WORKER_PORT` | worker | HTTP `/healthz` and `/metrics` bind address (default `127.0.0.1:8101`; set `CME_WORKER_PORT=0` to disable) |
+| `CME_REFLECTION_DATABASE_URL`, `CME_COGNITION_SCHEMA` | reflection | PostgreSQL DSN (defaults to `CME_DATABASE_URL`) and isolated schema (default `cme_cognition`) for `ReflectionQueue` (`V2-D07`, `V2-D144`) |
 | `CME_MAINTENANCE_INTERVAL_SECONDS` | maintenance | loop interval in seconds when `run_maintenance.py` runs without `--once` (default `86400`) |
 | `CME_MAINTENANCE_INDEXES` | maintenance | comma-separated logical indexes to enqueue (`fts,vector,closure_hash`) |
 | `CME_MAINTENANCE_PROFILE` | maintenance | optional profile path (`.json`/`.toml`) or packaged profile name overriding `CME_PROFILE` / default `V2-D14` expiry windows (falls back to `CME_PROFILE` when unset) |
@@ -107,10 +115,15 @@ excluded by both `.gitignore` and `.dockerignore`.
   `CME_DELETION_RECEIPT_KEY` in non-dev mode (`CME_HOST_DEV_MODE=0`), and logs a warning if
   `CME_HOST_RATE_LIMIT_RPS=0.0` outside dev mode (`V2-D141`). Production deployments should configure an explicit
   positive `CME_HOST_RATE_LIMIT_RPS` sized for expected per-principal traffic.
-- **Prometheus `/metrics` (`host/metrics.py`)**: Dependency-free Prometheus v0.0.4 exposition on `GET /metrics`
-  (unauthenticated like `/healthz`; binds `127.0.0.1:8100` by default and bypasses the request concurrency semaphore on
-  reserved pool capacity). Metrics cover `cme_host_calls_total`, `cme_host_call_duration_seconds`,
-  `cme_host_rate_limited_total`, `cme_queue_depth`, `cme_queue_dead_letters_total`, and `cme_degradations_total`.
+- **Prometheus `/metrics` (`host/metrics.py`, `worker/probe.py`, `V2-D144`)**: Dependency-free Prometheus v0.0.4
+  exposition on `GET /metrics` (unauthenticated like `/healthz`; host binds `127.0.0.1:8100` and worker binds
+  `127.0.0.1:8101` by default, both bypassing request/job concurrency via reserved pool capacity). Host metrics cover
+  `cme_host_calls_total`, `cme_host_call_duration_seconds`, `cme_host_rate_limited_total`, `cme_queue_depth`,
+  `cme_queue_dead_letters_total`, `cme_queue_dead_letter_ratio`, `cme_erasure_journal_lag_seconds`,
+  `cme_erasure_journal_unexported_deletions`, `cme_maintenance_healthy`, `cme_maintenance_failed_tenants`, and
+  `cme_degradations_total` — all read under the non-`BYPASSRLS` runtime role from migration 41's content-free
+  aggregate tables (`T-45`, `T-48`). Worker metrics add `cme_worker_jobs_total`, `cme_worker_inflight_jobs`,
+  `cme_worker_db_connected`, `cme_worker_db_reconnects_total`, and `cme_worker_queue_due`.
   Tenant identifiers, tokens, paths, queries, and memory content are strictly forbidden in all metric labels.
   `prometheus/prometheus.yml` scrapes `core/memory-engine` and `grafana/dashboards/json/cme_operations.json` plots
   these series.
@@ -253,7 +266,9 @@ user (`DynamicUser=yes`, never the worker's `chronamind`) from `/etc/chronamind/
      forced RLS, so the export refuses (`journal_export_requires_bypassrls`);
    - `CME_DELETION_RECEIPT_KEY`: only a one-way key check is written, so a replay under another key is refused.
      The role also reads `cme_engine.erasure_marker` (what each deletion erased besides its target, `V2-D125`), so
-     export needs `GRANT SELECT ON cme_engine.erasure_marker TO cme_journal;` as well.
+     export needs `GRANT SELECT ON cme_engine.erasure_marker TO cme_journal;` as well, plus
+     `GRANT SELECT, INSERT, UPDATE ON cme_engine.erasure_journal_status TO cme_journal;` so each export records its
+     checkpoint for `T-48` lag telemetry (`V2-D144`).
 
    The host and worker read `cme_engine.restore_reconciliation` after `SET LOCAL ROLE` to `CME_RUNTIME_ROLE`.
    `erasure_runtime_grant_missing` means the runtime role needs its migration 33 grants reapplied with

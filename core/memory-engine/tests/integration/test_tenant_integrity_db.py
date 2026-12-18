@@ -61,8 +61,15 @@ async def _environment(through: int | None) -> AsyncIterator[Env]:
             "erased_turn": "turn_id text",
             "restore_reconciliation": "relation_oid oid",
         }
-        # `restore_reconciliation` is not a tenant table but the runtime grants name it (migration 33)
-        for table in (*USER_TABLES, "method", "restore_reconciliation"):
+        # `restore_reconciliation` and migration 41 telemetry tables are non-tenant tables named by runtime grants
+        for table in (
+            *USER_TABLES,
+            "method",
+            "restore_reconciliation",
+            "queue_metrics_aggregate",
+            "erasure_journal_status",
+            "maintenance_status",
+        ):
             if table not in present:
                 columns = cast(LiteralString, ", ".join(filter(None, ("user_id text", extra_columns.get(table, "")))))
                 await conn.execute(sql.SQL("CREATE TABLE {} ({})").format(sql.Identifier(table), sql.SQL(columns)))

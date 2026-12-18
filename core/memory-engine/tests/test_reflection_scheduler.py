@@ -12,6 +12,7 @@ import pytest
 
 from chronamind_cognition.scheduler import (
     CompletedBlock,
+    InMemoryReflectionStore,
     PublicEngine,
     ReflectionLimits,
     ReflectionLook,
@@ -33,7 +34,14 @@ BOB = ctx("B", principal="bob", write_scope="/u/bob/")
 
 
 def test_volume_and_immutable_history_cannot_be_bypassed_by_another_trigger(tmp_path: Path) -> None:
-    queue = ReflectionQueue(tmp_path / "queue", LIMITS)
+    # SQLite file paths are rejected: ReflectionQueue requires a PostgreSQL DSN or ReflectionStore (`V2-D144`).
+    with pytest.raises(ValueError, match="postgres_dsn_required"):
+        ReflectionQueue(tmp_path / "queue", LIMITS)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="postgres_dsn_required"):
+        ReflectionQueue("sqlite:///tmp/queue.db", LIMITS)
+
+    store = InMemoryReflectionStore()
+    queue = ReflectionQueue(store, LIMITS)
     assert queue.enqueue(ALICE, TARGET, "new_data", BLOCKS[:1], now=0) == "below_volume"
     assert queue.enqueue(ALICE, TARGET, "new_data", BLOCKS[:2], now=0) == "queued"
     assert queue.enqueue(ALICE, TARGET, "explicit", BLOCKS[:2], now=0) == "duplicate"
@@ -50,18 +58,18 @@ def test_volume_and_immutable_history_cannot_be_bypassed_by_another_trigger(tmp_
     assert queue.enqueue(ALICE, TARGET, "explicit", BLOCKS[:6], now=0) == "budget_exhausted"
     assert queue.enqueue(BOB, TARGET, "explicit", BLOCKS[:6], now=0) == "queued"
     with pytest.raises(ValueError, match="configuration_changed"):
-        ReflectionQueue(tmp_path / "queue", replace(LIMITS, jobs=20))
+        ReflectionQueue(store, replace(LIMITS, jobs=20))
 
 
-def test_worker_crashes_preserve_leases_attempt_budget_and_the_original_effect_key(tmp_path: Path) -> None:
-    path = tmp_path / "queue"
-    queue = ReflectionQueue(path, LIMITS)
+def test_worker_crashes_preserve_leases_attempt_budget_and_the_original_effect_key() -> None:
+    store = InMemoryReflectionStore()
+    queue = ReflectionQueue(store, LIMITS)
     queue.enqueue(ALICE, TARGET, "explicit", BLOCKS[:1], now=0)
     with ThreadPoolExecutor(max_workers=4) as pool:
         leases = list(pool.map(lambda _: queue.claim(ALICE, now=0), range(4)))
     (first,) = [lease for lease in leases if lease]
     assert queue.claim(BOB, now=10) is None
-    queue = ReflectionQueue(path, LIMITS)
+    queue = ReflectionQueue(store, LIMITS)
     assert queue.claim(ALICE, now=9) is None
     second = queue.claim(ALICE, now=10)
     assert second is not None and second == replace(first, attempt=2)
@@ -77,12 +85,11 @@ def test_worker_crashes_preserve_leases_attempt_budget_and_the_original_effect_k
         queue.claim(ctx("C", admin=True), now=25)
 
 
-async def test_unavailable_queue_cannot_dispatch_a_job(tmp_path: Path) -> None:
-    path = tmp_path / "queue"
-    queue = ReflectionQueue(path, LIMITS)
+async def test_unavailable_queue_cannot_dispatch_a_job() -> None:
+    store = InMemoryReflectionStore()
+    queue = ReflectionQueue(store, LIMITS)
     queue.enqueue(ALICE, TARGET, "explicit", BLOCKS[:1], now=0)
-    path.rename(tmp_path / "unmounted")
-    path.mkdir()
+    store.available = False
     engine = Engine(resolver=Resolver(KNOWN), methods=Methods())
 
     async def dispatch(public: PublicEngine, ctx: CallerContext, look: ReflectionLook) -> Literal["completed"]:
@@ -138,9 +145,9 @@ def test_every_block_count_uses_the_declared_lifetime_limit(n: int) -> None:
     ],
 )
 async def test_development_trigger_reads_current_public_state_before_dispatch(
-    tmp_path: Path, trigger: Trigger, scenario: str, result: str
+    trigger: Trigger, scenario: str, result: str
 ) -> None:
-    queue = ReflectionQueue(tmp_path / "queue", LIMITS)
+    queue = ReflectionQueue(InMemoryReflectionStore(), LIMITS)
     target = replace(TARGET, artifact_id="bobs") if scenario == "foreign" else TARGET
     if scenario == "expired_non_verification":
         target = replace(target, lane="inference")

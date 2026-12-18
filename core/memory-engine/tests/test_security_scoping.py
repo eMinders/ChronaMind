@@ -85,8 +85,17 @@ async def test_provisioning_rejects_unsafe_identifiers_before_touching_the_conne
 def test_user_tables_are_every_table_except_the_shared_catalog() -> None:
     # `clock_watermark` (migration 9) is engine-internal: the runtime role has no privilege on it and only a definer
     # trigger writes it, so it is neither a tenant table nor the shared catalog. `restore_reconciliation`
-    # (migration 33) is deployment state like `method`: it has no tenant column, and every tenant reads it.
-    shared = {"predicate_schema", "clock_watermark", "method", "restore_reconciliation"}
+    # (migration 33) and the migration 41 telemetry tables (`queue_metrics_aggregate`, `erasure_journal_status`,
+    # `maintenance_status`) are deployment state with no tenant column.
+    shared = {
+        "predicate_schema",
+        "clock_watermark",
+        "method",
+        "restore_reconciliation",
+        "queue_metrics_aggregate",
+        "erasure_journal_status",
+        "maintenance_status",
+    }
     assert set(USER_TABLES) == set(SCHEMA_SQL_TABLES) - shared
     # 19 through migration 18 (entity_link, E-024); migration 20 adds outcome_stats (E-027), migration 21
     # procedure_shape (E-030), migration 25 export_snapshot (E-038/F11), migrations 29-31 artifact_provenance,
@@ -118,9 +127,15 @@ def test_rls_sql_grants_equal_the_least_privilege_matrix_exactly() -> None:
         for table in match.group(2).split(","):
             parsed.setdefault(table.strip().removeprefix("{{schema}}."), set()).update(privileges)
     assert parsed == {table: set(grants) for table, grants in TABLE_GRANTS.items()}
-    # the shared catalogs: predicate_schema (read-only), the append-only method registry (E-014) and the append-only
-    # restore-reconciliation identity (migration 33, T-46)
-    assert set(TABLE_GRANTS) == set(USER_TABLES) | {"predicate_schema", "method", "restore_reconciliation"}
+    # the shared catalogs: predicate_schema (read-only), the append-only method registry (E-014), the append-only
+    # restore-reconciliation identity (migration 33, T-46), and migration 41 read-only operational telemetry tables
+    telemetry_tables = {"queue_metrics_aggregate", "erasure_journal_status", "maintenance_status"}
+    assert (
+        set(TABLE_GRANTS)
+        == set(USER_TABLES) | {"predicate_schema", "method", "restore_reconciliation"} | telemetry_tables
+    )
+    for telemetry_table in telemetry_tables:
+        assert TABLE_GRANTS[telemetry_table] == frozenset({"SELECT"}), telemetry_table
     for append_only in (
         "audit_event",
         "deletion_request",
