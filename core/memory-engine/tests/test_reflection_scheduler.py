@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -278,3 +279,33 @@ async def test_cost_staging_waits_for_persistence_off_the_event_loop() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as client:
         await meter._measure("propose", lambda: post(client, "https://provider.invalid", {}))
     assert staged == [1, 2]
+
+
+async def test_lease_cancellation_waits_for_cost_commit_before_finalization() -> None:
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    committed = threading.Event()
+
+    def stage(batch: str, seq: int, measurement: str) -> None:
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        committed.set()
+
+    look = ReflectionLook("key", "explicit", TARGET, 1, 1, 0)
+    meter = ReflectionMeter(look, None, None, 4, stage)
+
+    async def local() -> None:
+        pass
+
+    task = asyncio.create_task(meter._measure("embedding", local))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert committed.is_set()

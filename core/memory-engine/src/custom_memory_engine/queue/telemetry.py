@@ -80,9 +80,10 @@ async def read_operational_telemetry(
             async with connection.transaction():
                 async with connection.cursor(row_factory=tuple_row) as cursor:
                     await cursor.execute(
-                        sql.SQL("SELECT kind, status, job_count FROM {t} WHERE job_count > 0").format(
-                            t=sql.Identifier(schema_name, "queue_metrics_aggregate")
-                        )
+                        sql.SQL(
+                            "SELECT kind, status, sum(job_count) FROM {t} "
+                            "GROUP BY kind, status HAVING sum(job_count) > 0"
+                        ).format(t=sql.Identifier(schema_name, "queue_metrics_aggregate"))
                     )
                     rows = await cursor.fetchall()
             queue_counts = {(str(kind), str(status)): int(total) for kind, status, total in rows}

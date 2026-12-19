@@ -151,6 +151,7 @@ FUNCTIONS = (
     "enforce_verification_artifacts",
     "guard_scope_identity",
     "guard_verification_pinning_status",
+    "add_queue_delta",
     "sync_queue_metrics_insert",
     "sync_queue_metrics_update",
     "sync_queue_metrics_delete",
@@ -160,6 +161,7 @@ FUNCTIONS = (
 )
 # Parameterized SQL argument lists for non-zero-arg functions in FUNCTIONS so reset drops them cleanly.
 FUNCTION_ARG_TYPES: Mapping[str, str] = {
+    "add_queue_delta": "text, text, bigint",
     "delete_exclusive_turns": "text, text[]",
     "clear_retired_tombstone_content": "text, text[]",
     "deletion_in_this_transaction": "text",

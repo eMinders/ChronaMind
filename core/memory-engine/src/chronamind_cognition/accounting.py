@@ -73,6 +73,16 @@ class ReflectionMeter:
         )
         return self.batch, self.sequence, measurement
 
+    async def _persist(self, entry: tuple[str, int, str]) -> None:
+        # Cancelling a thread await cannot cancel the PostgreSQL commit. Keep the final
+        # measurement and its batch acknowledgement behind every earlier sequence.
+        write = asyncio.create_task(asyncio.to_thread(self.stage, *entry))
+        try:
+            await asyncio.shield(write)
+        except asyncio.CancelledError:
+            await write
+            raise
+
     def _reserve(self) -> None:
         if self.sequence >= self.budget:
             raise ValueError("provider_attempt_budget_exhausted")
@@ -85,7 +95,7 @@ class ReflectionMeter:
 
         async def record(usage: AttemptUsage) -> None:
             entry = self._entry(phase, usage, source="provider", retries=retries)
-            await asyncio.to_thread(self.stage, *entry)
+            await self._persist(entry)
 
         return record
 
@@ -112,7 +122,7 @@ class ReflectionMeter:
                     source="embedding" if local else "provider",
                 )
 
-                await asyncio.to_thread(self.stage, *entry)
+                await self._persist(entry)
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
         if self.provider is None:

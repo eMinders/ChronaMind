@@ -118,6 +118,7 @@ jobs:
         run: >-
           uv run --no-sync pytest -q -n auto
           tests/integration/test_full_schema.py
+          tests/integration/test_clock_queue_db.py
           tests/test_contextual_preferences.py
           tests/test_preference_judgement_replay.py
           tests/test_provider_backoff.py

@@ -196,7 +196,7 @@ async def test_migration_041_backfills_and_triggers_under_non_bypassrls_schema_o
             assert telemetry.queue_counts == {("semantic_extraction", "queued"): 1}
 
 
-async def test_job_counters_follow_transaction_lifecycle_order(database) -> None:  # noqa: F811
+async def test_job_counters_do_not_block_other_tenants(database) -> None:  # noqa: F811
     _, schema = database
     async with connect(database) as first, connect(database, user="u2") as second:
         for conn, user in ((first, "u1"), (second, "u2")):
@@ -206,19 +206,14 @@ async def test_job_counters_follow_transaction_lifecycle_order(database) -> None
                 schema_name=schema,
             )
         await second.execute("UPDATE job SET status = 'running' WHERE id = 'u2'")
-        async with asyncio.TaskGroup() as tasks, first.transaction():
-            # process_one holds both counters across two statements. complete_one must wait
-            # for running without holding done, even when that bucket does not yet exist.
+        async with first.transaction():
+            # process_one keeps its transaction open across the handler. A separate complete_one
+            # must commit before that handler returns, even if both jobs have the same kind.
             await first.execute("UPDATE job SET status = 'running' WHERE id = 'u1'")
-            tasks.create_task(second.execute("UPDATE job SET status = 'done' WHERE id = 'u2'"))
             async with asyncio.timeout(5):
-                while True:
-                    cursor = await first.execute(
-                        "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", (second.info.backend_pid,)
-                    )
-                    if await cursor.fetchone() == (True,):
-                        break
-                    await asyncio.sleep(0.01)
+                await second.execute("UPDATE job SET status = 'done' WHERE id = 'u2'")
+            visible = await read_operational_telemetry(second, schema_name=schema)
+            assert visible.queue_counts == {("semantic_extraction", "queued"): 1, ("semantic_extraction", "done"): 1}
             await first.execute("UPDATE job SET status = 'done' WHERE id = 'u1'")
         counts = await read_operational_telemetry(first, schema_name=schema)
         assert counts.queue_counts == {("semantic_extraction", "done"): 2}

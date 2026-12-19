@@ -11,6 +11,7 @@ DROP FUNCTION sync_erasure_journal_insert();
 DROP FUNCTION sync_queue_metrics_delete();
 DROP FUNCTION sync_queue_metrics_update();
 DROP FUNCTION sync_queue_metrics_insert();
+DROP FUNCTION add_queue_delta(text, text, bigint);
 DROP TABLE maintenance_status;
 DROP TABLE erasure_journal_status;
 DROP TABLE queue_metrics_aggregate;

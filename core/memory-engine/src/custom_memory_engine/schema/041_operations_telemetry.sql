@@ -12,15 +12,35 @@
 -- weakening of FORCE ROW LEVEL SECURITY on any tenant table.
 
 -- job.kind is open text. Collapse custom kinds before they enter the shared table.
--- Lock in lifecycle order across statements. A single-transaction worker holds queued and running
--- through completion, so a separate completion must lock running before either terminal counter.
+-- A bucket can have multiple signed partial counts. Only their sum represents queue depth.
+-- Reuse an unlocked row, or create one when all existing rows are busy. Even a transaction
+-- holding a job across a long handler must never prevent another tenant from progressing.
 CREATE TABLE queue_metrics_aggregate (
   kind       text NOT NULL,
   status     text NOT NULL,
-  job_count  bigint NOT NULL CHECK (job_count >= 0),
+  job_count  bigint NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  PRIMARY KEY (kind, status)
+  part       uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid()
 );
+
+CREATE FUNCTION add_queue_delta(metric_kind text, metric_status text, delta bigint) RETURNS void
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  UPDATE queue_metrics_aggregate
+     SET job_count = job_count + delta, updated_at = statement_timestamp()
+   WHERE part = (
+     SELECT part FROM queue_metrics_aggregate
+      WHERE kind = metric_kind AND status = metric_status
+      LIMIT 1 FOR UPDATE SKIP LOCKED
+   );
+  IF NOT FOUND THEN
+    INSERT INTO queue_metrics_aggregate (kind, status, job_count)
+    VALUES (metric_kind, metric_status, delta);
+  END IF;
+END
+$$;
+REVOKE ALL ON FUNCTION add_queue_delta(text, text, bigint) FROM PUBLIC;
 
 CREATE TABLE erasure_journal_status (
   id                   smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -54,20 +74,14 @@ SECURITY DEFINER
 AS $$
 DECLARE
   rec record;
-  now_ts timestamptz := statement_timestamp();
 BEGIN
   FOR rec IN
     SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
            status, count(*)::bigint AS delta
       FROM new_rows
      GROUP BY 1, 2
-     ORDER BY 1, CASE status WHEN 'queued' THEN 1 WHEN 'running' THEN 2 ELSE 3 END, status
   LOOP
-    INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
-    VALUES (rec.metric_kind, rec.status, rec.delta, now_ts)
-    ON CONFLICT (kind, status) DO UPDATE
-      SET job_count = queue_metrics_aggregate.job_count + EXCLUDED.job_count,
-          updated_at = now_ts;
+    PERFORM add_queue_delta(rec.metric_kind, rec.status, rec.delta);
   END LOOP;
   RETURN NULL;
 END
@@ -79,7 +93,6 @@ SECURITY DEFINER
 AS $$
 DECLARE
   rec record;
-  now_ts timestamptz := statement_timestamp();
 BEGIN
   FOR rec IN
     SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
@@ -91,20 +104,8 @@ BEGIN
       ) AS combined
      GROUP BY 1, 2
     HAVING sum(delta) <> 0
-     ORDER BY 1, CASE status WHEN 'queued' THEN 1 WHEN 'running' THEN 2 ELSE 3 END, status
   LOOP
-    IF rec.delta > 0 THEN
-      INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
-      VALUES (rec.metric_kind, rec.status, rec.delta, now_ts)
-      ON CONFLICT (kind, status) DO UPDATE
-        SET job_count = queue_metrics_aggregate.job_count + EXCLUDED.job_count,
-            updated_at = now_ts;
-    ELSE
-      UPDATE queue_metrics_aggregate
-         SET job_count = job_count + rec.delta,
-             updated_at = now_ts
-       WHERE kind = rec.metric_kind AND status = rec.status;
-    END IF;
+    PERFORM add_queue_delta(rec.metric_kind, rec.status, rec.delta);
   END LOOP;
   RETURN NULL;
 END
@@ -116,19 +117,14 @@ SECURITY DEFINER
 AS $$
 DECLARE
   rec record;
-  now_ts timestamptz := statement_timestamp();
 BEGIN
   FOR rec IN
     SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
-           status, count(*)::bigint AS delta
+           status, -count(*)::bigint AS delta
       FROM old_rows
      GROUP BY 1, 2
-     ORDER BY 1, CASE status WHEN 'queued' THEN 1 WHEN 'running' THEN 2 ELSE 3 END, status
   LOOP
-    UPDATE queue_metrics_aggregate
-       SET job_count = job_count - rec.delta,
-           updated_at = now_ts
-     WHERE kind = rec.metric_kind AND status = rec.status;
+    PERFORM add_queue_delta(rec.metric_kind, rec.status, rec.delta);
   END LOOP;
   RETURN NULL;
 END
@@ -288,6 +284,10 @@ DECLARE
   engine_schema text := pg_catalog.current_schema();
   fn text;
 BEGIN
+  EXECUTE pg_catalog.format(
+    'ALTER FUNCTION %I.add_queue_delta(text, text, bigint) SET search_path = %I, pg_catalog, pg_temp',
+    engine_schema, engine_schema
+  );
   FOREACH fn IN ARRAY ARRAY[
     'sync_queue_metrics_insert',
     'sync_queue_metrics_update',
