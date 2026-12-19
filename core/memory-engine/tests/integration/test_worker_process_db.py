@@ -20,6 +20,7 @@ import asyncio
 import json
 import os
 import signal
+import socket
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -28,6 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import pytest
 import uvicorn
 from psycopg import AsyncConnection, sql
@@ -169,6 +171,7 @@ async def rig(database) -> AsyncIterator[Rig]:  # noqa: F811
             "CME_EXTRACTOR_MODEL": "stub-extractor",
             "CME_ADJUDICATE": "0",
             "CME_WORKER_IDLE_POLL": "0.2",
+            "CME_WORKER_PORT": "0",
         }
         try:
             yield Rig(owner, schema, env, model)
@@ -260,3 +263,67 @@ async def test_a_missing_variable_is_exit_two_and_names_the_variable_not_a_value
         assert code == 2
         assert "cme_runtime_role_required" in stderr
         assert r.env["CME_DATABASE_URL"] not in stderr
+
+
+async def test_the_worker_process_serves_http_healthz_and_metrics(database) -> None:  # noqa: F811
+    """``V2-D144``: the real ``scripts/run_worker.py`` process exposes ``/healthz`` and ``/metrics`` over TCP."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
+        probe_sock.bind(("127.0.0.1", 0))
+        port = probe_sock.getsockname()[1]
+
+    async with rig(database) as r:
+        r.env["CME_WORKER_HOST"] = "127.0.0.1"
+        r.env["CME_WORKER_PORT"] = str(port)
+        r.env["CME_WORKER_CONCURRENCY"] = "2"
+        await r.enqueue("t-http", 1)
+        process = await r.start()
+        try:
+            await r.wait_for("job-t-http", "done")
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=5.0) as client:
+                healthz = None
+                for _ in range(50):
+                    try:
+                        healthz = await client.get("/healthz")
+                        if healthz.status_code == 200:
+                            break
+                    except httpx.HTTPError:
+                        pass
+                    await asyncio.sleep(0.1)
+                assert healthz is not None and healthz.status_code == 200
+                assert healthz.json()["status"] == "ok"
+
+                metrics = await client.get("/metrics")
+                assert metrics.status_code == 200
+                assert "cme_worker_db_connected 1" in metrics.text
+                assert 'cme_worker_jobs_total{kind="semantic_extraction",outcome="done"} 1' in metrics.text
+                assert "cme_queue_metrics_available 1" in metrics.text
+                assert "alice" not in metrics.text
+                assert TEXT not in metrics.text
+        finally:
+            assert await stop(process, signal.SIGTERM) == 0
+
+
+async def test_worker_keeps_retrying_after_startup_pool_timeout(database) -> None:  # noqa: F811
+    """A timed-out initial checkout must leave the pool usable for another attempt."""
+    async with rig(database) as r:
+        with socket.socket() as offline:
+            offline.bind(("127.0.0.1", 0))
+            r.env.update(
+                CME_DATABASE_URL=f"postgresql://cme_test@127.0.0.1:{offline.getsockname()[1]}/cme_compatibility",
+                CME_WORKER_RECONNECT_INITIAL_SECONDS="0.05",
+                CME_WORKER_RECONNECT_MAX_SECONDS="0.1",
+                PYTHONUNBUFFERED="1",
+            )
+            process = await r.start()
+            try:
+                assert process.stdout is not None
+                async with asyncio.timeout(25):
+                    retries = 0
+                    while retries < 2:
+                        line = await process.stdout.readline()
+                        assert line, "worker exited during startup retry"
+                        if b"slow_lane_pool_startup_retry" in line:
+                            retries += 1
+            finally:
+                if process.returncode is None:
+                    assert await stop(process, signal.SIGTERM) == 0

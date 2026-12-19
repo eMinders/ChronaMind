@@ -10,7 +10,6 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from typing import Literal, Protocol, cast
 
 from chronamind_cognition.scheduler import (
@@ -19,6 +18,7 @@ from chronamind_cognition.scheduler import (
     ReflectionLimits,
     ReflectionLook,
     ReflectionQueue,
+    ReflectionStore,
     enqueue_reflection,
     run_reflection,
 )
@@ -82,8 +82,10 @@ async def replay(
     methods: Mapping[str, Mapping[str, str]],
     events: Sequence[str],
     source_ids: Sequence[str],
-    queue_path: str | Path,
+    queue_store: str | ReflectionStore,
     blocks: Sequence[CompletedBlock],
+    *,
+    queue_name: str = "default",
 ) -> ArmResult:
     """Run identical public Tier-C correction and scheduler work in one isolated arm."""
     if mode not in ("sticky", "nosticky") or len(source_ids) != 3 * (CYCLES + 1) or len(events) != len(source_ids):
@@ -102,8 +104,7 @@ async def replay(
         if getattr(artifact, "content", None) != text or getattr(artifact, "channel", None) != "facts":
             raise ValueError("paired_observation_mismatch")
     scheduled_engine: PublicEngine = engine
-    queue = ReflectionQueue(Path(queue_path), limits=limits)
-    queue_path = Path(queue_path)
+    queue = ReflectionQueue(queue_store, limits=limits, queue_name=queue_name)
     initial_ids: list[str] = []
     for index, job in enumerate(JOBS[:2]):
         receipt = await engine.call(

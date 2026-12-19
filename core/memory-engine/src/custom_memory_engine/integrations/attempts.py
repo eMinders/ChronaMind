@@ -1,6 +1,6 @@
 """A deployment can observe each physical request, including transport and adaptation retries."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from time import monotonic_ns
@@ -24,7 +24,7 @@ class AttemptUsage:
 
 
 class AttemptObserver(Protocol):
-    def reserve(self) -> Callable[[AttemptUsage], None]: ...
+    def reserve(self) -> Callable[[AttemptUsage], Awaitable[None] | None]: ...
 
 
 observer: ContextVar[AttemptObserver | None] = ContextVar("cognition_attempt_observer", default=None)
@@ -67,8 +67,10 @@ async def post(
             provider = "gemini"
             logger.info("embedding_request_usage", success=success, prompt_tokens=inputs)
         if finish is not None:
-            finish(
+            pending = finish(
                 AttemptUsage(
                     success, monotonic_ns() - started, inputs, outputs, request_id, provider, gemini_embedding_model
                 )
             )
+            if pending is not None:
+                await pending

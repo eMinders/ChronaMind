@@ -59,6 +59,9 @@ DOMAIN_TABLES = frozenset(
         "erased_turn",  # migration 33 (T-46, V2-D125)
         "restore_reconciliation",  # migration 33 (T-46, V2-D125)
         "cost_event",  # migration 36 (C-027)
+        "queue_metrics_aggregate",  # migration 41 (V2-D144)
+        "erasure_journal_status",  # migration 41 (V2-D144, T-48)
+        "maintenance_status",  # migration 41 (V2-D144)
     }
 )
 HISTORY_TABLE = "_cme_schema_migrations"

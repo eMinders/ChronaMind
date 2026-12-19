@@ -56,6 +56,10 @@ GRANT SELECT, INSERT ON
   {{schema}}.erasure_marker, {{schema}}.erased_turn, {{schema}}.restore_reconciliation
   TO {{role}};
 GRANT SELECT, INSERT, DELETE ON {{schema}}.cost_event TO {{role}};
+-- migration 41 (V2-D144, T-45, T-48): content-free, tenant-free operational telemetry is read-only for the runtime.
+GRANT SELECT ON
+  {{schema}}.queue_metrics_aggregate, {{schema}}.erasure_journal_status, {{schema}}.maintenance_status
+  TO {{role}};
 
 -- @verify-rls
 -- Returns one row per user-scoped table that lacks ENABLE or FORCE ROW LEVEL SECURITY.
