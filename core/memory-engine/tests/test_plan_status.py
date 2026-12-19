@@ -25,7 +25,7 @@ def _load_plan_status() -> ModuleType:
 def test_collect_status_matches_executable_contracts() -> None:
     plan_status = _load_plan_status()
     status = plan_status.collect_status()
-    assert status.api_operations == 34
+    assert status.api_operations == 35
     assert status.tier_b_operations == 20
     assert status.unwired_operations == ()
     assert status.schema_version >= 39
@@ -76,5 +76,5 @@ def test_plan_status_cli_json_and_check_modes() -> None:
     )
     assert res_json.returncode == 0, res_json.stderr
     payload = json.loads(res_json.stdout)
-    assert payload["api_operations"] == 34
+    assert payload["api_operations"] == 35
     assert payload["unwired_operations"] == []

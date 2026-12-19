@@ -28,8 +28,10 @@ from custom_memory_engine.api.runtime import Runtime
 from custom_memory_engine.engine.export import (
     ExportError,
     ExportManifest,
+    ExportPayload,
     export_snapshot,
     parse_selectors,
+    serve_snapshot,
 )
 from custom_memory_engine.scope.access import ReadEntry, ReadSet, Selector, SelectorMode
 
@@ -62,6 +64,35 @@ class ExportHandlers:
             except ExportError as exc:
                 code = "resource_limit" if exc.code == "export_exceeds_artifact_limit" else "validation_error"
                 raise EntryError(code, exc.code) from exc
+
+    async def serve_export(self, call: Call) -> ExportPayload:
+        """Serve one manifest captured by the caller, unless a deletion has advanced its epoch (channel 11)."""
+        snapshot_id = call.arguments.get("snapshot_id")
+        if not isinstance(snapshot_id, str) or not snapshot_id.strip():
+            raise EntryError("validation_error", "snapshot_id_required")
+        user = call.ctx.principal
+        async with self.runtime.session(user) as connection:
+            try:
+                manifest, ids = await serve_snapshot(
+                    connection,
+                    user_id=user,
+                    snapshot_id=snapshot_id,
+                    schema_name=self.runtime.schema_name,
+                )
+            except ExportError as exc:
+                if exc.code == "snapshot_not_found":
+                    # RLS hides another caller's manifest exactly like an absent one (T-11, T-18).
+                    raise EntryError("forbidden") from None
+                raise EntryError("precondition_failed", exc.code) from exc
+        return ExportPayload(
+            snapshot_id=manifest.snapshot_id,
+            captured_epoch=manifest.captured_epoch,
+            artifact_count=manifest.artifact_count,
+            manifest_digest=manifest.manifest_digest,
+            scope_paths=manifest.scope_paths,
+            captured_at=manifest.captured_at,
+            artifact_ids=ids,
+        )
 
     @staticmethod
     def _narrow(read_set: ReadSet, requested: tuple[str | Selector, ...]) -> ReadSet:
@@ -99,7 +130,7 @@ class ExportHandlers:
 def register_export_handlers(engine: Engine, runtime: Runtime) -> ExportHandlers:
     """Wire ``export`` onto ``engine``. The entry point's contract owns the tier and the condition codes."""
     handlers = ExportHandlers(runtime)
-    table: Mapping[str, Handler] = {"export": handlers.export}
+    table: Mapping[str, Handler] = {"export": handlers.export, "serve_export": handlers.serve_export}
     for name, handler in table.items():
         engine.register(name, handler)
     return handlers

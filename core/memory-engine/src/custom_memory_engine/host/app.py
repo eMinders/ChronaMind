@@ -31,7 +31,7 @@ import itertools
 import json
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -46,7 +46,7 @@ from starlette.routing import Route
 from custom_memory_engine.api.entry import EntryError
 from custom_memory_engine.host.credentials import DelegationRefused
 from custom_memory_engine.host.metrics import PROMETHEUS_CONTENT_TYPE
-from custom_memory_engine.host.service import HostService
+from custom_memory_engine.host.service import API_VERSION_HEADER, HostService
 
 logger = structlog.get_logger(__name__)
 
@@ -91,6 +91,24 @@ def create_app(service: HostService) -> Starlette:
         # unique per request and never derived from content; the counter defeats a same-clock collision and the random
         # suffix makes the value useless for inferring host uptime (a raw monotonic clock would be)
         request_id = f"req_{next(REQUEST_COUNTER):x}_{secrets.token_hex(4)}"
+        version_headers = service.version_headers()
+        try:
+            # Negotiate before authentication: a caller speaking an unsupported version gets a static refusal rather
+            # than a guess, and the advertised version header is on the refusal too.
+            negotiated = service.negotiate_api_version(request.headers.get(API_VERSION_HEADER))
+        except EntryError as error:
+            return _error(
+                error.code,
+                request_id,
+                status=_status_for(error.code),
+                started=started,
+                operation=None,
+                tier=None,
+                detail=error.detail,
+                service=service,
+                extra_headers=version_headers,
+            )
+        version_headers = service.version_headers(negotiated)
         caller = service.credentials.authenticate(request.headers.get("authorization"))
         if caller is None:
             # 401 with no body detail: whether a token exists and whether it is close are not questions this answers.
@@ -102,6 +120,7 @@ def create_app(service: HostService) -> Starlette:
                 operation=None,
                 tier=None,
                 service=service,
+                extra_headers=version_headers,
             )
         try:
             body = await _body(request, service.settings.max_body_bytes)
@@ -118,6 +137,7 @@ def create_app(service: HostService) -> Starlette:
                 operation=None,
                 tier=caller.credential.tier,
                 service=service,
+                extra_headers=version_headers,
             )
         try:
             credential = service.credentials.acting_credential(caller, principal)
@@ -131,6 +151,7 @@ def create_app(service: HostService) -> Starlette:
                 tier=caller.credential.tier,
                 detail=refusal.detail,
                 service=service,
+                extra_headers=version_headers,
             )
         try:
             result = await service.call(credential, operation, arguments, delegated=caller.may_delegate)
@@ -144,6 +165,7 @@ def create_app(service: HostService) -> Starlette:
                 tier=credential.tier,
                 detail=error.detail,
                 service=service,
+                extra_headers=version_headers,
             )
         except Exception as error:  # noqa: BLE001 - the last resort, and it must not disclose the exception
             logger.error(
@@ -157,6 +179,7 @@ def create_app(service: HostService) -> Starlette:
                 operation=operation,
                 tier=credential.tier,
                 service=service,
+                extra_headers=version_headers,
             )
         duration_seconds = time.perf_counter() - started
         service.metrics.record_call(
@@ -173,7 +196,10 @@ def create_app(service: HostService) -> Starlette:
             request_id=request_id,
             duration_ms=round(duration_seconds * 1000, 2),
         )
-        return JSONResponse({"result": _jsonable(result)}, headers={"x-request-id": request_id})
+        return JSONResponse(
+            {"result": _jsonable(result)},
+            headers={**version_headers, "x-request-id": request_id},
+        )
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
@@ -261,6 +287,7 @@ def _error(
     tier: str | None,
     detail: str | None = None,
     service: HostService | None = None,
+    extra_headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     """A static error body: the code, its sub-code when it is one, and a request id. Never a message."""
     payload: dict[str, object] = {"error": {"code": code}}
@@ -284,7 +311,10 @@ def _error(
         request_id=request_id,
         duration_ms=round(duration_seconds * 1000, 2),
     )
-    return JSONResponse(payload, status_code=status, headers={"x-request-id": request_id})
+    headers = {"x-request-id": request_id}
+    if extra_headers:
+        headers.update(extra_headers)
+    return JSONResponse(payload, status_code=status, headers=headers)
 
 
 def _jsonable(value: Any) -> Any:

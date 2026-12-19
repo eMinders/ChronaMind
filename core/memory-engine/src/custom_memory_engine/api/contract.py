@@ -163,6 +163,7 @@ OPERATIONS: tuple[Operation, ...] = (
     _op("delete", "Delete", "C", ("scope", "target_ref", "deletion_epoch"), "DeletionReceipt",
         ("retryable_conflict",), ("scope_writable",), deletes=True),
     _op("export", "Export", "C", ("selectors",), "ExportSnapshot", ("resource_limit",)),
+    _op("serve_export", "Export", "C", ("snapshot_id",), "ExportPayload", ("precondition_failed",)),
     _op("create_scope", "Scope", "C", ("parent", "segment", "kind", "idempotency_key"), "ScopePath",
         conditions=("namespace_owner_only",)),
     _op("grant_access", "Scope", "C", ("scope", "principal", "idempotency_key"), "GrantId",

@@ -4,7 +4,7 @@
 
 ## 1. Current Baseline (Auto-Derived)
 
-The bi-temporal substrate (`001`–`040`), scope-based RLS isolation, 34/34 wired public API operations (including public `ingest_turn` and app-to-engine slow-lane convergence, `V2-D140`, plus host profile/key/selector hardening, `V2-D141`), four-channel staged retrieval, two-phase deletion closure with erasure-journal restore reconciliation, two-lane semantic engine, evolving user model, HTTP host, and deployment smoke checks are implemented and enforced in CI.
+The bi-temporal substrate (`001`–`040`), scope-based RLS isolation, 35/35 wired public API operations (including public `ingest_turn` and app-to-engine slow-lane convergence, `V2-D140`, plus host profile/key/selector hardening, `V2-D141`), four-channel staged retrieval, two-phase deletion closure with erasure-journal restore reconciliation, two-lane semantic engine, evolving user model, HTTP host, and deployment smoke checks are implemented and enforced in CI.
 
 Derive live counts directly from executable contracts and code:
 

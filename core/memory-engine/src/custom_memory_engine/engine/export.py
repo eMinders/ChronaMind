@@ -54,6 +54,24 @@ MAX_EXPORT_SELECTORS = MAX_READ_SCOPE_PREFIXES
 
 
 @dataclass(frozen=True, slots=True)
+class ExportPayload:
+    """A servable manifest plus the ids it names (``serve_export``, ``V2-D99``).
+
+    ``export`` returns the content-free :class:`ExportManifest`; ``serve_export`` returns this payload, which adds
+    the manifest's ``artifact_ids``.  The ids are the caller's own readable versions, so this is the only place the
+    export surface names artifacts, and only while the manifest's epoch is still current (channel 11).
+    """
+
+    snapshot_id: str
+    captured_epoch: int
+    artifact_count: int
+    manifest_digest: str
+    scope_paths: tuple[str, ...]
+    captured_at: datetime
+    artifact_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ExportManifest:
     """The answer. Counts, a digest and paths — never an id of a memory and never content."""
 
@@ -326,6 +344,7 @@ __all__ = [
     "MAX_EXPORT_SELECTORS",
     "ExportError",
     "ExportManifest",
+    "ExportPayload",
     "export_snapshot",
     "manifest_digest",
     "parse_selector",

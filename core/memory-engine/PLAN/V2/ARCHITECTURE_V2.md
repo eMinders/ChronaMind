@@ -390,7 +390,7 @@ operation a tier needs appears here, and nothing outside it exists.**
 | **Adjudicate** | `adjudicate`, `dissent`, `lift` | — | ✓ | User/system correction of `contested` items. **Deliberately not available to Tier B**: a reflection service must not be able to silence a conflict by adjudicating it, nor lift a user's dissent. |
 | **Maintain** | `purge_working`, `expire`, `rebuild_index`, `register_method` | — | ✓ | Administrative: admin role within Tier C (`V2-D47`); `purge_working` is scope-scoped and audited; the method registry is append-only. |
 | **Delete** | `delete` | **—** | ✓ | Tier B can never delete. It can only `retract_own` artifacts whose method it produced. |
-| **Export** | `export` | — | ✓ | User-facing data export; excludes content whose deletion is pending. |
+| **Export** | `export`, `serve_export` | — | ✓ | User-facing data export; excludes content whose deletion is pending. `serve_export` serves a recorded manifest's payload subject to channel 11 epoch invalidation (`V2-D99`). |
 | **Observe** | `stats`, `cost` | ✓ | ✓ | Support/coverage/usage/cost; never content of other scopes. |
 | **Scope** | `create_scope`, `grant_access`, `revoke_access`, `set_visibility`, `move` | — | ✓ | Scope administration (`V2-D46`, `V2-D113`); owner of the namespace only; Tier B can never change access or visibility. |
 
@@ -403,7 +403,7 @@ operation, so that sentence was self-contradictory. The precise rule is: Tier B 
 `refute` when the refutation is evidenced, and has **no** operation that moves anything
 to `asserted`.
 
-> **`V2-D46`, `V2-D47`, `V2-D105`, `V2-D129`, `V2-D140`:** The full public API comprises **34 operations** (**20** accessible to Tier B), including `ingest_turn` (`V2-D140`), `dissent` (`USER_MODEL.md` §3), `lift`, `constraints`, `create_entity`, `register_method`, and the Scope class (`move` within the owner's namespace). Admin is a role within Tier C. See [`API_V2.md`](API_V2.md) §3.
+> **`V2-D46`, `V2-D47`, `V2-D99`, `V2-D105`, `V2-D129`, `V2-D140`:** The full public API comprises **35 operations** (**20** accessible to Tier B), including `ingest_turn` (`V2-D140`), `serve_export` (`V2-D99`), `dissent` (`USER_MODEL.md` §3), `lift`, `constraints`, `create_entity`, `register_method`, and the Scope class (`move` within the owner's namespace). Admin is a role within Tier C. See [`API_V2.md`](API_V2.md) §3.
 
 ### 8.2 `stats` is the only way Tier B sees evidence
 

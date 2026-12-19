@@ -60,6 +60,8 @@ Stats          { artifact_id, kind, lifecycle, verification, support_count, coun
                  derivation_sources, verified_on, held_out_split_id, negative_control_slice_id, windows_disjoint,
                  artifact_pinning_status, pinning_label, verified_support_ids, verified_held_out_ids,
                  verified_negative_control_ids, staleness, deletion_epoch?, outcomes? }  # ids/stats only, never content
+ExportPayload  { snapshot_id, captured_epoch, artifact_count, manifest_digest, scope_paths, captured_at,
+                 artifact_ids }   # manifest plus the frozen artifact ids it covers; never content
 Precondition   { op: 'scope_within', scope: str }                      # the request's scope lies in this subtree
              | { op: 'exists'|'absent', match: { kind?, lifecycle?, facet?, predicate? } }   # 1-4 keys
                                                  # a procedure's preconditions are a conjunction; [] = always applicable
@@ -81,9 +83,9 @@ channel-ordered `(artifact_id, bundle)` view of those same items. Audit rows nev
 
 ## 3. Operations and tiers (the tier matrix, `MA-015`)
 
-`✓` = permitted, `—` = not permitted (calling it is `forbidden`). **34 operations, eleven capability classes**:
+`✓` = permitted, `—` = not permitted (calling it is `forbidden`). **35 operations, eleven capability classes**:
 the 23 of `ARCHITECTURE_V2.md` 8.1 as approved (`V2-D39`), the six added by `V2-D46` (`dissent`, `create_entity`,
-`register_method`, `create_scope`, `grant_access`, `revoke_access`), the two of `V2-D105` (`lift`, `constraints`), `set_visibility` (`V2-D113`), `move` (`V2-D129`), and `ingest_turn` (`V2-D140`). 20 are open to Tier B.
+`register_method`, `create_scope`, `grant_access`, `revoke_access`), the two of `V2-D105` (`lift`, `constraints`), `set_visibility` (`V2-D113`), `move` (`V2-D129`), `ingest_turn` (`V2-D140`), and `serve_export` (`V2-D99`). 20 are open to Tier B.
 
 **Tiers (`V2-D47`).** There are two tiers, taken from the authenticated credential. **Admin is a role within
 Tier C**, not a third tier: an admin-only operation (`Admin` ✓, `Tier C` —) needs a Tier C credential that holds
@@ -127,6 +129,7 @@ lineage produced; Tier C: its own assertions), `scope_writable` (`scope.access.a
 | 22 | Maintain | `register_method` | — | — | ✓ | — |
 | 23 | Delete | `delete` | — | ✓ | ✓ | `scope_writable` |
 | 24 | Export | `export` | — | ✓ | ✓ | — |
+| 35 | Export | `serve_export` | — | ✓ | ✓ | — |
 | 25 | Scope | `create_scope` | — | ✓ | ✓ | `namespace_owner_only` |
 | 26 | Scope | `grant_access` | — | ✓ | ✓ | `namespace_owner_only` |
 | 27 | Scope | `revoke_access` | — | ✓ | ✓ | `namespace_owner_only` |
@@ -505,6 +508,14 @@ set without ever promoting `private` visibility to descendant scopes); `ExportMa
 canonical requested scope paths while `artifact_ids` / `manifest_digest` reflect the narrowed selection. A snapshot
 made before a deletion must not be served after it (channel 11). *Errors:* `forbidden`, `resource_limit`.
 
+**`serve_export(ctx, snapshot_id) → ExportPayload`** (`V2-D99`)
+Returns a previously recorded export manifest and the frozen artifact ids it covers. Tier C only: serving a snapshot
+is a bulk read of the caller's read set, so Tier B cannot call it. A snapshot belonging to another user or missing from
+the caller's read scope is `forbidden` (indistinguishable from absent, `T-11`). A snapshot captured before a later
+deletion in the same user's namespace is refused with `precondition_failed` (`snapshot_invalidated_by_a_deletion`,
+channel 11), and an inconsistent manifest is `precondition_failed` (`snapshot_manifest_is_inconsistent`). *Errors:*
+`forbidden`, `precondition_failed`, `validation_error`.
+
 ### 4.10 Scope — Tier C only (`V2-D46`)
 
 Scope administration is part of the engine API, because it decides every read set (`ARCHITECTURE_V2.md` 8:
@@ -624,7 +635,7 @@ application computed. Each layer is tested alone; the application read set is pr
 
 | Criterion | Where |
 |---|---|
-| All operations present exactly once, each with signature, tiers and error contract | section 3 (33 rows), section 4, section 1.1; `tests/test_api_contract.py` |
+| All operations present exactly once, each with signature, tiers and error contract | section 3 (35 rows), section 4, section 1.1; `tests/test_api_contract.py` |
 | Every Tier B prohibition stated and labelled for `MA-015` | 3.1 (TB1-TB10, AD1), each with a test in `tests/test_tier_permissions.py` |
 | No-oracle error rule with exact codes | 1.1 (`forbidden` for absent and unreadable alike; static codes) |
 | `V2-D07` contradiction resolved by an approved record, cited | header (`V2-D39`) |

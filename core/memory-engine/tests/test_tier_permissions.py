@@ -111,6 +111,7 @@ def test_tb9_tier_b_has_no_maintain_export_or_scope_operation() -> None:
         "rebuild_index",
         "register_method",
         "export",
+        "serve_export",
         "create_scope",
         "grant_access",
         "revoke_access",
