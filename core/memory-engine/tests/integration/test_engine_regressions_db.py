@@ -288,8 +288,8 @@ async def test_recent_turn_context_omits_erased_turns_while_keeping_unmarked_tur
             occurred_at=NOW + timedelta(seconds=20),
         )
         async with runtime.session("alice") as session:
-            for turn in (t_keep, t_erased, t_target):
-                await persist_turn(session, turn, schema_name=schema)
+            for context_turn in (t_keep, t_erased, t_target):
+                await persist_turn(session, context_turn, schema_name=schema)
 
         # Mark the middle turn as erased (simulating a deletion that retained the turn row with an erased_turn marker).
         async with conn.transaction():
