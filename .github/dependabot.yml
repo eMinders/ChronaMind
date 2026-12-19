@@ -14,6 +14,9 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     ignore:
+      # Native Messages gateways require x-api-key. SDK 2 uses Bearer authentication.
+      - dependency-name: anthropic
+        update-types: ["version-update:semver-major"]
       # Langfuse 5 removed public trace listing (api.trace.list), which evals/ is built on (pyproject.toml pins <5).
       - dependency-name: langfuse
         update-types: ["version-update:semver-major"]
