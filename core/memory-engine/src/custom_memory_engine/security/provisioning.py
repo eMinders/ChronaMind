@@ -86,6 +86,9 @@ TABLE_GRANTS: dict[str, frozenset[str]] = {
     "erased_turn": _APPEND,
     "restore_reconciliation": _APPEND,
     "cost_event": frozenset({"SELECT", "INSERT", "DELETE"}),
+    "queue_metrics_aggregate": frozenset({"SELECT"}),
+    "erasure_journal_status": frozenset({"SELECT"}),
+    "maintenance_status": frozenset({"SELECT"}),
 }
 
 

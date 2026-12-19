@@ -4,7 +4,7 @@ import json
 from collections.abc import Mapping
 from datetime import timedelta
 from hashlib import sha256
-from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -81,7 +81,6 @@ def _wire(request: httpx.Request, relation: Predicate = RELATION) -> httpx.Respo
 )
 async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_the_relation(
     database,  # noqa: F811
-    tmp_path: Path,
     relation,
     first,
     second,
@@ -89,7 +88,9 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
     flush_failure,
 ):
     ctx = caller("alice", "B")
-    queue = ReflectionQueue(tmp_path / "jobs", ReflectionLimits(8, 2, 10, 1, 8, 1, 32))
+    dsn = database[0].database_url.get_secret_value()
+    queue_name = "discover-" + uuid4().hex[:8]
+    queue = ReflectionQueue(dsn, ReflectionLimits(8, 2, 10, 1, 8, 1, 32), queue_name=queue_name)
     async with world(database) as (conn, engine, _):
         sources = []
         for i, text in enumerate([first, second], 2):
@@ -137,7 +138,7 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
                 InjectedFailure(),
                 ctx,
                 work,
-                queue=ReflectionQueue(queue.path, queue.limits),
+                queue=ReflectionQueue(dsn, queue.limits, queue_name=queue_name),
                 clock=lambda: 0,
                 embedder=_Embedding(),
                 provider=SemanticProvider(client),
@@ -176,9 +177,10 @@ async def test_public_discovery_submits_an_inference_only_when_the_turns_ground_
         assert isinstance(other, CostReport) and other.cognition is not None and not other.cognition.dimensions
 
 
-async def test_development_notification_refutes_the_inference_through_the_scheduler(database, tmp_path):  # noqa: F811
+async def test_development_notification_refutes_the_inference_through_the_scheduler(database):  # noqa: F811
     ctx = caller("alice", "B")
-    queue = ReflectionQueue(tmp_path / "jobs", ReflectionLimits(8, 2, 10, 1, 8, 1, 32))
+    dsn = database[0].database_url.get_secret_value()
+    queue = ReflectionQueue(dsn, ReflectionLimits(8, 2, 10, 1, 8, 1, 32), queue_name="watcher-" + uuid4().hex[:8])
     async with world(database) as (conn, engine, _):
         await inferred(conn, "target")
         await grounded(conn, "evidence", content="A later observation")
@@ -194,9 +196,10 @@ async def test_development_notification_refutes_the_inference_through_the_schedu
         assert row.lifecycle == "retired"
 
 
-async def test_scheduled_facet_inference_and_unsubstantiated_verification(database, tmp_path):  # noqa: F811
+async def test_scheduled_facet_inference_and_unsubstantiated_verification(database):  # noqa: F811
     ctx = caller("alice", "B")
-    queue = ReflectionQueue(tmp_path / "queue", ReflectionLimits(4, 2, 30, 1, 256, 1, 32))
+    dsn = database[0].database_url.get_secret_value()
+    queue = ReflectionQueue(dsn, ReflectionLimits(4, 2, 30, 1, 256, 1, 32), queue_name="facet-" + uuid4().hex[:8])
     async with world(database) as (conn, engine, _):
         sources = tuple([await observed_turn(conn, engine, i, "blue") for i in (0, 1)])
         await conn.execute("SELECT set_config('app.clock', '', false)")

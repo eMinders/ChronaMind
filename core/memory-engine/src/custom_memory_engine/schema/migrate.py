@@ -68,6 +68,7 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     (38, "038_clock_audit_index.sql"),
     (39, "039_external_authority_rank.sql"),
     (40, "040_export_selector_limit.sql"),
+    (41, "041_operations_telemetry.sql"),
 )
 VERSION = MIGRATIONS[-1][0]
 OWNER_MARKER = "chronamind:RL-041:v1"
@@ -105,6 +106,9 @@ TABLES = (
     "erased_turn",
     "restore_reconciliation",
     "cost_event",
+    "queue_metrics_aggregate",
+    "erasure_journal_status",
+    "maintenance_status",
 )
 FUNCTIONS = (
     "clock_now",
@@ -147,9 +151,17 @@ FUNCTIONS = (
     "enforce_verification_artifacts",
     "guard_scope_identity",
     "guard_verification_pinning_status",
+    "add_queue_delta",
+    "sync_queue_metrics_insert",
+    "sync_queue_metrics_update",
+    "sync_queue_metrics_delete",
+    "sync_erasure_journal_insert",
+    "sync_erasure_journal_update",
+    "sync_erasure_journal_delete",
 )
 # Parameterized SQL argument lists for non-zero-arg functions in FUNCTIONS so reset drops them cleanly.
 FUNCTION_ARG_TYPES: Mapping[str, str] = {
+    "add_queue_delta": "text, text, bigint",
     "delete_exclusive_turns": "text, text[]",
     "clear_retired_tombstone_content": "text, text[]",
     "deletion_in_this_transaction": "text",

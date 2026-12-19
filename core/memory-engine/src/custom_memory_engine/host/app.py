@@ -78,8 +78,12 @@ def create_app(service: HostService) -> Starlette:
 
     async def metrics(_request: Request) -> Response:
         """Unauthenticated Prometheus v0.0.4 scrape endpoint; never carries tenant ids or caller content."""
-        queue_counts = await service.collect_queue_metrics()
-        payload = service.metrics.render(queue_counts=queue_counts)
+        telemetry = await service.collect_operational_telemetry()
+        payload = service.metrics.render(
+            queue_counts=telemetry.queue_counts,
+            journal=telemetry.journal,
+            maintenance=telemetry.maintenance,
+        )
         return Response(payload, media_type=PROMETHEUS_CONTENT_TYPE)
 
     async def call(request: Request) -> Response:

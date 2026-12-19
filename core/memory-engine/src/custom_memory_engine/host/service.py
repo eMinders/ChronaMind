@@ -22,7 +22,6 @@ from math import isfinite
 
 import structlog
 from psycopg import AsyncConnection, sql
-from psycopg.rows import tuple_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import ValidationError
 
@@ -40,6 +39,7 @@ from custom_memory_engine.host.credentials import HostCredentials
 from custom_memory_engine.host.limits import ConcurrencyLimiter, RateLimiter, ResourceLimitError
 from custom_memory_engine.host.metrics import HostMetrics
 from custom_memory_engine.profile import Profile, ProfileError, resolve_profile
+from custom_memory_engine.queue.telemetry import OperationalTelemetry, read_operational_telemetry
 from custom_memory_engine.scope.access import Selector, resolve_read_set
 from custom_memory_engine.scope.paths import MAX_READ_SCOPE_PREFIXES, ScopeError, user_scope
 from custom_memory_engine.scope.provenance import ProvenanceKey
@@ -308,37 +308,29 @@ class HostService:
             return False
         return True
 
-    async def collect_queue_metrics(self) -> dict[tuple[str, str], int] | None:
-        """Aggregate ``(kind, status)`` job counts without tenant or content identifiers, or ``None`` if unmeasured.
+    async def collect_operational_telemetry(self) -> OperationalTelemetry:
+        """Read content-free queue, erasure-journal lag (``T-48``), and maintenance telemetry without ``BYPASSRLS``.
 
-        ``job`` is under forced row-level security, so a session that cannot bypass it sees no tenant's rows and an
-        honest count is impossible: that is ``None`` (rendered as ``cme_queue_metrics_available 0``), never a zero. A
-        deployment that wants queue gauges on the host gives its login role ``BYPASSRLS``; otherwise the queue is
-        observed from the database directly (``deploy/README.md``). No privileged function is added for this.
+        Runs under ``SET LOCAL ROLE <runtime_role>`` against the migration-41 aggregate tables, which hold zero
+        tenant identifiers and grant ``SELECT`` only to the restricted runtime role (``V2-D144``, ``T-45``). Any
+        unreadable or unavailable section stays ``None`` so ``/metrics`` never renders a false zero.
         """
         if self._pool is None:
-            return None
-        counts: dict[tuple[str, str], int] = {}
+            return OperationalTelemetry()
         try:
             async with self._pool.connection(timeout=2.0) as connection:
-                async with connection.cursor(row_factory=tuple_row) as cursor:
-                    await cursor.execute(
-                        "SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user"
-                    )
-                    row = await cursor.fetchone()
-                    if row is None or not row[0]:
-                        return None
-                    await cursor.execute(
-                        sql.SQL("SELECT kind, status, count(*) FROM {} GROUP BY kind, status").format(
-                            sql.Identifier(self.settings.schema_name, "job")
-                        )
-                    )
-                    for kind, status, total in await cursor.fetchall():
-                        counts[(str(kind), str(status))] = int(total)
+                return await read_operational_telemetry(
+                    connection,
+                    schema_name=self.settings.schema_name,
+                    role=self.settings.role,
+                )
         except Exception as error:  # noqa: BLE001 - metrics scrape degrades gracefully
-            logger.warning("host_metrics_queue_query_failed", error_type=type(error).__name__)
-            return None
-        return counts
+            logger.warning("host_metrics_telemetry_query_failed", error_type=type(error).__name__)
+            return OperationalTelemetry()
+
+    async def collect_queue_metrics(self) -> dict[tuple[str, str], int] | None:
+        """Aggregate ``(kind, status)`` job counts without tenant identifiers or ``BYPASSRLS`` (``V2-D144``)."""
+        return (await self.collect_operational_telemetry()).queue_counts
 
     # -- the call ---------------------------------------------------------------------------------------------
 

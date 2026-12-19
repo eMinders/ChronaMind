@@ -44,10 +44,15 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` ย
 | `038_clock_audit_index.sql` | Migration 38 indexes clock allocation receipts by tenant (`A-014`). |
 | `039_external_authority_rank.sql` | Migration 39 (`V2-D140`): extends `memory_evidence.authority_rank` so authenticated `external` sources carrying `evidence_role` (`user`/`system`/`assistant`) preserve their speaker rank instead of demoting to `THIRD_PARTY`. |
 | `040_export_selector_limit.sql` | Migration 40 (`V2-D141`) widens `export_snapshot.scope_paths` CHECK bound from 8 to 16 selectors to match `API_V2.md` ยง6 (`MAX_SELECTORS = 16`). |
+| `041_operations_telemetry.sql` | Migration 41 (`V2-D144`, `T-45`, `T-48`): `queue_metrics_aggregate`, `erasure_journal_status`, and `maintenance_status` with statement-level `SECURITY DEFINER` triggers on `job` and `deletion_request`, exposing read-only tenant-free operational telemetry without granting `BYPASSRLS`. |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
 [`migrate.py`](migrate.py) implements the `RL-041` migration runner described below. `RL-042` owns transactional supersession and `archive_version`. `RL-043` owns retrieval functions as engine APIs. `bitemporal_on_full.sql` still defines the design-check query helpers locally so the 43 assertions can run before those tasks.
+
+## Operational telemetry without BYPASSRLS (migration 41, `V2-D144`)
+
+`job` and `deletion_request` enforce `FORCE ROW LEVEL SECURITY`, so a non-`BYPASSRLS` host login previously reported `cme_queue_metrics_available 0`. Migration 41 adds three non-tenant deployment aggregate tables (`queue_metrics_aggregate`, `erasure_journal_status`, and `maintenance_status`) with zero tenant identifiers or memory content. Statement-level `SECURITY DEFINER` triggers with pinned `search_path` (`<schema>, pg_catalog, pg_temp`) maintain `queue_metrics_aggregate` on every `job` insert/update/delete using signed partial counts. Writers reuse rows with `FOR UPDATE SKIP LOCKED` or insert a new part when busy. Readers sum all parts by kind and status. Custom kinds map to `_unknown`. The deletion triggers update `erasure_journal_status` on completed `deletion_request` changes; `deletion/journal.py::export_to_file` records export checkpoints and `worker/maintenance.py::run_maintenance_once` records non-dry-run maintenance health. The restricted runtime role holds `SELECT` only on all three tables. Rollback (`rollback/041_operations_telemetry.sql`) drops the triggers, functions, and tables and removes version 41 from `_cme_schema_migrations`.
 
 ## External speaker authority (migration 39, `V2-D140`)
 
