@@ -33,7 +33,7 @@ from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
-from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
+from custom_memory_engine.deletion.closure import current_deletion_epoch, guard_verification_commit
 from custom_memory_engine.scope.access import ReadSet, Selector, read_predicate_named
 from custom_memory_engine.scope.paths import MAX_READ_SCOPE_PREFIXES, ScopeError
 
@@ -69,6 +69,9 @@ class ExportPayload:
     scope_paths: tuple[str, ...]
     captured_at: datetime
     artifact_ids: tuple[str, ...]
+    #: The distinct scope paths the served ids live in, so the entry point can audit reads that left the caller's
+    #: namespace (``scope_read``).
+    read_scope_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,9 +310,10 @@ async def serve_snapshot(
 ) -> tuple[ExportManifest, tuple[str, ...]]:
     """Read one manifest back, refusing it if a deletion has intervened (channel 11). Returns ``(manifest, ids)``.
 
-    ``require_current_deletion_epoch`` is the same guard a verification commit uses (``F5``): it takes the per-user
-    advisory lock and compares, so a serve racing a deletion either completes before it or is refused after it. There
-    is no third outcome, which is what makes this a guarantee rather than a check.
+    ``guard_verification_commit`` is the same guard a verification commit uses (``F5``): it takes the per-user
+    advisory lock and compares, so a serve racing a deletion either completes before it or is refused after it. The
+    lock is transaction-scoped, so it is held until the caller's transaction ends. There is no third outcome, which is
+    what makes this a guarantee rather than a check.
     """
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
@@ -323,7 +327,7 @@ async def serve_snapshot(
     if row is None:
         raise ExportError("snapshot_not_found")
     try:
-        await require_current_deletion_epoch(connection, user_id, int(row[0]), schema_name=schema_name)
+        await guard_verification_commit(connection, user_id, int(row[0]), schema_name=schema_name)
     except Exception as error:  # noqa: BLE001 - StaleDeletionEpoch and its base both mean "not servable"
         raise ExportError("snapshot_invalidated_by_a_deletion") from error
     ids = tuple(str(item) for item in (row[5] or []))
@@ -339,6 +343,37 @@ async def serve_snapshot(
     )
 
 
+async def served_scopes(
+    connection: AsyncConnection,
+    *,
+    read_set: ReadSet,
+    ids: Sequence[str],
+    schema_name: str = "cme_engine",
+) -> tuple[str, ...]:
+    """Refuse a stored snapshot unless every id is still in the caller's *current* read set; return its scope paths.
+
+    A stored manifest records what the caller could read when it was captured. A grant revocation or a visibility
+    change does not advance the deletion epoch, so the epoch check alone would keep serving those ids. This re-applies
+    the same read predicate every read uses, under the caller's present read set. Any id that no longer matches refuses
+    the whole snapshot rather than returning a filtered prefix.
+    """
+    if not ids:
+        return ()
+    read_filter, parameters = read_predicate_named(read_set, "m.scope_path", "m.visibility")
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT m.id::text, m.scope_path FROM {v} AS m WHERE {where} AND m.id::text = ANY(%(served_ids)s)"
+            ).format(v=sql.Identifier(schema_name, "memory_version"), where=read_filter),
+            {**parameters, "served_ids": list(ids)},
+        )
+        rows = await cursor.fetchall()
+    scope_by_id = {str(row[0]): str(row[1]) for row in rows}
+    if any(artifact_id not in scope_by_id for artifact_id in ids):
+        raise ExportError("snapshot_no_longer_readable")
+    return tuple(sorted({scope_by_id[artifact_id] for artifact_id in ids}))
+
+
 __all__ = [
     "MAX_EXPORT_ARTIFACTS",
     "MAX_EXPORT_SELECTORS",
@@ -350,6 +385,7 @@ __all__ = [
     "parse_selector",
     "parse_selectors",
     "selectors",
+    "served_scopes",
     "serve_snapshot",
     "snapshot_id_for",
 ]

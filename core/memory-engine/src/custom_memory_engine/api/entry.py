@@ -567,6 +567,12 @@ class Engine:
                     scope_path = getattr(item, "scope_path", None)
                     if isinstance(scope_path, str) and not _within_callers_namespace(ctx.principal, scope_path):
                         cross.add(scope_path)
+            # A served export names artifact ids; the scopes those ids live in are the reads it made.
+            served = getattr(result, "read_scope_paths", ())
+            if isinstance(served, Sequence) and not isinstance(served, str | bytes):
+                for scope_path in served:
+                    if isinstance(scope_path, str) and not _within_callers_namespace(ctx.principal, scope_path):
+                        cross.add(scope_path)
         if not cross:
             return
         await self.scope_reads.record(ctx.principal, tuple(sorted(cross)))

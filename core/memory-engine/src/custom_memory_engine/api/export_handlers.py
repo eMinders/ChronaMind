@@ -31,6 +31,7 @@ from custom_memory_engine.engine.export import (
     ExportPayload,
     export_snapshot,
     parse_selectors,
+    served_scopes,
     serve_snapshot,
 )
 from custom_memory_engine.scope.access import ReadEntry, ReadSet, Selector, SelectorMode
@@ -79,6 +80,13 @@ class ExportHandlers:
                     snapshot_id=snapshot_id,
                     schema_name=self.runtime.schema_name,
                 )
+                # Same transaction as the epoch check, so the deletion lock taken there is still held here.
+                scopes = await served_scopes(
+                    connection,
+                    read_set=call.ctx.read_set,
+                    ids=ids,
+                    schema_name=self.runtime.schema_name,
+                )
             except ExportError as exc:
                 if exc.code == "snapshot_not_found":
                     # RLS hides another caller's manifest exactly like an absent one (T-11, T-18).
@@ -92,6 +100,7 @@ class ExportHandlers:
             scope_paths=manifest.scope_paths,
             captured_at=manifest.captured_at,
             artifact_ids=ids,
+            read_scope_paths=scopes,
         )
 
     @staticmethod
