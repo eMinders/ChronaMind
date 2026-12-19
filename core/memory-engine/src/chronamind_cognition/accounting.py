@@ -46,7 +46,7 @@ class ReflectionMeter:
         self.phase = ""
         self.wire_attempt = 0
 
-    def _add(
+    def _entry(
         self,
         operation: str,
         usage: AttemptUsage,
@@ -54,7 +54,7 @@ class ReflectionMeter:
         source: str,
         ref: str | None = None,
         retries: int = 0,
-    ) -> None:
+    ) -> tuple[str, int, str]:
         self.sequence += 1
         measurement = json.dumps(
             dict(
@@ -71,21 +71,23 @@ class ReflectionMeter:
                 model=usage.model,
             )
         )
-        entry = (self.batch, self.sequence, measurement)
-        if source == "engine":
-            self.final_cost = entry
-        else:
-            self.stage(*entry)
+        return self.batch, self.sequence, measurement
 
     def _reserve(self) -> None:
         if self.sequence >= self.budget:
             raise ValueError("provider_attempt_budget_exhausted")
 
-    def reserve(self) -> Callable[[AttemptUsage], None]:
+    def reserve(self) -> Callable[[AttemptUsage], Awaitable[None]]:
         self._reserve()
         retries = self.wire_attempt
         self.wire_attempt += 1
-        return lambda usage: self._add(self.phase, usage, source="provider", retries=retries)
+        phase = self.phase
+
+        async def record(usage: AttemptUsage) -> None:
+            entry = self._entry(phase, usage, source="provider", retries=retries)
+            await asyncio.to_thread(self.stage, *entry)
+
+        return record
 
     async def _measure[T](self, phase: str, call: Callable[[], Awaitable[T]]) -> T:
         self._reserve()
@@ -104,11 +106,13 @@ class ReflectionMeter:
             if self.sequence == before:
                 # Local embedding and injected development adapters have no wire usage counters.
                 local = phase == "embedding"
-                self._add(
+                entry = self._entry(
                     phase,
                     AttemptUsage(succeeded, monotonic_ns() - started),
                     source="embedding" if local else "provider",
                 )
+
+                await asyncio.to_thread(self.stage, *entry)
 
     async def propose(self, passages: tuple[str, ...]) -> Predicate | None:
         if self.provider is None:
@@ -129,7 +133,9 @@ class ReflectionMeter:
         return await self._measure("embedding", lambda: embedder.embed(texts))
 
     def finish(self, operation: str, *, succeeded: bool, elapsed_ns: int, ref: str | None) -> None:
-        self._add("reflection_" + operation, AttemptUsage(succeeded, elapsed_ns), source="engine", ref=ref)
+        self.final_cost = self._entry(
+            "reflection_" + operation, AttemptUsage(succeeded, elapsed_ns), source="engine", ref=ref
+        )
 
 
 async def flush_pending(

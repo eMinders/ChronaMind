@@ -11,6 +11,9 @@
 -- receives SELECT only on these three tables — zero tenant identifiers, zero content, zero write ability, and zero
 -- weakening of FORCE ROW LEVEL SECURITY on any tenant table.
 
+-- job.kind is open text. Collapse custom kinds before they enter the shared table.
+-- Lock in lifecycle order across statements. A single-transaction worker holds queued and running
+-- through completion, so a separate completion must lock running before either terminal counter.
 CREATE TABLE queue_metrics_aggregate (
   kind       text NOT NULL,
   status     text NOT NULL,
@@ -54,13 +57,14 @@ DECLARE
   now_ts timestamptz := statement_timestamp();
 BEGIN
   FOR rec IN
-    SELECT kind, status, count(*)::bigint AS delta
+    SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+           status, count(*)::bigint AS delta
       FROM new_rows
-     GROUP BY kind, status
-     ORDER BY kind, status
+     GROUP BY 1, 2
+     ORDER BY 1, CASE status WHEN 'queued' THEN 1 WHEN 'running' THEN 2 ELSE 3 END, status
   LOOP
     INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
-    VALUES (rec.kind, rec.status, rec.delta, now_ts)
+    VALUES (rec.metric_kind, rec.status, rec.delta, now_ts)
     ON CONFLICT (kind, status) DO UPDATE
       SET job_count = queue_metrics_aggregate.job_count + EXCLUDED.job_count,
           updated_at = now_ts;
@@ -78,19 +82,20 @@ DECLARE
   now_ts timestamptz := statement_timestamp();
 BEGIN
   FOR rec IN
-    SELECT kind, status, sum(delta)::bigint AS delta
+    SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+           status, sum(delta)::bigint AS delta
       FROM (
         SELECT kind, status, -1::bigint AS delta FROM old_rows
         UNION ALL
         SELECT kind, status, 1::bigint AS delta FROM new_rows
       ) AS combined
-     GROUP BY kind, status
+     GROUP BY 1, 2
     HAVING sum(delta) <> 0
-     ORDER BY kind, status
+     ORDER BY 1, CASE status WHEN 'queued' THEN 1 WHEN 'running' THEN 2 ELSE 3 END, status
   LOOP
     IF rec.delta > 0 THEN
       INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
-      VALUES (rec.kind, rec.status, rec.delta, now_ts)
+      VALUES (rec.metric_kind, rec.status, rec.delta, now_ts)
       ON CONFLICT (kind, status) DO UPDATE
         SET job_count = queue_metrics_aggregate.job_count + EXCLUDED.job_count,
             updated_at = now_ts;
@@ -98,7 +103,7 @@ BEGIN
       UPDATE queue_metrics_aggregate
          SET job_count = job_count + rec.delta,
              updated_at = now_ts
-       WHERE kind = rec.kind AND status = rec.status;
+       WHERE kind = rec.metric_kind AND status = rec.status;
     END IF;
   END LOOP;
   RETURN NULL;
@@ -114,15 +119,16 @@ DECLARE
   now_ts timestamptz := statement_timestamp();
 BEGIN
   FOR rec IN
-    SELECT kind, status, count(*)::bigint AS delta
+    SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+           status, count(*)::bigint AS delta
       FROM old_rows
-     GROUP BY kind, status
-     ORDER BY kind, status
+     GROUP BY 1, 2
+     ORDER BY 1, CASE status WHEN 'queued' THEN 1 WHEN 'running' THEN 2 ELSE 3 END, status
   LOOP
     UPDATE queue_metrics_aggregate
        SET job_count = job_count - rec.delta,
            updated_at = now_ts
-     WHERE kind = rec.kind AND status = rec.status;
+     WHERE kind = rec.metric_kind AND status = rec.status;
   END LOOP;
   RETURN NULL;
 END
@@ -263,9 +269,10 @@ CREATE TRIGGER trg_deletion_request_journal_delete
 
 -- Backfill existing rows inside the migration transaction (the runner lifts FORCE RLS atomically for upgrades).
 INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
-SELECT kind, status, count(*)::bigint, statement_timestamp()
+SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+       status, count(*)::bigint, statement_timestamp()
   FROM job
- GROUP BY kind, status;
+ GROUP BY 1, 2;
 
 INSERT INTO erasure_journal_status (
   id, completed_deletions, latest_deletion_at, oldest_unexported_at,

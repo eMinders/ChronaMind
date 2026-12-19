@@ -301,3 +301,29 @@ async def test_the_worker_process_serves_http_healthz_and_metrics(database) -> N
                 assert TEXT not in metrics.text
         finally:
             assert await stop(process, signal.SIGTERM) == 0
+
+
+async def test_worker_keeps_retrying_after_startup_pool_timeout(database) -> None:  # noqa: F811
+    """A timed-out initial checkout must leave the pool usable for another attempt."""
+    async with rig(database) as r:
+        with socket.socket() as offline:
+            offline.bind(("127.0.0.1", 0))
+            r.env.update(
+                CME_DATABASE_URL=f"postgresql://cme_test@127.0.0.1:{offline.getsockname()[1]}/cme_compatibility",
+                CME_WORKER_RECONNECT_INITIAL_SECONDS="0.05",
+                CME_WORKER_RECONNECT_MAX_SECONDS="0.1",
+                PYTHONUNBUFFERED="1",
+            )
+            process = await r.start()
+            try:
+                assert process.stdout is not None
+                async with asyncio.timeout(25):
+                    retries = 0
+                    while retries < 2:
+                        line = await process.stdout.readline()
+                        assert line, "worker exited during startup retry"
+                        if b"slow_lane_pool_startup_retry" in line:
+                            retries += 1
+            finally:
+                if process.returncode is None:
+                    assert await stop(process, signal.SIGTERM) == 0

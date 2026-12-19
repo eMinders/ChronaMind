@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import LiteralString, cast
@@ -193,3 +194,44 @@ async def test_migration_041_backfills_and_triggers_under_non_bypassrls_schema_o
             # Even without BYPASSRLS on the owner, the trigger maintained queue_metrics_aggregate accurately.
             telemetry = await read_operational_telemetry(conn, schema_name=schema)
             assert telemetry.queue_counts == {("semantic_extraction", "queued"): 1}
+
+
+async def test_job_counters_follow_transaction_lifecycle_order(database) -> None:  # noqa: F811
+    _, schema = database
+    async with connect(database) as first, connect(database, user="u2") as second:
+        for conn, user in ((first, "u1"), (second, "u2")):
+            await enqueue(
+                conn,
+                NewJob(id=user, user_id=user, kind="semantic_extraction", idempotency_key=user),
+                schema_name=schema,
+            )
+        await second.execute("UPDATE job SET status = 'running' WHERE id = 'u2'")
+        async with asyncio.TaskGroup() as tasks, first.transaction():
+            # process_one holds both counters across two statements. complete_one must wait
+            # for running without holding done, even when that bucket does not yet exist.
+            await first.execute("UPDATE job SET status = 'running' WHERE id = 'u1'")
+            tasks.create_task(second.execute("UPDATE job SET status = 'done' WHERE id = 'u2'"))
+            async with asyncio.timeout(5):
+                while True:
+                    cursor = await first.execute(
+                        "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", (second.info.backend_pid,)
+                    )
+                    if await cursor.fetchone() == (True,):
+                        break
+                    await asyncio.sleep(0.01)
+            await first.execute("UPDATE job SET status = 'done' WHERE id = 'u1'")
+        counts = await read_operational_telemetry(first, schema_name=schema)
+        assert counts.queue_counts == {("semantic_extraction", "done"): 2}
+
+
+async def test_custom_job_kinds_are_counted_without_publishing_free_text(database) -> None:  # noqa: F811
+    _, schema = database
+    async with connect(database) as conn:
+        for kind in ("custom_one", "custom_two"):
+            await enqueue(conn, NewJob(id=kind, user_id="u1", kind=kind, idempotency_key=kind), schema_name=schema)
+        counts = await read_operational_telemetry(conn, schema_name=schema)
+        assert counts.queue_counts == {("_unknown", "queued"): 2}
+        await conn.execute("UPDATE job SET status = 'done' WHERE id = 'custom_one'")
+        await conn.execute("DELETE FROM job WHERE id = 'custom_two'")
+        counts = await read_operational_telemetry(conn, schema_name=schema)
+        assert counts.queue_counts == {("_unknown", "done"): 1}

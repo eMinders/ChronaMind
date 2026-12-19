@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
+import httpx
 import pytest
 
+from chronamind_cognition.accounting import ReflectionMeter
 from chronamind_cognition.scheduler import (
     CompletedBlock,
     InMemoryReflectionStore,
@@ -22,6 +25,7 @@ from chronamind_cognition.scheduler import (
     run_reflection,
 )
 from custom_memory_engine.api.entry import Call, CallerContext, Engine, EntryError
+from custom_memory_engine.integrations.attempts import post
 from custom_memory_engine.soundness.blocks import block_history
 from evaluation.stats.scheduler import lifetime_failure_upper
 from tests.test_api_entry import KNOWN, Methods, Resolver, ctx
@@ -252,3 +256,25 @@ async def test_development_trigger_reads_current_public_state_before_dispatch(
     if scenario in {"foreign", "dissent"}:
         assert calls == ["constraints"]
     assert await run_reflection(queue, engine, ALICE, clock=lambda: 0, dispatch=dispatch) == "idle"
+
+
+async def test_cost_staging_waits_for_persistence_off_the_event_loop() -> None:
+    loop_thread = threading.get_ident()
+    staged = []
+
+    def stage(batch: str, seq: int, measurement: str) -> None:
+        assert threading.get_ident() != loop_thread
+        staged.append(seq)
+
+    look = ReflectionLook("key", "explicit", TARGET, 1, 1, 0)
+    meter = ReflectionMeter(look, None, None, 4, stage)
+
+    async def local() -> None:
+        pass
+
+    await meter._measure("embedding", local)
+    assert staged == [1]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as client:
+        await meter._measure("propose", lambda: post(client, "https://provider.invalid", {}))
+    assert staged == [1, 2]

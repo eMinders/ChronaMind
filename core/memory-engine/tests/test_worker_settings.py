@@ -125,3 +125,19 @@ def test_worker_metrics_renders_prometheus_text_without_tenant_labels() -> None:
     assert "cme_worker_recoveries_total 2" in rendered
     assert "cme_worker_queue_due 1" in rendered
     assert "cme_queue_metrics_available 1" in rendered
+
+
+def test_duplicate_tenants_do_not_run_concurrently_or_double_probe_counts() -> None:
+    settings = settings_from_environment({**BASE, "CME_WORKER_USERS": "alice, bob, alice"})
+    assert settings.users == ("alice", "bob")
+
+
+async def test_prolonged_outage_keeps_backoff_bounded_and_interruptible() -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from custom_memory_engine.worker.loop import _wait_for_reconnect
+
+    stop = asyncio.Event()
+    stop.set()
+    assert not await _wait_for_reconnect(AsyncMock(), settings_from_environment(BASE), stop, 2048, None)

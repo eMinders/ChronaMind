@@ -8,7 +8,7 @@ import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from math import isfinite
+from math import isfinite, ldexp
 
 import structlog
 from psycopg import AsyncConnection, InterfaceError, OperationalError, sql
@@ -492,7 +492,10 @@ async def _wait_for_reconnect(
     if metrics is not None:
         metrics.set_db_connected(False)
         metrics.record_reconnect()
-    delay = min(settings.reconnect_max_delay, settings.reconnect_initial_delay * (2 ** max(0, attempt - 1)))
+    try:
+        delay = min(settings.reconnect_max_delay, ldexp(settings.reconnect_initial_delay, max(0, attempt - 1)))
+    except OverflowError:
+        delay = settings.reconnect_max_delay
     logger.warning("slow_lane_db_reconnect", attempt=attempt, backoff_seconds=round(delay, 3))
     try:
         await asyncio.wait_for(stop.wait(), timeout=delay)
@@ -684,7 +687,7 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
             raise ValueError(f"{name.lower()}_invalid") from None
 
     raw_users = environment.get("CME_WORKER_USERS", "").strip()
-    users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
+    users = tuple(dict.fromkeys(item.strip() for item in raw_users.split(",") if item.strip()))
     if not users:
         raise ValueError("cme_worker_users_required")
     if "*" in users:

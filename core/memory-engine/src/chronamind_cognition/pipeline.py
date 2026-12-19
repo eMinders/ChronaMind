@@ -198,7 +198,7 @@ async def run_reflection_pipeline(
             )
         elif isinstance(work, CheckContradiction):
             notices = await watch_contradictions(
-                public, caller, [work.association_id], journal=queue.watch_journal(), budget=1
+                public, caller, [work.association_id], journal=await asyncio.to_thread(queue.watch_journal), budget=1
             )
             if not notices:
                 return "suppressed"

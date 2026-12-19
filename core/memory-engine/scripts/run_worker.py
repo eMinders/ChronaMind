@@ -28,9 +28,11 @@ import asyncio
 import os
 import signal
 import sys
+from contextlib import nullcontext
 
 import structlog
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from psycopg import OperationalError
+from psycopg_pool import AsyncConnectionPool
 
 from custom_memory_engine.worker import (
     WorkerMetrics,
@@ -52,27 +54,29 @@ async def _wait_for_pool(
     *,
     once: bool,
 ) -> bool:
-    """Wait until the worker pool reaches ``min_size`` healthy connections, backing off exponentially on failure."""
+    """Wait for the first usable connection, backing off exponentially on failure."""
     attempt = 0
+    delay = settings.reconnect_initial_delay
     while not stop.is_set():
         try:
-            await pool.wait(timeout=5.0)
+            # pool.wait() permanently closes the pool on timeout. A timed checkout leaves it retryable.
+            async with pool.connection(timeout=5.0):
+                pass
             metrics.set_db_connected(True)
             return True
-        except PoolTimeout:
+        except OperationalError:
             metrics.set_db_connected(False)
             if once:
                 logger.error("slow_lane_pool_startup_failed")
                 return False
             attempt += 1
             metrics.record_reconnect()
-            delay = min(settings.reconnect_max_delay, settings.reconnect_initial_delay * (2 ** (attempt - 1)))
             logger.warning("slow_lane_pool_startup_retry", attempt=attempt, backoff_seconds=round(delay, 3))
             try:
                 await asyncio.wait_for(stop.wait(), timeout=delay)
                 return False
             except TimeoutError:
-                pass
+                delay = min(settings.reconnect_max_delay, delay * 2)
     return False
 
 
@@ -112,7 +116,7 @@ async def main(*, once: bool = False) -> int:
             )
         )
         # Keep SIGINT/SIGTERM owned by this process so the loop finishes in-flight jobs before HTTP shuts down.
-        http_server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+        http_server.capture_signals = nullcontext  # type: ignore[method-assign]
         http_task = asyncio.create_task(http_server.serve())
 
     try:
