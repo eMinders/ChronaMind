@@ -11,6 +11,8 @@ from custom_memory_engine.host.metrics import (
     METRIC_LABELS,
     PROMETHEUS_CONTENT_TYPE,
     HostMetrics,
+    JournalTelemetry,
+    MaintenanceTelemetry,
 )
 from custom_memory_engine.host.service import _InstrumentedEmbedder, _InstrumentedJudge
 
@@ -47,7 +49,24 @@ def test_prometheus_text_format_renders_all_families_and_counts() -> None:
             ("semantic_extraction", "queued"): 4,
             ("semantic_extraction", "dead_letter"): 2,
             ("index_rebuild", "dead_letter"): 1,
-        }
+        },
+        journal=JournalTelemetry(
+            completed_deletions=5,
+            exported_deletions=3,
+            unexported_deletions=2,
+            lag_seconds=12.5,
+            last_export_timestamp_seconds=1700000000.0,
+        ),
+        maintenance=MaintenanceTelemetry(
+            status="ok",
+            last_run_timestamp_seconds=1700000100.0,
+            last_success_timestamp_seconds=1700000100.0,
+            duration_seconds=1.25,
+            tenants_total=2,
+            failed_tenants=0,
+            runs_total=4,
+            failures_total=1,
+        ),
     )
 
     for metric in METRIC_LABELS:
@@ -68,7 +87,17 @@ def test_prometheus_text_format_renders_all_families_and_counts() -> None:
 
     assert 'cme_queue_depth{kind="semantic_extraction",status="queued"} 4' in rendered
     assert "cme_queue_dead_letters_total 3" in rendered
+    assert "cme_queue_dead_letter_ratio 0.428571" in rendered
     assert "cme_queue_metrics_available 1" in rendered
+    assert "cme_erasure_journal_metrics_available 1" in rendered
+    assert "cme_erasure_journal_lag_seconds 12.500000" in rendered
+    assert "cme_erasure_journal_unexported_deletions 2" in rendered
+    assert "cme_erasure_journal_completed_deletions_total 5" in rendered
+    assert "cme_maintenance_metrics_available 1" in rendered
+    assert "cme_maintenance_healthy 1" in rendered
+    assert "cme_maintenance_failed_tenants 0" in rendered
+    assert "cme_maintenance_runs_total 4" in rendered
+    assert "cme_maintenance_failures_total 1" in rendered
     assert 'cme_degradations_total{component="embedder"} 1' in rendered
     assert 'cme_degradations_total{component="judge"} 1' in rendered
 
@@ -113,12 +142,18 @@ async def test_instrumented_proxies_record_embedder_and_judge_degradations() -> 
 
 
 def test_an_unmeasured_queue_is_reported_unavailable_never_as_zero_dead_letters() -> None:
-    """Under forced RLS a session without BYPASSRLS sees no tenant's jobs: an empty count would be a false zero."""
-    rendered = HostMetrics().render(queue_counts=None)
+    """Unmeasured queue, journal, and maintenance sections must render unavailable (0), never false zeros."""
+    rendered = HostMetrics().render(queue_counts=None, journal=None, maintenance=None)
     assert "cme_queue_metrics_available 0" in rendered
     assert "cme_queue_dead_letters_total" not in rendered
+    assert "cme_queue_dead_letter_ratio" not in rendered
     assert "cme_queue_depth" not in rendered
+    assert "cme_erasure_journal_metrics_available 0" in rendered
+    assert "cme_erasure_journal_lag_seconds" not in rendered
+    assert "cme_maintenance_metrics_available 0" in rendered
+    assert "cme_maintenance_healthy" not in rendered
     # a measured empty queue is a real zero, and says so
     measured = HostMetrics().render(queue_counts={})
     assert "cme_queue_metrics_available 1" in measured
     assert "cme_queue_dead_letters_total 0" in measured
+    assert "cme_queue_dead_letter_ratio 0.000000" in measured

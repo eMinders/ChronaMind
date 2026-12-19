@@ -1,9 +1,10 @@
-"""Bounded development reflection dispatch over the frozen Tier-B entry point.
+"""Bounded development reflection dispatch over the frozen Tier-B entry point (``V2-D07``, ``V2-D144``).
 
-SQLite holds only local scheduling metadata. One file is one bounded run. A caller
-supplies completed, immutable development block fingerprints in canonical order.
-The dispatcher must use fresh public reads, honor the look's alpha and use its key
-for idempotent work. A lease can expire after a remote effect but before acknowledgement.
+PostgreSQL holds only cognition-local scheduling metadata in its own isolated schema (default ``cme_cognition``),
+never touching engine tables directly. Multi-replica safety is enforced via row-level ``FOR UPDATE SKIP LOCKED``
+and per-owner advisory locks. A caller supplies completed, immutable development block fingerprints in canonical
+order. The dispatcher must use fresh public reads, honor the look's alpha and use its key for idempotent work.
+A lease can expire after a remote effect but before acknowledgement.
 """
 
 from __future__ import annotations
@@ -11,17 +12,26 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import sqlite3
+import threading
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
-from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Protocol, Self, runtime_checkable
 
+import psycopg
+from psycopg import Connection, sql
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict
 from scipy.special import betainccinv
 
 from chronamind_cognition.contracts import PublicEngine
+from chronamind_cognition.contradiction_watcher import (
+    InMemoryWatchStore,
+    PostgresWatchStore,
+    WatchJournal,
+    _validate_cognition_identifiers,
+    _validate_postgres_dsn,
+)
 from custom_memory_engine.api.entry import CallerContext, EntryError
 from custom_memory_engine.soundness.admission import DEFAULT_TAU_CONFIDENCE, TAIL_PROBABILITY
 from custom_memory_engine.soundness.blocks import block_history
@@ -30,6 +40,10 @@ from custom_memory_engine.soundness.blocks import digest as _digest
 type Trigger = Literal["new_data", "staleness", "contradiction", "explicit"]
 _TRIGGERS = frozenset({"new_data", "staleness", "contradiction", "explicit"})
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class ReflectionStoreError(RuntimeError):
+    """Static, content-free error raised when the reflection backing store is unavailable."""
 
 
 @dataclass(frozen=True)
@@ -227,61 +241,668 @@ def _owner(ctx: CallerContext) -> str:
     return _digest([ctx.principal, ctx.write_scope])
 
 
-class ReflectionQueue:
-    """File-backed leases and lifetime budgets shared by workers in a development run."""
+@runtime_checkable
+class ReflectionStore(Protocol):
+    """Atomic backing store for reflection scheduling leases, budgets, and staged cost measurements."""
 
-    def __init__(self, path: Path, limits: ReflectionLimits) -> None:
-        self.path = path
-        self.limits = limits
-        with self._transaction() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS config (id INTEGER PRIMARY KEY, limits TEXT NOT NULL)")
-            config = json.dumps(asdict(limits), sort_keys=True)
-            db.execute("INSERT OR IGNORE INTO config VALUES (1, ?)", (config,))
-            if db.execute("SELECT limits FROM config WHERE id=1").fetchone()[0] != config:
+    def ensure_config(self, config_json: str) -> None: ...
+
+    def stage_cost(self, owner: str, work: str, batch: str, seq: int, measurement: str) -> None: ...
+
+    def cost_batch(self, owner: str, work: str) -> list[tuple[str, int, str]]: ...
+
+    def acknowledge_cost(self, owner: str, work: str, batch: str, last_seq: int) -> None: ...
+
+    def enqueue_job(
+        self,
+        *,
+        owner: str,
+        family: str,
+        key: str,
+        blocks: int,
+        prefix: str,
+        failed: int,
+        target_json: str,
+        trigger: Trigger,
+        now: int,
+        max_jobs: int,
+        new_blocks: int,
+        prefix_for: Callable[[int], str],
+    ) -> str: ...
+
+    def claim_job(
+        self,
+        *,
+        owner: str,
+        now: int,
+        work_digest: str,
+        max_attempts: int,
+        lease_seconds: int,
+    ) -> tuple[str, Trigger, str, int, int, int, str] | None: ...
+
+    def pending_job(self, *, owner: str, work_digest: str) -> str | None: ...
+
+    def finish_job(
+        self,
+        *,
+        owner: str,
+        key: str,
+        attempt: int,
+        state: str,
+        due: int,
+        now: int,
+        work_digest: str,
+        final_cost: tuple[str, int, str] | None,
+    ) -> str: ...
+
+    def watch_journal(self) -> WatchJournal: ...
+
+    def open(self) -> None: ...
+
+    def close(self) -> None: ...
+
+
+@dataclass
+class _MemJob:
+    key: str
+    owner: str
+    family: str
+    blocks: int
+    prefix: str
+    failed: int
+    target_json: str
+    trigger: Trigger
+    attempts: int
+    due: int
+    state: str
+    seq: int
+
+
+class InMemoryReflectionStore:
+    """Thread-safe in-memory store for deterministic unit tests without PostgreSQL or SQLite files."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._config: str | None = None
+        self._jobs: dict[str, _MemJob] = {}
+        self._pending_cost: dict[tuple[str, int], tuple[str, str, str]] = {}
+        self._seq = 0
+        self._watch = InMemoryWatchStore()
+        self.available = True
+
+    def _require_available(self) -> None:
+        if not self.available:
+            raise ReflectionStoreError("reflection_store_unavailable")
+
+    def ensure_config(self, config_json: str) -> None:
+        with self._lock:
+            self._require_available()
+            if self._config is None:
+                self._config = config_json
+            elif self._config != config_json:
                 raise ValueError("scheduler_configuration_changed")
-            db.execute("""CREATE TABLE IF NOT EXISTS jobs (
-                key TEXT PRIMARY KEY, owner TEXT NOT NULL, family TEXT NOT NULL, blocks INTEGER NOT NULL,
-                prefix TEXT NOT NULL, failed INTEGER NOT NULL, target TEXT NOT NULL, trigger TEXT NOT NULL,
-                attempts INTEGER NOT NULL,
-                due INTEGER NOT NULL, state TEXT NOT NULL, UNIQUE(owner, family, blocks))""")
-            db.execute("CREATE INDEX IF NOT EXISTS ready ON jobs(owner, state, due)")
-            db.execute("""CREATE TABLE IF NOT EXISTS pending_cost (
-                owner TEXT NOT NULL, work TEXT NOT NULL, batch TEXT NOT NULL, seq INTEGER NOT NULL,
-                measurement TEXT NOT NULL CHECK(length(measurement)<=2048), PRIMARY KEY(batch, seq))""")
-            db.execute("CREATE INDEX IF NOT EXISTS cost_by_work ON pending_cost(owner, work, batch, seq)")
 
-    def stage_cost(self, ctx: CallerContext, look: ReflectionLook, batch: str, seq: int, measurement: str) -> None:
-        with self._transaction() as db:
-            db.execute(
-                "INSERT INTO pending_cost VALUES (?, ?, ?, ?, ?)",
-                (_owner(ctx), look.target.work_digest, batch, seq, measurement),
+    def stage_cost(self, owner: str, work: str, batch: str, seq: int, measurement: str) -> None:
+        if len(measurement) > 2048:
+            raise ValueError("measurement_too_large")
+        with self._lock:
+            self._require_available()
+            if (batch, seq) in self._pending_cost:
+                raise ReflectionStoreError("duplicate_cost_entry")
+            self._pending_cost[(batch, seq)] = (owner, work, measurement)
+
+    def cost_batch(self, owner: str, work: str) -> list[tuple[str, int, str]]:
+        with self._lock:
+            self._require_available()
+            matching = [
+                (batch, seq, measurement)
+                for (batch, seq), (row_owner, row_work, measurement) in self._pending_cost.items()
+                if row_owner == owner and row_work == work
+            ]
+            if not matching:
+                return []
+            first_batch = min(batch for batch, _, _ in matching)
+            batch_rows = [item for item in matching if item[0] == first_batch]
+            batch_rows.sort(key=lambda item: item[1])
+            return batch_rows[:121]
+
+    def acknowledge_cost(self, owner: str, work: str, batch: str, last_seq: int) -> None:
+        with self._lock:
+            self._require_available()
+            to_remove = [
+                key
+                for key, (row_owner, row_work, _) in self._pending_cost.items()
+                if row_owner == owner and row_work == work and key[0] == batch and key[1] <= last_seq
+            ]
+            for key in to_remove:
+                del self._pending_cost[key]
+
+    def enqueue_job(
+        self,
+        *,
+        owner: str,
+        family: str,
+        key: str,
+        blocks: int,
+        prefix: str,
+        failed: int,
+        target_json: str,
+        trigger: Trigger,
+        now: int,
+        max_jobs: int,
+        new_blocks: int,
+        prefix_for: Callable[[int], str],
+    ) -> str:
+        with self._lock:
+            self._require_available()
+            family_jobs = [job for job in self._jobs.values() if job.owner == owner and job.family == family]
+            last = max(family_jobs, key=lambda job: job.blocks) if family_jobs else None
+            previous = last.blocks if last is not None else 0
+            if last is not None and (blocks < previous or prefix_for(previous) != last.prefix):
+                return "history_changed"
+            if blocks == previous:
+                return "duplicate"
+            if trigger == "new_data" and blocks - previous < new_blocks:
+                return "below_volume"
+            owner_count = sum(1 for job in self._jobs.values() if job.owner == owner)
+            if owner_count >= max_jobs:
+                return "budget_exhausted"
+            self._seq += 1
+            self._jobs[key] = _MemJob(
+                key=key,
+                owner=owner,
+                family=family,
+                blocks=blocks,
+                prefix=prefix,
+                failed=failed,
+                target_json=target_json,
+                trigger=trigger,
+                attempts=0,
+                due=now,
+                state="ready",
+                seq=self._seq,
+            )
+            return "queued"
+
+    def claim_job(
+        self,
+        *,
+        owner: str,
+        now: int,
+        work_digest: str,
+        max_attempts: int,
+        lease_seconds: int,
+    ) -> tuple[str, Trigger, str, int, int, int, str] | None:
+        with self._lock:
+            self._require_available()
+            for job in self._jobs.values():
+                if job.owner == owner and job.state == "leased" and job.due <= now and job.attempts >= max_attempts:
+                    job.state = "exhausted"
+                    job.target_json = "{}"
+            candidates = []
+            for job in self._jobs.values():
+                if job.owner != owner or job.state not in ("ready", "leased") or job.due > now:
+                    continue
+                target_data = json.loads(job.target_json) if job.target_json else {}
+                if (target_data.get("work_digest") or "") == work_digest:
+                    candidates.append(job)
+            if not candidates:
+                return None
+            chosen = min(candidates, key=lambda job: (job.due, job.seq))
+            chosen.state = "leased"
+            chosen.attempts += 1
+            chosen.due = now + lease_seconds
+            return (
+                chosen.key,
+                chosen.trigger,
+                chosen.target_json,
+                chosen.blocks,
+                chosen.attempts,
+                chosen.failed,
+                chosen.prefix,
             )
 
-    def cost_batch(self, ctx: CallerContext, work: str) -> list[tuple[str, int, str]]:
-        with self._transaction() as db:
-            return db.execute(
-                "SELECT batch, seq, measurement FROM pending_cost WHERE owner=? AND work=? "
-                "AND batch=(SELECT min(batch) FROM pending_cost WHERE owner=? AND work=?) "
-                "ORDER BY seq LIMIT 121",
-                (_owner(ctx), work, _owner(ctx), work),
-            ).fetchall()
+    def pending_job(self, *, owner: str, work_digest: str) -> str | None:
+        with self._lock:
+            self._require_available()
+            for job in self._jobs.values():
+                if job.owner != owner or job.state not in ("ready", "leased"):
+                    continue
+                target_data = json.loads(job.target_json) if job.target_json else {}
+                if target_data.get("work_digest") == work_digest:
+                    return job.state
+            return None
 
-    def acknowledge_cost(self, ctx: CallerContext, work: str, batch: str, last_seq: int) -> None:
-        with self._transaction() as db:
-            db.execute(
-                "DELETE FROM pending_cost WHERE owner=? AND work=? AND batch=? AND seq<=?",
-                (_owner(ctx), work, batch, last_seq),
+    def finish_job(
+        self,
+        *,
+        owner: str,
+        key: str,
+        attempt: int,
+        state: str,
+        due: int,
+        now: int,
+        work_digest: str,
+        final_cost: tuple[str, int, str] | None,
+    ) -> str:
+        with self._lock:
+            self._require_available()
+            if final_cost is not None:
+                batch, seq, measurement = final_cost
+                if len(measurement) > 2048:
+                    raise ValueError("measurement_too_large")
+                self._pending_cost[(batch, seq)] = (owner, work_digest, measurement)
+            job = self._jobs.get(key)
+            if job is None or job.owner != owner or job.state != "leased" or job.attempts != attempt or job.due <= now:
+                return "lease_lost"
+            job.state = state
+            job.due = due
+            if state != "ready":
+                job.target_json = "{}"
+            return state
+
+    def watch_journal(self) -> WatchJournal:
+        return WatchJournal(self._watch)
+
+    def open(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+class PostgresReflectionStore:
+    """Multi-replica-safe PostgreSQL reflection queue in its own cognition schema (``V2-D07``, ``V2-D144``)."""
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        schema_name: str = "cme_cognition",
+        queue_name: str = "default",
+    ) -> None:
+        self.dsn = _validate_postgres_dsn(dsn)
+        self.schema_name, self.queue_name = _validate_cognition_identifiers(schema_name, queue_name)
+        self._pool: ConnectionPool[Any] | None = None
+        self._init_schema()
+
+    def open(self) -> None:
+        """Open a persistent synchronous connection pool for repeated calls (closed by :meth:`close`)."""
+        if self._pool is None:
+            pool = ConnectionPool(
+                self.dsn,
+                min_size=1,
+                max_size=4,
+                open=False,
+                kwargs={"connect_timeout": 5},
+                check=ConnectionPool.check_connection,
             )
+            try:
+                pool.open(wait=True, timeout=10.0)
+            except psycopg.Error as error:
+                pool.close()
+                raise ReflectionStoreError("reflection_store_unavailable") from error
+            self._pool = pool
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+            self._pool = None
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path)
+    def _transaction(self) -> Iterator[Connection]:
         try:
-            db.execute("BEGIN IMMEDIATE")
-            with db:
-                yield db
-        finally:
-            db.close()
+            if self._pool is not None:
+                with self._pool.connection(timeout=10.0) as conn, conn.transaction():
+                    yield conn
+                return
+            with psycopg.connect(self.dsn, connect_timeout=5) as conn, conn.transaction():
+                yield conn
+        except psycopg.Error:
+            raise ReflectionStoreError("reflection_store_unavailable") from None
+
+    def _table(self, name: str) -> sql.Identifier:
+        return sql.Identifier(self.schema_name, name)
+
+    def _init_schema(self) -> None:
+        with self._transaction() as conn:
+            conn.execute(
+                "SELECT pg_catalog.pg_advisory_xact_lock("
+                "pg_catalog.hashtext('cme_cognition_ddl'), pg_catalog.hashtext(%s))",
+                (self.schema_name,),
+            )
+            # V2-D07 structural guard: cognition scheduling metadata must never co-locate inside an engine schema.
+            engine_present = conn.execute(
+                "SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = %s AND tablename = 'memory_version'",
+                (self.schema_name,),
+            ).fetchone()
+            if engine_present is not None:
+                raise ValueError("cognition_schema_must_be_isolated_from_engine")
+
+            # Check existing schema/tables before issuing DDL so least-privilege cognition roles (lacking CREATE on
+            # database/schema) can use pre-provisioned cognition tables without requiring DDL privileges.
+            required_tables = ("reflection_config", "reflection_jobs", "reflection_pending_cost")
+            present = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = %s AND tablename = ANY(%s)",
+                    (self.schema_name, list(required_tables)),
+                ).fetchall()
+            }
+            if present == set(required_tables):
+                return
+
+            schema_exists = conn.execute(
+                "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = %s",
+                (self.schema_name,),
+            ).fetchone()
+            if schema_exists is None:
+                conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(self.schema_name)))
+            conn.execute(
+                sql.SQL(
+                    "CREATE TABLE IF NOT EXISTS {t} (  queue_name text PRIMARY KEY,  limits     text NOT NULL)"
+                ).format(t=self._table("reflection_config"))
+            )
+            conn.execute(
+                sql.SQL(
+                    "CREATE TABLE IF NOT EXISTS {t} ("
+                    "  queue_name text NOT NULL,"
+                    "  key        text NOT NULL,"
+                    "  owner      text NOT NULL,"
+                    "  family     text NOT NULL,"
+                    "  blocks     integer NOT NULL,"
+                    "  prefix     text NOT NULL,"
+                    "  failed     integer NOT NULL,"
+                    "  target     jsonb NOT NULL,"
+                    "  trigger    text NOT NULL,"
+                    "  attempts   integer NOT NULL,"
+                    "  due        bigint NOT NULL,"
+                    "  state      text NOT NULL,"
+                    "  seq        bigserial NOT NULL,"
+                    "  PRIMARY KEY (queue_name, key),"
+                    "  UNIQUE (queue_name, owner, family, blocks)"
+                    ")"
+                ).format(t=self._table("reflection_jobs"))
+            )
+            conn.execute(
+                sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS reflection_jobs_ready_idx ON {t} (queue_name, owner, state, due, seq)"
+                ).format(t=self._table("reflection_jobs"))
+            )
+            conn.execute(
+                sql.SQL(
+                    "CREATE TABLE IF NOT EXISTS {t} ("
+                    "  queue_name  text NOT NULL,"
+                    "  owner       text NOT NULL,"
+                    "  work        text NOT NULL,"
+                    "  batch       text NOT NULL,"
+                    "  seq         integer NOT NULL,"
+                    "  measurement text NOT NULL CHECK (char_length(measurement) <= 2048),"
+                    "  PRIMARY KEY (queue_name, batch, seq)"
+                    ")"
+                ).format(t=self._table("reflection_pending_cost"))
+            )
+            conn.execute(
+                sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS reflection_cost_by_work_idx "
+                    "ON {t} (queue_name, owner, work, batch, seq)"
+                ).format(t=self._table("reflection_pending_cost"))
+            )
+
+    def ensure_config(self, config_json: str) -> None:
+        table = self._table("reflection_config")
+        with self._transaction() as conn:
+            conn.execute(
+                sql.SQL(
+                    "INSERT INTO {t} (queue_name, limits) VALUES (%s, %s) ON CONFLICT (queue_name) DO NOTHING"
+                ).format(t=table),
+                (self.queue_name, config_json),
+            )
+            row = conn.execute(
+                sql.SQL("SELECT limits FROM {t} WHERE queue_name = %s").format(t=table),
+                (self.queue_name,),
+            ).fetchone()
+            if row is None or str(row[0]) != config_json:
+                raise ValueError("scheduler_configuration_changed")
+
+    def stage_cost(self, owner: str, work: str, batch: str, seq: int, measurement: str) -> None:
+        table = self._table("reflection_pending_cost")
+        with self._transaction() as conn:
+            conn.execute(
+                sql.SQL(
+                    "INSERT INTO {t} (queue_name, owner, work, batch, seq, measurement) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)"
+                ).format(t=table),
+                (self.queue_name, owner, work, batch, seq, measurement),
+            )
+
+    def cost_batch(self, owner: str, work: str) -> list[tuple[str, int, str]]:
+        table = self._table("reflection_pending_cost")
+        with self._transaction() as conn:
+            rows = conn.execute(
+                sql.SQL(
+                    "SELECT batch, seq, measurement FROM {t} "
+                    "WHERE queue_name = %s AND owner = %s AND work = %s "
+                    "AND batch = (SELECT min(batch) FROM {t} WHERE queue_name = %s AND owner = %s AND work = %s) "
+                    "ORDER BY seq LIMIT 121"
+                ).format(t=table),
+                (self.queue_name, owner, work, self.queue_name, owner, work),
+            ).fetchall()
+            return [(str(batch), int(seq), str(measurement)) for batch, seq, measurement in rows]
+
+    def acknowledge_cost(self, owner: str, work: str, batch: str, last_seq: int) -> None:
+        table = self._table("reflection_pending_cost")
+        with self._transaction() as conn:
+            conn.execute(
+                sql.SQL(
+                    "DELETE FROM {t} WHERE queue_name = %s AND owner = %s AND work = %s AND batch = %s AND seq <= %s"
+                ).format(t=table),
+                (self.queue_name, owner, work, batch, last_seq),
+            )
+
+    def enqueue_job(
+        self,
+        *,
+        owner: str,
+        family: str,
+        key: str,
+        blocks: int,
+        prefix: str,
+        failed: int,
+        target_json: str,
+        trigger: Trigger,
+        now: int,
+        max_jobs: int,
+        new_blocks: int,
+        prefix_for: Callable[[int], str],
+    ) -> str:
+        table = self._table("reflection_jobs")
+        with self._transaction() as conn:
+            # Serialize per-(queue, owner) enqueue checks across replicas so job budget and append-only history hold.
+            conn.execute(
+                "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s), pg_catalog.hashtext(%s))",
+                (f"cme_ref:{self.schema_name}:{self.queue_name}", owner),
+            )
+            last = conn.execute(
+                sql.SQL(
+                    "SELECT blocks, prefix FROM {t} WHERE queue_name = %s AND owner = %s AND family = %s "
+                    "ORDER BY blocks DESC LIMIT 1"
+                ).format(t=table),
+                (self.queue_name, owner, family),
+            ).fetchone()
+            previous = int(last[0]) if last is not None else 0
+            if last is not None and (blocks < previous or prefix_for(previous) != str(last[1])):
+                return "history_changed"
+            if blocks == previous:
+                return "duplicate"
+            if trigger == "new_data" and blocks - previous < new_blocks:
+                return "below_volume"
+            count_row = conn.execute(
+                sql.SQL("SELECT count(*) FROM {t} WHERE queue_name = %s AND owner = %s").format(t=table),
+                (self.queue_name, owner),
+            ).fetchone()
+            if (int(count_row[0]) if count_row is not None else 0) >= max_jobs:
+                return "budget_exhausted"
+            conn.execute(
+                sql.SQL(
+                    "INSERT INTO {t} ("
+                    "  queue_name, key, owner, family, blocks, prefix, failed, target, trigger, attempts, due, state"
+                    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, 0, %s, 'ready')"
+                ).format(t=table),
+                (self.queue_name, key, owner, family, blocks, prefix, failed, target_json, trigger, now),
+            )
+            return "queued"
+
+    def claim_job(
+        self,
+        *,
+        owner: str,
+        now: int,
+        work_digest: str,
+        max_attempts: int,
+        lease_seconds: int,
+    ) -> tuple[str, Trigger, str, int, int, int, str] | None:
+        table = self._table("reflection_jobs")
+        with self._transaction() as conn:
+            conn.execute(
+                sql.SQL(
+                    "UPDATE {t} SET state = 'exhausted', target = '{{}}'::jsonb "
+                    "WHERE queue_name = %s AND owner = %s AND state = 'leased' AND due <= %s AND attempts >= %s"
+                ).format(t=table),
+                (self.queue_name, owner, now, max_attempts),
+            )
+            row = conn.execute(
+                sql.SQL(
+                    "SELECT key, trigger, target::text, blocks, attempts, failed, prefix FROM {t} "
+                    "WHERE queue_name = %s AND owner = %s AND state IN ('ready', 'leased') AND due <= %s "
+                    "AND COALESCE(target->>'work_digest', '') = %s "
+                    "ORDER BY due, seq FOR UPDATE SKIP LOCKED LIMIT 1"
+                ).format(t=table),
+                (self.queue_name, owner, now, work_digest),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                sql.SQL(
+                    "UPDATE {t} SET state = 'leased', attempts = attempts + 1, due = %s "
+                    "WHERE queue_name = %s AND key = %s"
+                ).format(t=table),
+                (now + lease_seconds, self.queue_name, row[0]),
+            )
+            return (
+                str(row[0]),
+                row[1],  # type: ignore[return-value]
+                str(row[2]),
+                int(row[3]),
+                int(row[4]) + 1,
+                int(row[5]),
+                str(row[6]),
+            )
+
+    def pending_job(self, *, owner: str, work_digest: str) -> str | None:
+        table = self._table("reflection_jobs")
+        with self._transaction() as conn:
+            row = conn.execute(
+                sql.SQL(
+                    "SELECT state FROM {t} WHERE queue_name = %s AND owner = %s "
+                    "AND state IN ('ready', 'leased') AND target->>'work_digest' = %s LIMIT 1"
+                ).format(t=table),
+                (self.queue_name, owner, work_digest),
+            ).fetchone()
+            return str(row[0]) if row is not None else None
+
+    def finish_job(
+        self,
+        *,
+        owner: str,
+        key: str,
+        attempt: int,
+        state: str,
+        due: int,
+        now: int,
+        work_digest: str,
+        final_cost: tuple[str, int, str] | None,
+    ) -> str:
+        jobs_table = self._table("reflection_jobs")
+        cost_table = self._table("reflection_pending_cost")
+        with self._transaction() as conn:
+            if final_cost is not None:
+                batch, seq, measurement = final_cost
+                conn.execute(
+                    sql.SQL(
+                        "INSERT INTO {t} (queue_name, owner, work, batch, seq, measurement) "
+                        "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (queue_name, batch, seq) DO NOTHING"
+                    ).format(t=cost_table),
+                    (self.queue_name, owner, work_digest, batch, seq, measurement),
+                )
+            cursor = conn.execute(
+                sql.SQL(
+                    "UPDATE {t} SET state = %s, due = %s, "
+                    "target = CASE WHEN %s = 'ready' THEN target ELSE '{{}}'::jsonb END "
+                    "WHERE queue_name = %s AND key = %s AND owner = %s AND state = 'leased' "
+                    "AND attempts = %s AND due > %s"
+                ).format(t=jobs_table),
+                (state, due, state, self.queue_name, key, owner, attempt, now),
+            )
+            return state if cursor.rowcount else "lease_lost"
+
+    def watch_journal(self) -> WatchJournal:
+        return WatchJournal(
+            PostgresWatchStore(
+                self.dsn,
+                schema_name=self.schema_name,
+                queue_name=self.queue_name,
+                pool=self._pool,
+            )
+        )
+
+
+class ReflectionQueue:
+    """Multi-replica-safe leases and lifetime budgets shared by Tier-B reflection workers (``V2-D07``, ``V2-D144``)."""
+
+    def __init__(
+        self,
+        store: str | ReflectionStore,
+        limits: ReflectionLimits,
+        *,
+        schema_name: str = "cme_cognition",
+        queue_name: str = "default",
+    ) -> None:
+        self.limits = limits
+        self.schema_name = schema_name
+        self.queue_name = queue_name
+        if isinstance(store, str):
+            self._store: ReflectionStore = PostgresReflectionStore(
+                store, schema_name=schema_name, queue_name=queue_name
+            )
+        elif isinstance(store, ReflectionStore):
+            self._store = store
+        else:
+            raise ValueError("postgres_dsn_required")
+        self._store.ensure_config(json.dumps(asdict(limits), sort_keys=True))
+
+    def __enter__(self) -> Self:
+        self._store.open()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._store.close()
+
+    def watch_journal(self) -> WatchJournal:
+        """Return a :class:`WatchJournal` sharing this queue's backing store and namespace."""
+        return self._store.watch_journal()
+
+    def stage_cost(self, ctx: CallerContext, look: ReflectionLook, batch: str, seq: int, measurement: str) -> None:
+        self._store.stage_cost(_owner(ctx), look.target.work_digest, batch, seq, measurement)
+
+    def cost_batch(self, ctx: CallerContext, work: str) -> list[tuple[str, int, str]]:
+        return self._store.cost_batch(_owner(ctx), work)
+
+    def acknowledge_cost(self, ctx: CallerContext, work: str, batch: str, last_seq: int) -> None:
+        self._store.acknowledge_cost(_owner(ctx), work, batch, last_seq)
 
     def enqueue(
         self,
@@ -308,76 +929,47 @@ class ReflectionQueue:
             family_parts.append(target.association_id)
         family = _digest(family_parts)
         key = _digest([owner, family, str(n)])
-        with self._transaction() as db:
-            last = db.execute(
-                "SELECT blocks, prefix FROM jobs WHERE owner=? AND family=? ORDER BY blocks DESC LIMIT 1",
-                (owner, family),
-            ).fetchone()
-            previous = last[0] if last else 0
-            if last and (n < previous or block_history(fingerprints[:previous]) != last[1]):
-                return "history_changed"
-            if n == previous:
-                return "duplicate"
-            if trigger == "new_data" and n - previous < self.limits.new_blocks:
-                return "below_volume"
-            if db.execute("SELECT count(*) FROM jobs WHERE owner=?", (owner,)).fetchone()[0] >= self.limits.jobs:
-                return "budget_exhausted"
-            db.execute(
-                "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'ready')",
-                (
-                    key,
-                    owner,
-                    family,
-                    n,
-                    block_history(fingerprints),
-                    sum(b.failed for b in blocks),
-                    json.dumps(asdict(target)),
-                    trigger,
-                    now,
-                ),
-            )
-        return "queued"
+        return self._store.enqueue_job(
+            owner=owner,
+            family=family,
+            key=key,
+            blocks=n,
+            prefix=block_history(fingerprints),
+            failed=sum(b.failed for b in blocks),
+            target_json=json.dumps(asdict(target)),
+            trigger=trigger,
+            now=now,
+            max_jobs=self.limits.jobs,
+            new_blocks=self.limits.new_blocks,
+            prefix_for=lambda count: block_history(fingerprints[:count]),
+        )
 
     def claim(self, ctx: CallerContext, *, now: int, work_digest: str | None = None) -> ReflectionLook | None:
         owner = _owner(ctx)
-        with self._transaction() as db:
-            db.execute(
-                "UPDATE jobs SET state='exhausted', target='' WHERE owner=? "
-                "AND state='leased' AND due<=? AND attempts>=?",
-                (owner, now, self.limits.attempts),
-            )
-            row = db.execute(
-                "SELECT key, trigger, target, blocks, attempts, failed, prefix FROM jobs WHERE owner=? "
-                "AND state IN ('ready','leased') AND due<=? "
-                "AND COALESCE(json_extract(target, '$.work_digest'), '')=? ORDER BY due, rowid LIMIT 1",
-                (owner, now, work_digest or ""),
-            ).fetchone()
-            if row is None:
-                return None
-            db.execute(
-                "UPDATE jobs SET state='leased', attempts=attempts+1, due=? WHERE key=?",
-                (now + self.limits.lease_seconds, row[0]),
-            )
-            return ReflectionLook(
-                row[0],
-                row[1],
-                ReflectionTarget(**json.loads(row[2])),
-                row[3],
-                row[4] + 1,
-                row[5],
-                self.limits.jobs,
-                row[6],
-            )
+        row = self._store.claim_job(
+            owner=owner,
+            now=now,
+            work_digest=work_digest or "",
+            max_attempts=self.limits.attempts,
+            lease_seconds=self.limits.lease_seconds,
+        )
+        if row is None:
+            return None
+        key, trigger, target_json, blocks, attempt, failed, prefix = row
+        return ReflectionLook(
+            key,
+            trigger,
+            ReflectionTarget(**json.loads(target_json)),
+            blocks,
+            attempt,
+            failed,
+            self.limits.jobs,
+            prefix,
+        )
 
     def pending(self, ctx: CallerContext, work_digest: str) -> str | None:
         """Report a matching reservation which is waiting for backoff or lease expiry."""
-        with self._transaction() as db:
-            row = db.execute(
-                "SELECT state FROM jobs WHERE owner=? AND state IN ('ready','leased') "
-                "AND json_extract(target, '$.work_digest')=? LIMIT 1",
-                (_owner(ctx), work_digest),
-            ).fetchone()
-        return row[0] if row else None
+        return self._store.pending_job(owner=_owner(ctx), work_digest=work_digest)
 
     def finish(
         self,
@@ -398,17 +990,16 @@ class ReflectionQueue:
             else:
                 state = "ready"
                 due += self.limits.backoff_seconds * (2 ** min(look.attempt - 1, 10))
-        with self._transaction() as db:
-            if final_cost is not None:
-                db.execute(
-                    "INSERT INTO pending_cost VALUES (?, ?, ?, ?, ?)", (owner, look.target.work_digest, *final_cost)
-                )
-            changed = db.execute(
-                "UPDATE jobs SET state=?, due=?, target=CASE WHEN ?='ready' THEN target ELSE '' END "
-                "WHERE key=? AND owner=? AND state='leased' AND attempts=? AND due>?",
-                (state, due, state, look.idempotency_key, owner, look.attempt, now),
-            ).rowcount
-        return state if changed else "lease_lost"
+        return self._store.finish_job(
+            owner=owner,
+            key=look.idempotency_key,
+            attempt=look.attempt,
+            state=state,
+            due=due,
+            now=now,
+            work_digest=look.target.work_digest,
+            final_cost=final_cost,
+        )
 
 
 class _PublicResult(BaseModel):
@@ -489,7 +1080,7 @@ async def enqueue_reflection(
         return await asyncio.to_thread(queue.enqueue, ctx, target, trigger, blocks, now=now)
     except EntryError:
         return "suppressed"
-    except sqlite3.Error:
+    except ReflectionStoreError:
         return "queue_failure"
     except (ValueError, TypeError):
         return "invalid"
@@ -562,7 +1153,7 @@ async def run_reflection(
     started = clock()
     try:
         look = await asyncio.to_thread(queue.claim, ctx, now=started, work_digest=work_digest)
-    except sqlite3.Error:
+    except ReflectionStoreError:
         return "queue_failure"
     if look is None:
         return "idle"
@@ -587,5 +1178,5 @@ async def run_reflection(
         return await asyncio.to_thread(
             queue.finish, ctx, look, outcome, now=clock(), final_cost=final_cost() if final_cost else None
         )
-    except sqlite3.Error:
+    except ReflectionStoreError:
         return "queue_failure"

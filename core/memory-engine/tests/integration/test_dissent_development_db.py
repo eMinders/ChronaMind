@@ -1,7 +1,6 @@
 """Paired sticky-dissent development replay through PostgreSQL and public operations."""
 
 import hashlib
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -42,9 +41,9 @@ async def _methods(engine, user: str) -> dict[str, dict[str, str]]:
 
 async def test_paired_public_dissent_uses_the_same_correction_and_seven_scheduler_cycles(
     database_fixture,  # noqa: F811
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    dsn = database_fixture[0].database_url.get_secret_value()
     async with world(database_fixture) as (conn, sticky_engine, schema):
         assert isinstance(sticky_engine.resolver, DbTargets)
         runtime = sticky_engine.resolver.runtime
@@ -72,8 +71,9 @@ async def test_paired_public_dissent_uses_the_same_correction_and_seven_schedule
             sticky_methods,
             events,
             sticky_sources,
-            tmp_path / "sticky.queue",
+            dsn,
             BLOCKS[: CYCLES + 1],
+            queue_name="sticky",
         )
         control_result = await replay(
             control_engine,
@@ -83,8 +83,9 @@ async def test_paired_public_dissent_uses_the_same_correction_and_seven_schedule
             control_methods,
             events,
             control_sources,
-            tmp_path / "control.queue",
+            dsn,
             BLOCKS[: CYCLES + 1],
+            queue_name="control",
         )
         assert sticky_result.manifest == control_result.manifest
         assert sticky_result.initial_lifecycles == ("retired", "retired")

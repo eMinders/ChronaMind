@@ -118,6 +118,7 @@ jobs:
         run: >-
           uv run --no-sync pytest -q -n auto
           tests/integration/test_full_schema.py
+          tests/integration/test_clock_queue_db.py
           tests/test_contextual_preferences.py
           tests/test_preference_judgement_replay.py
           tests/test_provider_backoff.py
@@ -143,6 +144,7 @@ jobs:
           tests/integration/test_migration_m36_cost_db.py
           tests/integration/test_migration_m37_negative_control_pins_db.py
           tests/integration/test_migration_m39_external_authority_db.py
+          tests/integration/test_migration_m41_operations_telemetry_db.py
           tests/integration/test_heldout_admission_db.py
           tests/integration/test_personalization_db.py
           tests/integration/test_own_u_public_facet_replay_db.py

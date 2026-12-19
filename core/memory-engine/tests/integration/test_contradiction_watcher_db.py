@@ -17,9 +17,10 @@ pytestmark = pytest.mark.integration
     ("scenario", "action"),
     [("inference", "refute"), ("claim", "confirm"), ("tier_b", "refuse"), ("protected", "refuse")],
 )
-async def test_watcher_receipts(database, tmp_path, scenario, action, monkeypatch):  # noqa: F811
+async def test_watcher_receipts(database, scenario, action, monkeypatch):  # noqa: F811
     ctx = caller("alice", "B")
-    journal = WatchJournal(tmp_path / "watch")
+    dsn = database[0].database_url.get_secret_value()
+    journal = WatchJournal(dsn, queue_name=f"watch-{scenario}")
     async with world(database) as (conn, engine, _):
         if scenario == "claim":
             await grounded(conn, "target")
@@ -51,7 +52,10 @@ async def test_watcher_receipts(database, tmp_path, scenario, action, monkeypatc
             assert await rows(conn, "SELECT lifecycle FROM memory_version WHERE id='target'") == [("inferred",)]
         result = await watch_contradictions(engine, ctx, [edge], journal=journal)
         assert [(x.action, x.artifact_id, x.evidence_id) for x in result] == [(action, "target", "evidence")]
-        assert await watch_contradictions(engine, ctx, [edge], journal=WatchJournal(tmp_path / "watch")) == ()
+        assert (
+            await watch_contradictions(engine, ctx, [edge], journal=WatchJournal(dsn, queue_name=f"watch-{scenario}"))
+            == ()
+        )
         effects = await rows(conn, "SELECT lifecycle FROM memory_version WHERE id='target'")
         assert effects == [("retired" if action == "refute" else "asserted" if scenario == "claim" else "inferred",)]
         assert await rows(conn, "SELECT count(*) FROM audit_event WHERE event_type='lifecycle_refuted'") == [

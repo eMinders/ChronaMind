@@ -1,15 +1,19 @@
-"""Claim, ask, write: one slow-lane job at a time, under the tenant's own role."""
+"""Claim, ask, write: pooled, auto-reconnecting concurrent slow-lane worker under the tenant's own role."""
 
 from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from math import isfinite, ldexp
 
 import structlog
-from psycopg import AsyncConnection, sql
+from psycopg import AsyncConnection, InterfaceError, OperationalError, sql
 from psycopg.rows import tuple_row
+from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
 from custom_memory_engine.clock import ClockTick
 from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
@@ -33,12 +37,15 @@ from custom_memory_engine.semantic.contracts import (
 from custom_memory_engine.semantic.entities import EntityAdjudicator
 from custom_memory_engine.semantic.ingestor import apply_extraction
 from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, complete_one, recover_stale
+from custom_memory_engine.worker.probe import WorkerMetrics
 
 logger = structlog.get_logger(__name__)
 
 #: The job kinds this worker serves. ``index_rebuild`` is enqueued by ``rebuild_index``; a worker claiming
 #: only extraction would leave every maintenance job queued for ever.
 KINDS = ("semantic_extraction", JOB_KIND)
+
+type ConnectionSource = AsyncConnection | AsyncConnectionPool
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,91 @@ class WorkerSettings:
     idle_poll: float = 5.0
     include_current_self_preferences: bool = False
     contextual_preference_extraction: bool = False
+    #: Maximum concurrent tenant jobs executed in parallel when running against a connection pool (``V2-D144``).
+    concurrency: int = 2
+    pool_min: int = 1
+    #: Defaults to ``max(pool_min, concurrency + 1)`` so ``/healthz`` and ``/metrics`` always keep reserved capacity.
+    pool_max: int | None = None
+    reconnect_initial_delay: float = 0.5
+    reconnect_max_delay: float = 30.0
+    http_host: str = "127.0.0.1"
+    #: HTTP port for worker ``/healthz`` and ``/metrics``; ``0`` disables the HTTP probe server in ``run_worker.py``.
+    http_port: int = 8101
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.idle_poll, bool)
+            or not isinstance(self.idle_poll, int | float)
+            or not isfinite(self.idle_poll)
+            or self.idle_poll <= 0.0
+        ):
+            raise ValueError("cme_worker_idle_poll_invalid")
+        if isinstance(self.concurrency, bool) or not isinstance(self.concurrency, int) or self.concurrency < 1:
+            raise ValueError("cme_worker_concurrency_invalid")
+        if isinstance(self.pool_min, bool) or not isinstance(self.pool_min, int) or self.pool_min < 1:
+            raise ValueError("cme_worker_pool_min_invalid")
+        if self.pool_max is not None:
+            if (
+                isinstance(self.pool_max, bool)
+                or not isinstance(self.pool_max, int)
+                or self.pool_max < max(self.pool_min, self.concurrency + 1)
+            ):
+                raise ValueError("cme_worker_pool_max_invalid")
+        if (
+            isinstance(self.reconnect_initial_delay, bool)
+            or not isinstance(self.reconnect_initial_delay, int | float)
+            or not isfinite(self.reconnect_initial_delay)
+            or self.reconnect_initial_delay <= 0.0
+        ):
+            raise ValueError("cme_worker_reconnect_initial_seconds_invalid")
+        if (
+            isinstance(self.reconnect_max_delay, bool)
+            or not isinstance(self.reconnect_max_delay, int | float)
+            or not isfinite(self.reconnect_max_delay)
+            or self.reconnect_max_delay < self.reconnect_initial_delay
+        ):
+            raise ValueError("cme_worker_reconnect_max_seconds_invalid")
+        if (
+            isinstance(self.http_port, bool)
+            or not isinstance(self.http_port, int)
+            or not (0 <= self.http_port <= 65535)
+        ):
+            raise ValueError("cme_worker_port_invalid")
+
+    @property
+    def effective_pool_max(self) -> int:
+        return self.pool_max if self.pool_max is not None else max(self.pool_min, self.concurrency + 1)
+
+
+def open_worker_pool(dsn: str, settings: WorkerSettings) -> AsyncConnectionPool:
+    """Create an unopened :class:`AsyncConnectionPool` configured with identity-free session defaults (``T-14``)."""
+
+    async def configure(connection: AsyncConnection) -> None:
+        await connection.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(settings.schema)))
+        await connection.execute("SET timezone = 'UTC'")
+
+    return AsyncConnectionPool(
+        dsn,
+        min_size=settings.pool_min,
+        max_size=settings.effective_pool_max,
+        open=False,
+        kwargs={"autocommit": True, "connect_timeout": 5},
+        check=AsyncConnectionPool.check_connection,
+        configure=configure,
+    )
+
+
+def _is_db_connection_error(error: BaseException) -> bool:
+    return isinstance(error, OperationalError | InterfaceError | PoolTimeout | PoolClosed)
+
+
+@asynccontextmanager
+async def _borrow(source: ConnectionSource, *, acquire_timeout: float = 10.0) -> AsyncIterator[AsyncConnection]:
+    if isinstance(source, AsyncConnectionPool):
+        async with source.connection(timeout=acquire_timeout) as connection:
+            yield connection
+        return
+    yield source
 
 
 class _Rollback(Exception):  # noqa: N818 - a control-flow signal, not an error
@@ -107,7 +199,13 @@ def _turn(row: tuple[object, ...]) -> TurnInput:
     )
 
 
-async def run_once(connection: AsyncConnection, user_id: str, settings: WorkerSettings) -> str:
+async def run_once(
+    source: ConnectionSource,
+    user_id: str,
+    settings: WorkerSettings,
+    *,
+    metrics: WorkerMetrics | None = None,
+) -> str:
     """One claim and the work it names. Returns ``idle`` or ``<status>:<job id>``, for the log and for a test.
 
     Nothing is *run* in a restored database the erasure journal has not been replayed into (``T-46``): the
@@ -116,22 +214,45 @@ async def run_once(connection: AsyncConnection, user_id: str, settings: WorkerSe
     ``scripts/erasure_journal.py replay`` records this database.
     """
     try:
-        job = await claim_one(
-            connection, user_id, schema_name=settings.schema, kinds=KINDS, role=settings.role, require_reconciled=True
-        )
+        async with _borrow(source) as connection:
+            job = await claim_one(
+                connection,
+                user_id,
+                schema_name=settings.schema,
+                kinds=KINDS,
+                role=settings.role,
+                require_reconciled=True,
+            )
     except RestoreNotReconciled:
         logger.warning("slow_lane_restore_not_reconciled", user_id=user_id)
+        if metrics is not None:
+            metrics.record_job(kind="semantic_extraction", outcome="unreconciled", duration_seconds=0.0)
         return "unreconciled"
     if job is None:
         return "idle"
-    if job.kind == JOB_KIND:
-        return await _rebuild(connection, user_id, job, settings)
-    return await _extract(connection, user_id, job, settings)
+
+    started = time.perf_counter()
+    if metrics is not None:
+        metrics.inc_inflight()
+    try:
+        if job.kind == JOB_KIND:
+            outcome = await _rebuild(source, user_id, job, settings)
+        else:
+            outcome = await _extract(source, user_id, job, settings)
+        if metrics is not None:
+            status = outcome.split(":", 1)[0]
+            metrics.record_job(kind=job.kind, outcome=status, duration_seconds=time.perf_counter() - started)
+        return outcome
+    except BaseException:
+        if metrics is not None:
+            metrics.record_job(kind=job.kind, outcome="error", duration_seconds=time.perf_counter() - started)
+        raise
+    finally:
+        if metrics is not None:
+            metrics.dec_inflight()
 
 
-async def _fail(
-    connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings, error: Exception
-) -> str:
+async def _fail(source: ConnectionSource, user_id: str, job: Job, settings: WorkerSettings, error: Exception) -> str:
     """Record a failure that happened *before* the write, with the same backoff and dead-letter rule as one during it.
 
     Without this an extraction that raised (a provider outage, a malformed answer) left its job ``running`` until the
@@ -142,7 +263,8 @@ async def _fail(
         del conn, claimed, tick
         raise error
 
-    result = await complete_one(connection, user_id, job, reraise, schema_name=settings.schema, role=settings.role)
+    async with _borrow(source) as connection:
+        result = await complete_one(connection, user_id, job, reraise, schema_name=settings.schema, role=settings.role)
     return f"{result.status}:{job.id}"
 
 
@@ -206,33 +328,34 @@ async def _recent_turn_context(
     return tuple(f"{role}: {content}" for role, content in reversed(rows))
 
 
-async def _active_users(connection: AsyncConnection, settings: WorkerSettings) -> tuple[str, ...]:
+async def _active_users(source: ConnectionSource, settings: WorkerSettings) -> tuple[str, ...]:
     """Return the explicitly configured tenant list served by this worker."""
-    del connection
+    del source
     return settings.users
 
 
-async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings) -> str:
+async def _extract(source: ConnectionSource, user_id: str, job: Job, settings: WorkerSettings) -> str:
     """``semantic_extraction``: read the turn, call every model with no transaction open, then write."""
     if job.turn_id is None:
-        return await _fail(connection, user_id, job, settings, LookupError("job_without_turn"))
+        return await _fail(source, user_id, job, settings, LookupError("job_without_turn"))
     scope = f"/u/{user_id}/"
     try:
-        turn, epoch = await _load_turn(connection, settings, user_id, job.turn_id)
-        offers = ()
-        context: tuple[str, ...] = ()
-        async with tenant_scope(connection, user_id, role=settings.role):
-            await require_current_deletion_epoch(connection, user_id, epoch, schema_name=settings.schema)
-            scope = await _episode_scope(connection, turn, settings.schema)
-            context = await _recent_turn_context(connection, turn, settings.schema)
-            if settings.contextual_preference_extraction and turn.role == "user":
-                offers = await load_current_preference_offers(
-                    connection,
-                    user_id=user_id,
-                    scope_path=scope,
-                    event_at=turn.occurred_at,
-                    schema_name=settings.schema,
-                )
+        async with _borrow(source) as connection:
+            turn, epoch = await _load_turn(connection, settings, user_id, job.turn_id)
+            offers = ()
+            context: tuple[str, ...] = ()
+            async with tenant_scope(connection, user_id, role=settings.role):
+                await require_current_deletion_epoch(connection, user_id, epoch, schema_name=settings.schema)
+                scope = await _episode_scope(connection, turn, settings.schema)
+                context = await _recent_turn_context(connection, turn, settings.schema)
+                if settings.contextual_preference_extraction and turn.role == "user":
+                    offers = await load_current_preference_offers(
+                        connection,
+                        user_id=user_id,
+                        scope_path=scope,
+                        event_at=turn.occurred_at,
+                        schema_name=settings.schema,
+                    )
         extraction: ExtractionResult = await settings.extractor.extract(
             ExtractionRequest(
                 text=turn.content,
@@ -250,7 +373,7 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             embedder: Embedder | None, relations: RelationAdjudicator | None, entities: EntityAdjudicator | None
         ) -> None:
             try:
-                async with tenant_scope(connection, user_id, role=settings.role):
+                async with _borrow(source) as connection, tenant_scope(connection, user_id, role=settings.role):
                     await apply_extraction(
                         connection,
                         user_id=user_id,
@@ -283,9 +406,11 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             retry_after_seconds=error.retry_after_seconds,
             terminal=error.retry_after_seconds > MAX_COOLDOWN_SECONDS,
         )
-        return await _fail(connection, user_id, job, settings, failure)
-    except Exception as error:  # noqa: BLE001 - a failed job is data, recorded with backoff
-        return await _fail(connection, user_id, job, settings, error)
+        return await _fail(source, user_id, job, settings, failure)
+    except Exception as error:  # noqa: BLE001 - a failed job is data, recorded with backoff; DB drops propagate to reconnect
+        if _is_db_connection_error(error):
+            raise
+        return await _fail(source, user_id, job, settings, error)
 
     async def write(conn: AsyncConnection, claimed: Job, tick: ClockTick) -> None:
         del claimed
@@ -310,15 +435,16 @@ async def _extract(connection: AsyncConnection, user_id: str, job: Job, settings
             contextual_preference_extraction=settings.contextual_preference_extraction,
         )
 
-    result = await complete_one(connection, user_id, job, write, schema_name=settings.schema, role=settings.role)
+    async with _borrow(source) as connection:
+        result = await complete_one(connection, user_id, job, write, schema_name=settings.schema, role=settings.role)
     return f"{result.status}:{job.id}"
 
 
-async def _rebuild(connection: AsyncConnection, user_id: str, job: Job, settings: WorkerSettings) -> str:
+async def _rebuild(source: ConnectionSource, user_id: str, job: Job, settings: WorkerSettings) -> str:
     """``rebuild_index``: two shapes that cannot share a transaction boundary.
 
     ``fts``/``vector`` run ``REINDEX... CONCURRENTLY``, which PostgreSQL refuses inside a transaction block and which
-    needs the index *owner*, so it runs on the worker's own autocommit connection as the connecting role — maintenance
+    needs the index *owner*, so it runs on an autocommit connection as the connecting role — maintenance
     is the one thing the restricted role cannot do — and the job is then completed by a writer with nothing to write.
     ``closure_hash`` recomputes a derived column, so it runs inside the job's tenant transaction like other writes.
     """
@@ -326,52 +452,167 @@ async def _rebuild(connection: AsyncConnection, user_id: str, job: Job, settings
     try:
         index = logical_index(payload.get("index"))
     except Exception as error:  # noqa: BLE001 - a malformed payload is a failed job, not a crashed worker
-        return await _fail(connection, user_id, job, settings, error)
+        return await _fail(source, user_id, job, settings, error)
     if index == "closure_hash":
 
         async def reseal(conn: AsyncConnection, claimed: Job, tick: ClockTick) -> None:
             del tick
             await perform_inline(conn, claimed, schema_name=settings.schema)
 
-        result = await complete_one(connection, user_id, job, reseal, schema_name=settings.schema, role=settings.role)
+        async with _borrow(source) as connection:
+            result = await complete_one(
+                connection, user_id, job, reseal, schema_name=settings.schema, role=settings.role
+            )
         return f"{result.status}:{job.id}"
     try:
-        outcome = await reindex_concurrently(connection, index, schema_name=settings.schema)
+        async with _borrow(source) as connection:
+            outcome = await reindex_concurrently(connection, index, schema_name=settings.schema)
     except Exception as error:  # noqa: BLE001
-        return await _fail(connection, user_id, job, settings, error)
+        if _is_db_connection_error(error):
+            raise
+        return await _fail(source, user_id, job, settings, error)
     logger.info("index_rebuild_completed", index=index, rebuilt=len(outcome.rebuilt), absent=len(outcome.absent))
 
     async def nothing(conn: AsyncConnection, claimed: Job, tick: ClockTick) -> None:
         del conn, claimed, tick
 
-    result = await complete_one(connection, user_id, job, nothing, schema_name=settings.schema, role=settings.role)
+    async with _borrow(source) as connection:
+        result = await complete_one(connection, user_id, job, nothing, schema_name=settings.schema, role=settings.role)
     return f"{result.status}:{job.id}"
 
 
+async def _wait_for_reconnect(
+    source: ConnectionSource,
+    settings: WorkerSettings,
+    stop: asyncio.Event,
+    attempt: int,
+    metrics: WorkerMetrics | None,
+) -> bool:
+    """Back off exponentially on DB loss, check pool recovery, and return True once reconnected."""
+    if metrics is not None:
+        metrics.set_db_connected(False)
+        metrics.record_reconnect()
+    try:
+        delay = min(settings.reconnect_max_delay, ldexp(settings.reconnect_initial_delay, max(0, attempt - 1)))
+    except OverflowError:
+        delay = settings.reconnect_max_delay
+    logger.warning("slow_lane_db_reconnect", attempt=attempt, backoff_seconds=round(delay, 3))
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=delay)
+        return False
+    except TimeoutError:
+        pass
+    if stop.is_set():
+        return False
+    try:
+        if isinstance(source, AsyncConnectionPool):
+            await source.check()
+        async with _borrow(source, acquire_timeout=5.0) as connection:
+            await connection.execute("SELECT 1")
+    except Exception as error:  # noqa: BLE001 - retry on next backoff step
+        logger.warning("slow_lane_db_reconnect_probe_failed", error_type=type(error).__name__)
+        return False
+    if metrics is not None:
+        metrics.set_db_connected(True)
+    logger.info("slow_lane_db_reconnected", attempts=attempt)
+    return True
+
+
 async def serve(
-    connection: AsyncConnection, settings: WorkerSettings, stop: asyncio.Event, *, once: bool = False
+    source: ConnectionSource,
+    settings: WorkerSettings,
+    stop: asyncio.Event,
+    *,
+    once: bool = False,
+    metrics: WorkerMetrics | None = None,
 ) -> int:
-    """The loop. Finishes the job in hand when ``stop`` is set, then returns: that is the graceful stop.
+    """The loop. Finishes in-flight jobs when ``stop`` is set, then returns: that is the graceful stop.
+
+    When given an :class:`AsyncConnectionPool`, processes up to ``settings.concurrency`` tenants concurrently with
+    automatic exponential-backoff reconnect recovery on database disconnects (``V2-D144``). Single-connection callers
+    remain supported sequentially.
 
     Expired leases are returned on start-up **and on every idle cycle**, so a job leased by a worker that died is
     picked up within one poll interval by whichever worker is still alive, rather than at the next restart.
     """
-    await _recover(connection, settings)
-    while not stop.is_set():
-        worked = 0
-        for user in await _active_users(connection, settings):
-            if stop.is_set():
+    pooled = isinstance(source, AsyncConnectionPool)
+    if metrics is not None:
+        metrics.set_concurrency_limit(settings.concurrency if pooled else 1)
+
+    reconnect_attempts = 0
+    if await _recover(source, settings, metrics=metrics):
+        if once:
+            return 1
+        while not stop.is_set():
+            reconnect_attempts += 1
+            if await _wait_for_reconnect(source, settings, stop, reconnect_attempts, metrics):
+                reconnect_attempts = 0
+                await _recover(source, settings, metrics=metrics)
                 break
-            try:
-                outcome = await run_once(connection, user, settings)
-            except Exception as error:  # noqa: BLE001 - one bad tick must not stop the worker
-                logger.warning("slow_lane_tick_failed", user_id=user, error_type=type(error).__name__)
-                continue
-            worked += outcome not in ("idle", "unreconciled")
+    elif metrics is not None:
+        metrics.set_db_connected(True)
+
+    while not stop.is_set():
+        users = await _active_users(source, settings)
+        worked = 0
+        db_lost = False
+
+        if pooled and settings.concurrency > 1 and len(users) > 1:
+            semaphore = asyncio.Semaphore(settings.concurrency)
+
+            async def _run_tenant(user: str, sem: asyncio.Semaphore = semaphore) -> tuple[bool, bool]:
+                async with sem:
+                    if stop.is_set():
+                        return False, False
+                    try:
+                        outcome = await run_once(source, user, settings, metrics=metrics)
+                        return outcome not in ("idle", "unreconciled"), False
+                    except Exception as error:  # noqa: BLE001 - isolate tenant error or signal DB reconnect
+                        if _is_db_connection_error(error):
+                            logger.warning("slow_lane_db_connection_lost", error_type=type(error).__name__)
+                            return False, True
+                        logger.warning("slow_lane_tick_failed", user_id=user, error_type=type(error).__name__)
+                        return False, False
+
+            results = await asyncio.gather(*(_run_tenant(user) for user in users))
+            worked = sum(int(did_work) for did_work, _ in results)
+            db_lost = any(lost for _, lost in results)
+        else:
+            for user in users:
+                if stop.is_set():
+                    break
+                try:
+                    outcome = await run_once(source, user, settings, metrics=metrics)
+                except Exception as error:  # noqa: BLE001 - one bad tick must not stop the worker
+                    if _is_db_connection_error(error):
+                        logger.warning("slow_lane_db_connection_lost", error_type=type(error).__name__)
+                        db_lost = True
+                        break
+                    logger.warning("slow_lane_tick_failed", user_id=user, error_type=type(error).__name__)
+                    continue
+                worked += outcome not in ("idle", "unreconciled")
+
+        if db_lost:
+            if once:
+                return 1
+            reconnect_attempts += 1
+            if await _wait_for_reconnect(source, settings, stop, reconnect_attempts, metrics):
+                reconnect_attempts = 0
+            continue
+
+        reconnect_attempts = 0
+        if metrics is not None:
+            metrics.set_db_connected(True)
+            metrics.mark_poll()
+
         if once:
             break
         if not worked:
-            await _recover(connection, settings)
+            if await _recover(source, settings, metrics=metrics):
+                reconnect_attempts += 1
+                if await _wait_for_reconnect(source, settings, stop, reconnect_attempts, metrics):
+                    reconnect_attempts = 0
+                continue
             try:
                 await asyncio.wait_for(stop.wait(), timeout=settings.idle_poll)
             except TimeoutError:
@@ -380,12 +621,25 @@ async def serve(
     return 0
 
 
-async def _recover(connection: AsyncConnection, settings: WorkerSettings) -> None:
-    for user in await _active_users(connection, settings):
+async def _recover(
+    source: ConnectionSource,
+    settings: WorkerSettings,
+    *,
+    metrics: WorkerMetrics | None = None,
+) -> bool:
+    """Recover expired leases for configured tenants. Returns ``True`` if a DB disconnect interrupted recovery."""
+    for user in await _active_users(source, settings):
         try:
-            await recover_stale(connection, user, schema_name=settings.schema, role=settings.role)
+            async with _borrow(source) as connection:
+                recovered = await recover_stale(connection, user, schema_name=settings.schema, role=settings.role)
+            if metrics is not None and recovered:
+                metrics.record_recoveries(recovered)
         except Exception as error:  # noqa: BLE001 - recovery failing must not stop the loop; the probe will see it
+            if _is_db_connection_error(error):
+                logger.warning("slow_lane_recovery_db_lost", error_type=type(error).__name__)
+                return True
             logger.warning("slow_lane_recovery_failed", user_id=user, error_type=type(error).__name__)
+    return False
 
 
 def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
@@ -409,8 +663,31 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
             raise ValueError(f"{name.lower()}_required")
         return value
 
+    def parse_int(name: str, default: str) -> int:
+        raw = environment.get(name, default).strip() or default
+        try:
+            return int(raw)
+        except ValueError:
+            raise ValueError(f"{name.lower()}_invalid") from None
+
+    def parse_optional_int(name: str) -> int | None:
+        raw = environment.get(name, "").strip()
+        if not raw:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            raise ValueError(f"{name.lower()}_invalid") from None
+
+    def parse_float(name: str, default: str) -> float:
+        raw = environment.get(name, default).strip() or default
+        try:
+            return float(raw)
+        except ValueError:
+            raise ValueError(f"{name.lower()}_invalid") from None
+
     raw_users = environment.get("CME_WORKER_USERS", "").strip()
-    users = tuple(item.strip() for item in raw_users.split(",") if item.strip())
+    users = tuple(dict.fromkeys(item.strip() for item in raw_users.split(",") if item.strip()))
     if not users:
         raise ValueError("cme_worker_users_required")
     if "*" in users:
@@ -461,5 +738,12 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
         ),
         include_current_self_preferences=preference_recall and adjudicating,
         contextual_preference_extraction=prompt_version == "extract-v6-contextual-preference",
-        idle_poll=float(environment.get("CME_WORKER_IDLE_POLL", "5")),
+        idle_poll=parse_float("CME_WORKER_IDLE_POLL", "5"),
+        concurrency=parse_int("CME_WORKER_CONCURRENCY", "2"),
+        pool_min=parse_int("CME_WORKER_POOL_MIN", "1"),
+        pool_max=parse_optional_int("CME_WORKER_POOL_MAX"),
+        reconnect_initial_delay=parse_float("CME_WORKER_RECONNECT_INITIAL_SECONDS", "0.5"),
+        reconnect_max_delay=parse_float("CME_WORKER_RECONNECT_MAX_SECONDS", "30"),
+        http_host=environment.get("CME_WORKER_HOST", "127.0.0.1").strip() or "127.0.0.1",
+        http_port=parse_int("CME_WORKER_PORT", "8101"),
     )

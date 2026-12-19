@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import sqlite3
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -13,13 +12,14 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from chronamind_cognition.accounting import Configuration, ReflectionMeter, flush_pending
 from chronamind_cognition.candidates import Embedder, Method, Provider, generate_candidates
-from chronamind_cognition.contradiction_watcher import WatchJournal, watch_contradictions
+from chronamind_cognition.contradiction_watcher import watch_contradictions
 from chronamind_cognition.facets import infer_facet
 from chronamind_cognition.scheduler import (
     CompletedBlock,
     PublicEngine,
     ReflectionLook,
     ReflectionQueue,
+    ReflectionStoreError,
     Trigger,
     enqueue_reflection,
     run_reflection,
@@ -198,7 +198,7 @@ async def run_reflection_pipeline(
             )
         elif isinstance(work, CheckContradiction):
             notices = await watch_contradictions(
-                public, caller, [work.association_id], journal=WatchJournal(queue.path), budget=1
+                public, caller, [work.association_id], journal=await asyncio.to_thread(queue.watch_journal), budget=1
             )
             if not notices:
                 return "suppressed"
@@ -246,6 +246,6 @@ async def run_reflection_pipeline(
     if state == "idle" and enqueued == "duplicate":
         try:
             state = await asyncio.to_thread(queue.pending, ctx, digest) or "duplicate"
-        except sqlite3.Error:
+        except ReflectionStoreError:
             state = "queue_failure"
     return RunResult(state, effect, artifact_id)

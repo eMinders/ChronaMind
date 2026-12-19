@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from math import isfinite
 
 from custom_memory_engine.api.contract import BY_NAME
+from custom_memory_engine.queue.telemetry import JournalTelemetry, MaintenanceTelemetry, OperationalTelemetry
 
 PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
@@ -55,7 +56,21 @@ METRIC_LABELS: dict[str, tuple[str, ...]] = {
     "cme_host_rate_limited_total": ("operation", "tier"),
     "cme_queue_depth": ("kind", "status"),
     "cme_queue_dead_letters_total": (),
+    "cme_queue_dead_letter_ratio": (),
     "cme_queue_metrics_available": (),
+    "cme_erasure_journal_metrics_available": (),
+    "cme_erasure_journal_lag_seconds": (),
+    "cme_erasure_journal_unexported_deletions": (),
+    "cme_erasure_journal_last_export_timestamp_seconds": (),
+    "cme_erasure_journal_completed_deletions_total": (),
+    "cme_maintenance_metrics_available": (),
+    "cme_maintenance_healthy": (),
+    "cme_maintenance_last_run_timestamp_seconds": (),
+    "cme_maintenance_last_success_timestamp_seconds": (),
+    "cme_maintenance_failed_tenants": (),
+    "cme_maintenance_runs_total": (),
+    "cme_maintenance_failures_total": (),
+    "cme_maintenance_last_duration_seconds": (),
     "cme_degradations_total": ("component",),
 }
 
@@ -176,11 +191,18 @@ class HostMetrics:
         with self._lock:
             self._queue_snapshot = sanitized
 
-    def render(self, queue_counts: Mapping[tuple[str, str], int] | None = None) -> str:
+    def render(
+        self,
+        queue_counts: Mapping[tuple[str, str], int] | None = None,
+        *,
+        journal: JournalTelemetry | None = None,
+        maintenance: MaintenanceTelemetry | None = None,
+    ) -> str:
         """Render all metric families in Prometheus exposition text format v0.0.4.
 
         ``queue_counts`` is a measured queue snapshot; ``None`` falls back to the stored one, and when neither was
         measured the queue families are omitted and ``cme_queue_metrics_available`` is ``0`` (never a false zero).
+        Erasure-journal lag (``T-48``) and maintenance status follow the same honest availability contract.
         """
         with self._lock:
             calls = dict(self._calls)
@@ -234,10 +256,74 @@ class HostMetrics:
                 labels = _format_labels(METRIC_LABELS["cme_queue_depth"], (kind, status))
                 lines.append(f"cme_queue_depth{labels} {value}")
 
+            total_jobs = sum(snapshot.values())
             dead_letters = sum(count for (_, status), count in snapshot.items() if status == "dead_letter")
+            dead_letter_ratio = (dead_letters / total_jobs) if total_jobs > 0 else 0.0
             lines.append("# HELP cme_queue_dead_letters_total Total number of dead-lettered slow-lane jobs.")
             lines.append("# TYPE cme_queue_dead_letters_total counter")
             lines.append(f"cme_queue_dead_letters_total {dead_letters}")
+            lines.append("# HELP cme_queue_dead_letter_ratio Fraction of slow-lane jobs in dead_letter state.")
+            lines.append("# TYPE cme_queue_dead_letter_ratio gauge")
+            lines.append(f"cme_queue_dead_letter_ratio {dead_letter_ratio:.6f}")
+
+        lines.append(
+            "# HELP cme_erasure_journal_metrics_available 1 when erasure-journal lag metrics were measured, else 0."
+        )
+        lines.append("# TYPE cme_erasure_journal_metrics_available gauge")
+        lines.append(f"cme_erasure_journal_metrics_available {0 if journal is None else 1}")
+        if journal is not None:
+            lines.append(
+                "# HELP cme_erasure_journal_lag_seconds Age in seconds of the oldest unexported deletion (T-48)."
+            )
+            lines.append("# TYPE cme_erasure_journal_lag_seconds gauge")
+            lines.append(f"cme_erasure_journal_lag_seconds {max(0.0, journal.lag_seconds):.6f}")
+            lines.append(
+                "# HELP cme_erasure_journal_unexported_deletions Completed deletions awaiting journal export."
+            )
+            lines.append("# TYPE cme_erasure_journal_unexported_deletions gauge")
+            lines.append(f"cme_erasure_journal_unexported_deletions {max(0, journal.unexported_deletions)}")
+            lines.append(
+                "# HELP cme_erasure_journal_last_export_timestamp_seconds Unix timestamp of the last journal export."
+            )
+            lines.append("# TYPE cme_erasure_journal_last_export_timestamp_seconds gauge")
+            last_export_ts = max(0.0, journal.last_export_timestamp_seconds)
+            lines.append(f"cme_erasure_journal_last_export_timestamp_seconds {last_export_ts:.6f}")
+            lines.append("# HELP cme_erasure_journal_completed_deletions_total Total completed deletions recorded.")
+            lines.append("# TYPE cme_erasure_journal_completed_deletions_total counter")
+            lines.append(f"cme_erasure_journal_completed_deletions_total {max(0, journal.completed_deletions)}")
+
+        lines.append("# HELP cme_maintenance_metrics_available 1 when maintenance status was measured, else 0.")
+        lines.append("# TYPE cme_maintenance_metrics_available gauge")
+        lines.append(f"cme_maintenance_metrics_available {0 if maintenance is None else 1}")
+        if maintenance is not None:
+            lines.append("# HELP cme_maintenance_healthy 1 when the latest maintenance cycle succeeded, else 0.")
+            lines.append("# TYPE cme_maintenance_healthy gauge")
+            lines.append(f"cme_maintenance_healthy {maintenance.healthy}")
+            lines.append(
+                "# HELP cme_maintenance_last_run_timestamp_seconds Unix timestamp of the last maintenance cycle."
+            )
+            lines.append("# TYPE cme_maintenance_last_run_timestamp_seconds gauge")
+            lines.append(
+                f"cme_maintenance_last_run_timestamp_seconds {max(0.0, maintenance.last_run_timestamp_seconds):.6f}"
+            )
+            lines.append(
+                "# HELP cme_maintenance_last_success_timestamp_seconds Unix timestamp of last successful maintenance."
+            )
+            lines.append("# TYPE cme_maintenance_last_success_timestamp_seconds gauge")
+            last_success_ts = max(0.0, maintenance.last_success_timestamp_seconds)
+            lines.append(f"cme_maintenance_last_success_timestamp_seconds {last_success_ts:.6f}")
+            lines.append("# HELP cme_maintenance_failed_tenants Failed tenants in the last maintenance cycle.")
+            lines.append("# TYPE cme_maintenance_failed_tenants gauge")
+            lines.append(f"cme_maintenance_failed_tenants {max(0, maintenance.failed_tenants)}")
+            lines.append("# HELP cme_maintenance_runs_total Total maintenance cycles executed.")
+            lines.append("# TYPE cme_maintenance_runs_total counter")
+            lines.append(f"cme_maintenance_runs_total {max(0, maintenance.runs_total)}")
+            lines.append("# HELP cme_maintenance_failures_total Total maintenance cycles with one or more failures.")
+            lines.append("# TYPE cme_maintenance_failures_total counter")
+            lines.append(f"cme_maintenance_failures_total {max(0, maintenance.failures_total)}")
+            lines.append("# HELP cme_maintenance_last_duration_seconds Duration of the last maintenance cycle.")
+            lines.append("# TYPE cme_maintenance_last_duration_seconds gauge")
+            lines.append(f"cme_maintenance_last_duration_seconds {max(0.0, maintenance.duration_seconds):.6f}")
 
         lines.append("# HELP cme_degradations_total Total number of component degradations (embedder, judge).")
         lines.append("# TYPE cme_degradations_total counter")
@@ -254,4 +340,7 @@ __all__ = [
     "METRIC_LABELS",
     "PROMETHEUS_CONTENT_TYPE",
     "HostMetrics",
+    "JournalTelemetry",
+    "MaintenanceTelemetry",
+    "OperationalTelemetry",
 ]

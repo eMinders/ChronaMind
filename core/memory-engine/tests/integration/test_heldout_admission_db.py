@@ -1,7 +1,6 @@
 """Exercise typed verification against actual derivations, turn witnesses and calendar weeks."""
 
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
 from psycopg import AsyncConnection
@@ -219,7 +218,7 @@ async def test_only_disjoint_complete_grounded_weeks_admit_the_typed_claim(
             await evaluate(held_out_ids=(*held, unknown), expected_blocks=(1, 1))
 
 
-async def test_scheduled_verification_binds_the_entire_held_out_history(database, tmp_path: Path) -> None:  # noqa: F811
+async def test_scheduled_verification_binds_the_entire_held_out_history(database) -> None:  # noqa: F811
     async with world(database) as (conn, initial, _):
         assert isinstance(initial.resolver, DbTargets)
         engine = wire_engine(
@@ -260,7 +259,8 @@ async def test_scheduled_verification_binds_the_entire_held_out_history(database
             ),
         )
         limits = ReflectionLimits(4, 1, 30, 1, n, 1, 32)
-        wrong_queue = ReflectionQueue(tmp_path / "wrong", limits)
+        dsn = database[0].database_url.get_secret_value()
+        wrong_queue = ReflectionQueue(dsn, limits, queue_name="heldout-wrong")
         wrong = (CompletedBlock(week_fingerprint(start.isocalendar()[:2], held[:1]), False), *blocks[1:])
         for history in (wrong[:1], wrong):
             result = await run_reflection_pipeline(
@@ -269,7 +269,7 @@ async def test_scheduled_verification_binds_the_entire_held_out_history(database
             assert result.state == "suppressed"
         before = await engine.call(ctx, "get", {"artifact_id": target.id})
         assert isinstance(before, Artifact) and before.channel == "hypotheses"
-        queue = ReflectionQueue(tmp_path / "correct", limits)
+        queue = ReflectionQueue(dsn, limits, queue_name="heldout-correct")
         result = await run_reflection_pipeline(engine, ctx, work, queue=queue, clock=lambda: 0)
         assert result.state == "completed"
         after = await engine.call(ctx, "get", {"artifact_id": target.id})
