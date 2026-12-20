@@ -58,7 +58,7 @@ MAX_STATISTIC_TERMS = 6
 DENSE_SIMILARITY_FLOOR = 0.55
 # Keep near-spelling matches while excluding weak sentence-level overlap from the trigram arm.
 TRIGRAM_SIMILARITY_FLOOR = 0.19
-TRIGRAM_WORD_SIMILARITY_FLOOR = 0.69
+TRIGRAM_STRICT_WORD_SIMILARITY_FLOOR = 0.40
 
 
 class RecallError(InvalidParameterValue):
@@ -499,8 +499,9 @@ async def hybrid_recall(
             )
             similarity_values = sql.SQL("GREATEST({})").format(similarity_expressions)
             word_similarity_expressions = sql.SQL(", ").join(
-                sql.SQL("{word_similarity}(%(trigram_{index})s, m.content)").format(
-                    word_similarity=sql.Identifier(extension_schema, "word_similarity"), index=sql.Literal(index)
+                sql.SQL("{strict_word_similarity}(%(trigram_{index})s, m.content)").format(
+                    strict_word_similarity=sql.Identifier(extension_schema, "strict_word_similarity"),
+                    index=sql.Literal(index),
                 )
                 for index in range(len(trigram_tokens))
             )
@@ -508,14 +509,14 @@ async def hybrid_recall(
             candidate_predicate = sql.SQL(" OR ").join(
                 sql.SQL(
                     "m.content ILIKE ('%%' || %(trigram_{index})s || '%%') "
-                    "OR %(trigram_{index})s OPERATOR({operator_schema}.<%%) m.content"
+                    "OR %(trigram_{index})s OPERATOR({operator_schema}.<<%%) m.content"
                 ).format(index=sql.Literal(index), operator_schema=sql.Identifier(extension_schema))
                 for index in range(len(trigram_tokens))
             )
             async with connection.cursor(row_factory=tuple_row) as cursor:
                 await cursor.execute(
-                    "SELECT pg_catalog.set_config('pg_trgm.word_similarity_threshold', %s, true)",
-                    (str(TRIGRAM_WORD_SIMILARITY_FLOOR),),
+                    "SELECT pg_catalog.set_config('pg_trgm.strict_word_similarity_threshold', %s, true)",
+                    (str(TRIGRAM_STRICT_WORD_SIMILARITY_FLOOR),),
                 )
                 await cursor.execute(
                     sql.SQL(
@@ -553,7 +554,7 @@ __all__ = [
     "RANKING_ARMS",
     "RRF_CONSTANT",
     "TRIGRAM_SIMILARITY_FLOOR",
-    "TRIGRAM_WORD_SIMILARITY_FLOOR",
+    "TRIGRAM_STRICT_WORD_SIMILARITY_FLOOR",
     "SLOT_TYPES",
     "ArmName",
     "ArmRanking",

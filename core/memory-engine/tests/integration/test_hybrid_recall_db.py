@@ -478,6 +478,8 @@ async def test_trigram_word_threshold_avoids_overmatching_short_words(database) 
         await seed(_conn, "v-beekeeping", "Beekeeping is a lovely hobby")
         result = await query(engine, {"text": "bees"})
         assert fact_ids(result) == ["v-exact-bees"]
+        typo_result = await query(engine, {"text": "beez"})
+        assert fact_ids(typo_result) == ["v-exact-bees"]
 
 
 async def test_backfill_initial_page_query_accepts_null_cursor(database) -> None:  # noqa: F811
