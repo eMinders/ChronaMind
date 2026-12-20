@@ -20,7 +20,7 @@ async def test_migration_044_reports_embedding_backfill_and_restores_v43_on_roll
     config, schema = database
     runner = MigrationRunner(MigrationConfig(database_url=config.database_url, schema_name=schema))
 
-    async with connect(database) as conn:
+    async with connect(database, user="alice") as conn:
         recorded = await conn.execute("SELECT catalog_sha256 FROM _cme_schema_migrations WHERE version = 43")
         recorded_row = await recorded.fetchone()
         assert recorded_row is not None
