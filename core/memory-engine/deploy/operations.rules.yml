@@ -1,0 +1,48 @@
+# One engine deployment per Prometheus scope. See OPERATIONS.md for the scrape jobs.
+groups:
+  - name: cme-operations
+    rules:
+      - alert: CMEHostTelemetryMissing
+        expr: |
+          up{job="cme-host"} == 0 or absent(up{job="cme-host"})
+          or (up{job="cme-host"} == 1 unless cme_maintenance_metrics_available{job="cme-host"} == 1)
+          or (up{job="cme-host"} == 1 unless cme_erasure_journal_metrics_available{job="cme-host"} == 1)
+        for: 2m
+        annotations:
+          summary: Host or aggregate telemetry unavailable; check host DB connectivity and runtime grants.
+      - alert: CMERetentionOverdue
+        expr: |
+          cme_maintenance_healthy{job="cme-host"} == 0
+          or time() - cme_maintenance_last_success_timestamp_seconds{job="cme-host"} > 26 * 3600
+        annotations:
+          summary: Check cme-maintenance.timer and retry failed tenants.
+      - alert: CMEJournalDelayed
+        expr: |
+          cme_erasure_journal_lag_seconds{job="cme-host"} > 300
+          or time() - cme_erasure_journal_last_export_timestamp_seconds{job="cme-host"} > 600
+        annotations:
+          summary: Check journal export and verify the newest off-host copy before restoring.
+      - alert: CMERestoreRehearsalOverdue
+        expr: |
+          absent(cme_restore_last_success_timestamp_seconds{job="cme-ops"})
+          or time() - cme_restore_last_success_timestamp_seconds{job="cme-ops"} > 8 * 86400
+        annotations:
+          summary: No successful weekly restore rehearsal; check the isolated drill runner.
+      # A failed first export of the month leaves last month's textfile on disk.
+      - record: cme:llm_current_month_timestamp_seconds
+        expr: |
+          cme_llm_spend_timestamp_seconds{job="cme-ops"}
+          and (year(cme_llm_spend_timestamp_seconds{job="cme-ops"}) == scalar(year()))
+          and (month(cme_llm_spend_timestamp_seconds{job="cme-ops"}) == scalar(month()))
+      - alert: CMESpendMissing
+        expr: |
+          absent(cme:llm_current_month_timestamp_seconds{job="cme-ops"})
+          or time() - cme_llm_spend_timestamp_seconds{job="cme-ops"} > 7200
+          or absent(cme_llm_month_spend_usd{job="cme-ops"})
+          or absent(cme_llm_month_budget_usd{job="cme-ops"})
+        annotations:
+          summary: Refresh the provider billing export; missing data is not zero spend.
+      - alert: CMELLMBudgetWarning
+        expr: cme_llm_month_spend_usd{job="cme-ops"} / cme_llm_month_budget_usd{job="cme-ops"} >= 0.8 and cme:llm_current_month_timestamp_seconds{job="cme-ops"}
+        annotations:
+          summary: LLM spend reached 80% of the monthly budget; check provider limits.

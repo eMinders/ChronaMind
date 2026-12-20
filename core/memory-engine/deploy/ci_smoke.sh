@@ -397,6 +397,21 @@ asyncio.run(main(*sys.argv[1:]))
 PY
 ok "non-BYPASSRLS host /metrics reports aggregate queue, erasure-journal, and maintenance telemetry"
 
+# Exercise the billing adapter and its refusal path before importing the dashboard.
+snapshot=$(jq -nc 'now | floor | {period: strftime("%Y-%m"), spend_usd:80, budget_usd:100, as_of:.}')
+billing=$(jq -erf deploy/spend-metrics.jq <<<"$snapshot")
+grep -qx 'cme_llm_month_spend_usd 80' <<<"$billing" || fail "missing monthly spend"
+previous=$(jq '.period + "-01T00:00:00Z" | fromdateiso8601 - 1' <<<"$snapshot")
+for invalid in 'del(.spend_usd)' '.as_of = $prev' '.period = ($prev | strftime("%Y-%m"))' \
+  '.as_of = $prev | .period = ($prev | strftime("%Y-%m"))'; do
+  bad_snapshot=$(jq --argjson prev "$previous" "$invalid" <<<"$snapshot")
+  if jq -erf deploy/spend-metrics.jq <<<"$bad_snapshot" >/dev/null 2>&1; then
+    fail "billing export accepted invalid snapshot: $invalid"
+  fi
+done
+jq -e '.panels | length > 0 and all(.[]; .targets | length > 0)' deploy/operations.grafana.json >/dev/null
+ok "operations dashboard parses and billing export rejects missing spend"
+
 # ---------------------------------------------------------------------------------------------------------------------
 step "6/6 docker compose -f deploy/compose.worker.yaml up -d, until healthy"
 # The override changes only where the container runs, never what it runs: the image this script built (from the same

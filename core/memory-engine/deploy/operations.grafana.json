@@ -1,0 +1,263 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "title": "ChronaMind · Memory engine operations",
+  "uid": "cme-operations",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Retention · time since success",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Last success",
+          "expr": "time() - cme_maintenance_last_success_timestamp_seconds{job=\"cme-host\"}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Retention · failed tenants",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Failed tenants",
+          "expr": "cme_maintenance_failed_tenants{job=\"cme-host\"}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Journal · lag and freshness",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Oldest pending deletion",
+          "expr": "cme_erasure_journal_lag_seconds{job=\"cme-host\"}"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "Last export age",
+          "expr": "time() - cme_erasure_journal_last_export_timestamp_seconds{job=\"cme-host\"}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Journal · pending deletions",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Pending",
+          "expr": "cme_erasure_journal_unexported_deletions{job=\"cme-host\"}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Restore · time since successful drill",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Last rehearsal",
+          "expr": "time() - cme_restore_last_success_timestamp_seconds{job=\"cme-ops\"}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "LLM · month to date",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Spend",
+          "expr": "cme_llm_month_spend_usd{job=\"cme-ops\"} and cme:llm_current_month_timestamp_seconds{job=\"cme-ops\"}"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "Budget",
+          "expr": "cme_llm_month_budget_usd{job=\"cme-ops\"} and cme:llm_current_month_timestamp_seconds{job=\"cme-ops\"}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "LLM · billing snapshot age",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Snapshot age",
+          "expr": "time() - cme_llm_spend_timestamp_seconds{job=\"cme-ops\"}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "LLM · monthly budget used",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Used",
+          "expr": "cme_llm_month_spend_usd{job=\"cme-ops\"} / cme_llm_month_budget_usd{job=\"cme-ops\"} and cme:llm_current_month_timestamp_seconds{job=\"cme-ops\"}"
+        }
+      ]
+    }
+  ]
+}
