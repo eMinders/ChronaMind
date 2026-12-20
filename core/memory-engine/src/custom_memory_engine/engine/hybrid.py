@@ -58,6 +58,7 @@ MAX_STATISTIC_TERMS = 6
 DENSE_SIMILARITY_FLOOR = 0.55
 # Keep near-spelling matches while excluding weak sentence-level overlap from the trigram arm.
 TRIGRAM_SIMILARITY_FLOOR = 0.19
+TRIGRAM_WORD_SIMILARITY_FLOOR = 0.75
 
 
 class RecallError(InvalidParameterValue):
@@ -513,6 +514,10 @@ async def hybrid_recall(
             )
             async with connection.cursor(row_factory=tuple_row) as cursor:
                 await cursor.execute(
+                    "SELECT pg_catalog.set_config('pg_trgm.word_similarity_threshold', %s, true)",
+                    (str(TRIGRAM_WORD_SIMILARITY_FLOOR),),
+                )
+                await cursor.execute(
                     sql.SQL(
                         "SELECT m.id FROM {table} AS m WHERE {where} AND ({candidate_predicate}) "
                         "ORDER BY {best_word_similarity} DESC, {similarity_values} DESC, m.id LIMIT %(depth)s"
@@ -548,6 +553,7 @@ __all__ = [
     "RANKING_ARMS",
     "RRF_CONSTANT",
     "TRIGRAM_SIMILARITY_FLOOR",
+    "TRIGRAM_WORD_SIMILARITY_FLOOR",
     "SLOT_TYPES",
     "ArmName",
     "ArmRanking",
