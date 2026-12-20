@@ -108,6 +108,54 @@ async def _query_ids(engine: Engine, user: str, scope_path: str) -> set[str]:
     }
 
 
+@pytest.mark.integration
+async def test_query_coverage_counts_only_readable_grounded_subjects(database) -> None:  # noqa: F811
+    async with world(database) as (_, engine, _schema):
+        runtime = cast(DbTargets, engine.resolver).runtime
+        register_ingest_handlers(engine, runtime)
+        register_read_handlers(engine, runtime)
+        await _seed_claim_turns(runtime)
+        scope = "/u/alice/"
+        ctx = scoped_caller("alice", "C", scope)
+        entity = await engine.call(
+            ctx,
+            "create_entity",
+            {
+                "scope": scope,
+                "entity_type": "person",
+                "label": "Ada",
+                "idempotency_key": "ada",
+                "visibility": "project",
+            },
+        )
+        assert isinstance(entity, str)
+
+        async def query(context: CallerContext, **options: object) -> QueryResult:
+            result = await engine.call(context, "query", {"request": options})
+            assert isinstance(result, QueryResult)
+            return result
+
+        first = await _assert_claim(engine, "alice", scope, "t-e024-work", "Ada is my coworker.", "work", entity)
+        sparse = await query(ctx)
+        assert sparse.coverage.abstained_ids == (first.id,)
+        assert [(g.entity_id, g.sources, g.abstain) for g in sparse.coverage.evidence] == [
+            (None, 1, True),
+            (entity, 1, True),
+        ]
+        await _assert_claim(engine, "alice", scope, "t-e024-home", "Ada is my running partner.", "home", entity)
+        full = await query(ctx)
+        assert not full.coverage.abstained_ids
+        assert [(g.entity_id, g.sources, g.abstain) for g in full.coverage.evidence] == [
+            (None, 2, False),
+            (entity, 2, False),
+        ]
+        assert len((await query(ctx, limit=1)).coverage.abstained_ids) == 1
+        private = resolve_read_set("alice", [Selector.with_visibility(scope, ["private"])], [])
+        restricted = CallerContext.from_credential(Credential("alice", "C"), write_scope=scope, read_set=private)
+        assert (await query(restricted)).coverage.evidence == full.coverage.evidence[:1]
+        assert (await query(caller("bob"))).coverage.evidence == ()
+
+
 async def _scope_memory_ids(runtime: Runtime, user: str, read_set: ReadSet) -> set[str]:
     predicate, parameters = access_module.read_predicate(read_set, "scope_path", "visibility")
     async with runtime.session(user) as connection, connection.cursor(row_factory=tuple_row) as cursor:

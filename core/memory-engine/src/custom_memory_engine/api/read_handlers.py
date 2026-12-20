@@ -64,6 +64,7 @@ from custom_memory_engine.engine.cost import (
     StageSpan,
 )
 from custom_memory_engine.engine.cost_accounting import CostLedger
+from custom_memory_engine.engine.evidence_coverage import empty_evidence_coverage, evidence_coverage, readable_subjects
 from custom_memory_engine.engine.expansion import expand_associations
 from custom_memory_engine.engine.facet_policy import facet_salience, facet_uses
 from custom_memory_engine.engine.hybrid import (
@@ -171,6 +172,7 @@ class Artifact:
         as_of: datetime | None = None,
         window: tuple[datetime, datetime] | None = None,
         current: bool = True,
+        abstain: bool = False,
         shape: ProcedureShape | None = None,
         hop_distance: int = 0,
         provenance: tuple[ProvenanceReference, ...] = (),
@@ -199,6 +201,8 @@ class Artifact:
         self.allowed_uses = (
             facet_uses(um_facet, kind, lifecycle, verification, channel, bound, provenance) if current else ()
         )
+        if abstain:
+            self.allowed_uses = tuple(use for use in self.allowed_uses if use == "form")
         self.bound = bound
         self.conflict_sides = conflict_sides
         # a procedure's preconditions and steps (empty when stored without them); None on every other kind
@@ -1349,6 +1353,7 @@ class ReadHandlers:
             as_of: datetime | None = None
             windows: dict[str, tuple[datetime, datetime]] = {}
             counterpart_sides: dict[str, tuple[ConflictSide, ...]] = {}
+            subjects: dict[str, str] = {}
 
             async def _run_expansion_and_filter(connection: AsyncConnection) -> None:
                 nonlocal rows, verifications, contradictions, contradicted, stale, shapes, stats, source_map, bounds
@@ -1412,6 +1417,11 @@ class ReadHandlers:
                     )
                     if not is_audit and rows:
                         surviving = {row.id for row in rows}
+                        subjects.update(
+                            await readable_subjects(
+                                connection, sorted(surviving), effective_read_set, schema_name=self.runtime.schema_name
+                            )
+                        )
                         counterpart_sides = await self._conflict_counterparts(
                             connection,
                             user,
@@ -1624,6 +1634,9 @@ class ReadHandlers:
                 span.tokens_considered = assembled.cost.tokens_considered
                 span.tokens_rendered = assembled.cost.tokens_rendered
 
+            coverage = evidence_coverage(assembled, rows_by_id, subjects, scope=plan.scope)
+            abstained = set(coverage.abstained_ids)
+
             def to_artifact(
                 artifact_id: str,
                 channel: Channel,
@@ -1648,6 +1661,7 @@ class ReadHandlers:
                     as_of=as_of,
                     window=windows.get(artifact_id),
                     current=plan.mode == "current_state",
+                    abstain=artifact_id in abstained,
                     um_facet=row.um_facet,
                     verification=_verification_for(row.lifecycle, verifications.get(artifact_id)),
                     shape=shapes.get(artifact_id, NO_SHAPE) if row.kind == "procedure" else None,
@@ -1713,7 +1727,7 @@ class ReadHandlers:
             procedures=procedures,
             conflicts=conflicts,
             refused=[(item.artifact_id, item.reason) for item in assembled.refused],
-            coverage=assembled.coverage,
+            coverage=coverage,
             cost=assembled.cost,
             changes=changes,
             stage_costs=stage_costs,
@@ -1830,7 +1844,12 @@ class ReadHandlers:
                 read_set=snapshot.read_set,
                 intent=snapshot.intent,
                 budgets=snapshot.budgets,
-                result=QueryResult(is_audit=snapshot.intent.mode == "audit_as_of"),
+                result=QueryResult(
+                    is_audit=snapshot.intent.mode == "audit_as_of",
+                    coverage=empty_evidence_coverage(
+                        snapshot.intent.scope if snapshot.intent.mode != "audit_as_of" else None
+                    ),
+                ),
                 depth=snapshot.depth + 1,
             )
         collector = self._new_collector()

@@ -341,6 +341,15 @@ class ChannelCoverage:
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceCoverage:
+    scope_path: str
+    entity_id: str | None
+    sources: int
+    floor: int
+    abstain: bool
+
+
+@dataclass(frozen=True, slots=True)
 class CoverageReport:
     """Per-channel coverage, with counts based on candidates presented to assembly."""
 
@@ -348,6 +357,8 @@ class CoverageReport:
     hypotheses: ChannelCoverage
     procedures: ChannelCoverage
     conflicts: ChannelCoverage
+    evidence: tuple[EvidenceCoverage, ...] = ()
+    abstained_ids: tuple[str, ...] = ()
 
     def channel(self, name: str) -> ChannelCoverage:
         if name not in {"facts", "hypotheses", "procedures", "conflicts"}:
@@ -542,20 +553,18 @@ def assemble(
         select(channel)
     select("facts")
 
-    coverage = CoverageReport(
-        **{
-            channel: ChannelCoverage(
-                candidates=candidate_counts[channel],
-                returned=rendered_counts[channel],
-                refused=tuple(refused_by_channel[channel]),
-                truncated=candidate_counts[channel] - len(refused_by_channel[channel]) - rendered_counts[channel],
-                token_budget=token_budget[channel],
-                tokens_used=rendered_tokens[channel],
-                tokens_truncated=token_counts[channel] - rendered_tokens[channel],
-            )
-            for channel in channels
-        }
-    )
+    def counts(channel: str) -> ChannelCoverage:
+        return ChannelCoverage(
+            candidates=candidate_counts[channel],
+            returned=rendered_counts[channel],
+            refused=tuple(refused_by_channel[channel]),
+            truncated=candidate_counts[channel] - len(refused_by_channel[channel]) - rendered_counts[channel],
+            token_budget=token_budget[channel],
+            tokens_used=rendered_tokens[channel],
+            tokens_truncated=token_counts[channel] - rendered_tokens[channel],
+        )
+
+    coverage = CoverageReport(counts("facts"), counts("hypotheses"), counts("procedures"), counts("conflicts"))
     cost = AssemblyCost(
         candidates_considered=candidates_considered,
         items_rendered=sum(rendered_counts.values()),
@@ -598,6 +607,7 @@ __all__ = [
     "ChannelBudgets",
     "ChannelCoverage",
     "CoverageReport",
+    "EvidenceCoverage",
     "AssemblyCost",
     "Channel",
     "ChannelError",
