@@ -56,10 +56,26 @@ BEGIN
       RAISE EXCEPTION 'external_source_has_no_turn' USING ERRCODE = 'P0001';
     END IF;
     IF NEW.evidence_span IS NULL THEN
-      NEW.evidence_span := NEW.span;
+      NEW.evidence_span := NEW.span;  -- the legacy column mirrors the locator
     END IF;
   END IF;
   RETURN NEW;
+END
+$$;
+
+DO $pin$
+DECLARE
+  engine_schema text := pg_catalog.current_schema();
+BEGIN
+  EXECUTE pg_catalog.format(
+    'ALTER FUNCTION %I.sync_memory_evidence_source() SET search_path = %I, pg_catalog, pg_temp',
+    engine_schema, engine_schema
+  );
+END
+$pin$;
+
+DELETE FROM _cme_schema_migrations WHERE version = 42;
+RN NEW;
 END
 $$;
 
