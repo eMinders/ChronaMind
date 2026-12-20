@@ -1,0 +1,179 @@
+"""Minimal MCP stdio server for coding-agent memory tools.
+
+This implements the MCP JSON-RPC messages needed by a coding client without
+adding an SDK dependency. The only outgoing engine request is the client's
+``POST /v1/call`` call.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Mapping
+from typing import Any, Protocol, TextIO
+
+from .client import AdapterConfig, CallClient, TransportError
+
+TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "coding_memory_read",
+        "description": "Read repository-scoped memory through the Tier B engine API.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"request": {"type": "object"}},
+            "required": ["request"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "coding_memory_write",
+        "description": "Record a coding-agent episode through the Tier B engine API.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string"},
+                "source": {"type": "object"},
+                "content": {"type": "string"},
+                "event_time": {"type": "string"},
+                "idempotency_key": {"type": "string"},
+                "visibility": {"type": "string"},
+            },
+            "required": ["scope", "source", "content", "event_time", "idempotency_key", "visibility"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "coding_memory_refute",
+        "description": "Refute an inferred coding memory through the Tier B engine API.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {"type": "string"},
+                "counter_evidence": {"type": "object"},
+                "reason": {"type": "string"},
+            },
+            "required": ["artifact_id", "counter_evidence", "reason"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "coding_memory_delete",
+        "description": "Delete repository-scoped memory through the Tier C engine API.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string"},
+                "target_ref": {"type": "string"},
+                "deletion_epoch": {"type": "integer"},
+            },
+            "required": ["scope", "target_ref", "deletion_epoch"],
+            "additionalProperties": False,
+        },
+    },
+)
+
+TOOL_CALLS: dict[str, tuple[str, str]] = {
+    "coding_memory_read": ("query", "B"),
+    "coding_memory_write": ("ingest_episode", "B"),
+    "coding_memory_refute": ("refute", "B"),
+    "coding_memory_delete": ("delete", "C"),
+}
+
+
+class _CallClient(Protocol):
+    def call(self, operation: str, arguments: dict[str, Any], *, tier: str) -> Any: ...
+
+
+def dispatch(message: Mapping[str, Any], client: _CallClient) -> dict[str, Any] | None:
+    """Dispatch one JSON-RPC request or notification."""
+    method = message.get("method")
+    request_id = message.get("id")
+    if not isinstance(method, str):
+        return _error(request_id, -32600, "invalid_request")
+    if request_id is None and method.startswith("notifications/"):
+        return None
+    if method == "initialize":
+        return _response(
+            request_id,
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "chronamind-coding-memory", "version": "1"},
+            },
+        )
+    if method == "tools/list":
+        return _response(request_id, {"tools": list(TOOLS)})
+    if method != "tools/call":
+        return _error(request_id, -32601, "method_not_found")
+    params = message.get("params")
+    if not isinstance(params, Mapping) or not isinstance(params.get("name"), str):
+        return _error(request_id, -32602, "tool_name_required")
+    name = params["name"]
+    call = TOOL_CALLS.get(name)
+    arguments = params.get("arguments", {})
+    if call is None or not isinstance(arguments, dict):
+        return _error(request_id, -32602, "invalid_tool_arguments")
+    operation, tier = call
+    try:
+        result = client.call(operation, arguments, tier=tier)
+    except TransportError as error:
+        return _response(request_id, {"content": [{"type": "text", "text": str(error)}], "isError": True})
+    return _response(
+        request_id,
+        {"content": [{"type": "text", "text": json.dumps(result, sort_keys=True)}], "structuredContent": result},
+    )
+
+
+def serve(in_stream: TextIO, out_stream: TextIO, client: CallClient) -> None:
+    """Serve MCP Content-Length framed JSON-RPC messages over stdio."""
+    while True:
+        headers: dict[str, str] = {}
+        line = in_stream.buffer.readline()
+        if not line:
+            return
+        while line not in (b"\r\n", b"\n"):
+            key, separator, value = line.decode("ascii").partition(":")
+            if separator:
+                headers[key.lower()] = value.strip()
+            line = in_stream.buffer.readline()
+            if not line:
+                return
+        try:
+            length = int(headers["content-length"])
+            message = json.loads(in_stream.buffer.read(length))
+        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
+            response = _error(None, -32700, "parse_error")
+        else:
+            response = (
+                dispatch(message, client) if isinstance(message, Mapping) else _error(None, -32600, "invalid_request")
+            )
+        if response is not None:
+            encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
+            out_stream.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+            out_stream.buffer.flush()
+
+
+def main() -> int:
+    return _serve_from_environment()
+
+
+def _serve_from_environment() -> int:
+    try:
+        config = AdapterConfig.from_environment()
+    except TransportError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    serve(sys.stdin, sys.stdout, CallClient(config))
+    return 0
+
+
+def _response(request_id: object, result: object) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+def _error(request_id: object, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
