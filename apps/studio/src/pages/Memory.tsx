@@ -177,6 +177,17 @@ function Explorer({ userKey }: { userKey: string }) {
         </p>
         {constraints.isLoading ? (
           <p role="status">Loading constraints…</p>
+        ) : constraints.isError ? (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>Could not load dissent constraints.</p>
+            <Button
+              variant="outline"
+              disabled={constraints.isFetching}
+              onClick={() => void constraints.refetch()}
+            >
+              {constraints.isFetching ? "Retrying…" : "Retry"}
+            </Button>
+          </div>
         ) : constraints.data?.constraints.length ? (
           <>
             <div className="space-y-2">

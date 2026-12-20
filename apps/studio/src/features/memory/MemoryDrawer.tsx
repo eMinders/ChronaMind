@@ -14,6 +14,7 @@ import { showsChannelBadge } from "@/components/memoryItemDisplay";
 import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
 import { Button } from "@/components/ui/button";
+import { scheduleExpiryUpdate } from "@/features/memory/expiry";
 import {
   Dialog,
   DialogContent,
@@ -101,11 +102,9 @@ export function MemoryDrawer({
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!current?.bound) return;
-    const delay =
-      Math.max(0, new Date(current.bound.expires_at).getTime() - Date.now()) +
-      1;
-    const timer = window.setTimeout(() => setNow(Date.now()), delay);
-    return () => window.clearTimeout(timer);
+    return scheduleExpiryUpdate(current.bound.expires_at, () =>
+      setNow(Date.now()),
+    );
   }, [current?.bound]);
   const expired = Boolean(
     current?.bound && new Date(current.bound.expires_at).getTime() <= now,

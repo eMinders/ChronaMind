@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { MemoryItem } from "@/api/types";
 import { cn } from "@/lib/utils";
+import { scheduleExpiryUpdate } from "@/features/memory/expiry";
 import { ChannelBadge } from "./ChannelBadge";
 import { showsChannelBadge } from "./memoryItemDisplay";
 import { LifecycleBadge } from "./LifecycleBadge";
@@ -16,10 +17,9 @@ export function MemoryItemRow({ item, onOpen, className }: MemoryItemRowProps) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!item.bound) return;
-    const delay =
-      Math.max(0, new Date(item.bound.expires_at).getTime() - Date.now()) + 1;
-    const timer = window.setTimeout(() => setNow(Date.now()), delay);
-    return () => window.clearTimeout(timer);
+    return scheduleExpiryUpdate(item.bound.expires_at, () =>
+      setNow(Date.now()),
+    );
   }, [item.bound]);
   return (
     <button
