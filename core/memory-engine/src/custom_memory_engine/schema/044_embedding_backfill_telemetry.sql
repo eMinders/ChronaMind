@@ -2,6 +2,9 @@
 -- Migration 41 intentionally collapsed open-ended kinds to _unknown. The backfill worker is now
 -- a first-party kind, so preserve its label while continuing to collapse arbitrary custom kinds.
 
+-- Prevent concurrent job mutations from racing the aggregate rebuild below.
+LOCK TABLE job IN SHARE ROW EXCLUSIVE MODE;
+
 CREATE OR REPLACE FUNCTION sync_queue_metrics_insert() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER

@@ -1,4 +1,5 @@
 -- Rollback for migration 44: restore migration 41’s allowlist and refresh aggregate attribution.
+LOCK TABLE job IN SHARE ROW EXCLUSIVE MODE;
 CREATE OR REPLACE FUNCTION sync_queue_metrics_insert() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
