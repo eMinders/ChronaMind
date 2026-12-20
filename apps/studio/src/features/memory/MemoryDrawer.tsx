@@ -2,7 +2,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import { messageFor } from "@/api/errors";
-import { adjudicate, getMemoryItem, getProvenance } from "@/api/memory";
+import {
+  adjudicate,
+  deleteMemory,
+  dissent,
+  getConstraints,
+  getMemoryItem,
+  getProvenance,
+  liftConstraint,
+} from "@/api/memory";
 import type { MemoryItem, MemoryKind } from "@/api/types";
 import { ChannelBadge } from "@/components/ChannelBadge";
 import { showsChannelBadge } from "@/components/memoryItemDisplay";
@@ -93,11 +101,20 @@ export function MemoryDrawer({
     item.isError || !item.isFetchedAfterMount ? undefined : item.data;
   const contested =
     current?.kind === "claim" && current.lifecycle === "contested";
+  const [now] = useState(() => Date.now());
+  const expired = Boolean(
+    current?.bound && new Date(current.bound.expires_at).getTime() <= now,
+  );
   const [depth, setDepth] = useState(1);
   const provenance = useQuery({
     queryKey: [...root, "provenance", id, depth],
     queryFn: ({ signal }) => getProvenance(id, depth, signal),
     enabled: Boolean(current),
+  });
+  const constraints = useQuery({
+    queryKey: [...root, "constraints"],
+    queryFn: ({ signal }) => getConstraints(false, signal),
+    enabled: current?.channel === "hypotheses",
   });
   const [decision, setDecision] = useState(requestedDecision);
   const [note, setNote] = useState("");
@@ -136,6 +153,77 @@ export function MemoryDrawer({
       setBusy(false);
       setDecision(undefined);
       setNote("");
+    }
+  }
+
+  async function rejectHypothesis() {
+    if (!current || current.channel !== "hypotheses" || pending.current) return;
+    if (
+      !window.confirm(
+        "Reject this inferred hypothesis? It will not be silently re-derived.",
+      )
+    )
+      return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await dissent(id);
+      onNotice(
+        "Dissent recorded. New evidence is required before reconsideration.",
+      );
+    } catch (failure) {
+      setError(messageFor(failure));
+    } finally {
+      await client.invalidateQueries({ queryKey: root });
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function removeMemory() {
+    if (!current || pending.current) return;
+    if (!window.confirm("Delete this memory and its dependent inferences?"))
+      return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await deleteMemory("memory", id);
+      onNotice("Memory deleted.");
+      onClose(true);
+    } catch (failure) {
+      setError(messageFor(failure));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function reconsiderWithEvidence() {
+    const constraint = constraints.data?.constraints[0];
+    if (!constraint) {
+      setError("No active dissent is available to lift.");
+      return;
+    }
+    const evidence = window.prompt(
+      "Enter the ID of fresh grounded evidence already in your memory:",
+    );
+    if (!evidence?.trim() || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await liftConstraint(String(constraint.constraint_id), evidence.trim());
+      onNotice(
+        "Dissent lifted using fresh evidence. The engine may reconsider it.",
+      );
+      await client.invalidateQueries({ queryKey: root });
+    } catch (failure) {
+      setError(messageFor(failure));
+    } finally {
+      pending.current = false;
+      setBusy(false);
     }
   }
 
@@ -185,11 +273,37 @@ export function MemoryDrawer({
                 verification={current.verification}
               />
             </div>
+            <p className="text-sm text-muted-foreground">
+              {current.channel === "hypotheses"
+                ? "Inferred by the memory engine; it is not a stated fact."
+                : current.channel === "facts"
+                  ? "Stated or directly recorded; shown separately from inferences."
+                  : "Recorded memory context; inspect its sources before relying on it."}
+            </p>
             <p dir="auto" className="whitespace-pre-wrap break-words">
               {current.content}
             </p>
             {current.label && <p>{current.label}</p>}
             {current.support_summary && <p>{current.support_summary}</p>}
+            {current.channel === "hypotheses" && (
+              <aside className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                <strong>Inferred hypothesis.</strong> This is a model-derived
+                possibility, separate from known facts.
+                {current.bound && (
+                  <p>
+                    Evidence bound: {current.bound.support_count}/
+                    {current.bound.opportunity_count}; expires{" "}
+                    {current.bound.expires_at}.
+                  </p>
+                )}
+                {expired && (
+                  <p className="font-medium">
+                    This abstraction is expired. Confirm fresh grounded evidence
+                    before it can be reconsidered.
+                  </p>
+                )}
+              </aside>
+            )}
             <h3 className="font-medium">Sources</h3>
             {provenance.isError ? (
               <div role="alert">
@@ -239,6 +353,40 @@ export function MemoryDrawer({
                   Deny
                 </Button>
               </div>
+            )}
+            {current.channel === "hypotheses" && (
+              <div className="flex gap-2">
+                <Button
+                  disabled={busy}
+                  variant="outline"
+                  onClick={() => void rejectHypothesis()}
+                >
+                  Dissent
+                </Button>
+                <Button
+                  disabled={busy || constraints.isFetching}
+                  variant="outline"
+                  onClick={() => void reconsiderWithEvidence()}
+                >
+                  Lift with fresh evidence
+                </Button>
+                <Button
+                  disabled={busy}
+                  variant="destructive"
+                  onClick={() => void removeMemory()}
+                >
+                  Delete
+                </Button>
+              </div>
+            )}
+            {current.channel !== "hypotheses" && (
+              <Button
+                disabled={busy}
+                variant="destructive"
+                onClick={() => void removeMemory()}
+              >
+                Delete this memory
+              </Button>
             )}
           </>
         ) : (

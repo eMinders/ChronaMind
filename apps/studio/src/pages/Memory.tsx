@@ -1,7 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { MEMORY_LIST_LIMIT, listMemory, searchMemory } from "@/api/memory";
+import {
+  exportMemory,
+  MEMORY_LIST_LIMIT,
+  listMemory,
+  searchMemory,
+  serveExport,
+} from "@/api/memory";
 import { messageFor } from "@/api/errors";
 import { useAuth } from "@/auth/context";
 import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
@@ -34,6 +40,7 @@ function Explorer({ userKey }: { userKey: string }) {
   const [debounced, setDebounced] = useState("");
   const [requestedDecision, setRequestedDecision] = useState<Decision>();
   const [notice, setNotice] = useState("");
+  const [exporting, setExporting] = useState(false);
   const term = input.trim();
   const valid = term.length >= 2 && term.length <= 300;
   const searching = valid && term === debounced;
@@ -76,6 +83,20 @@ function Explorer({ userKey }: { userKey: string }) {
     void navigate("/memory", { replace: true });
   }
 
+  async function downloadExport() {
+    setExporting(true);
+    setNotice("");
+    try {
+      const manifest = await exportMemory();
+      const served = await serveExport(manifest.snapshot_id);
+      setNotice(`Export ready: ${served.artifact_ids.length} memory items.`);
+    } catch (failure) {
+      setNotice(messageFor(failure));
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <section className="space-y-5">
       <header className="space-y-1">
@@ -89,6 +110,13 @@ function Explorer({ userKey }: { userKey: string }) {
         <p className="text-sm text-muted-foreground">
           What the engine holds about you, grouped by category.
         </p>
+        <Button
+          variant="outline"
+          disabled={exporting}
+          onClick={() => void downloadExport()}
+        >
+          {exporting ? "Preparing export…" : "Export my memory"}
+        </Button>
       </header>
       <div className="space-y-2">
         <label htmlFor="memory-search" className="block text-sm font-medium">

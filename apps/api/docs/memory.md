@@ -110,6 +110,13 @@ agent writes under, and no request field can name another user or a tier.
 | `GET /{id}` | `get` | `MemoryItemResponse` |
 | `GET /{id}/provenance?depth=1` (1–8) | `provenance` | `ProvenanceOut` |
 | `POST /{id}/adjudicate` `{decision: "confirm" \| "deny", note?}` | `adjudicate` | `AdjudicateResult` |
+| `POST /{id}/dissent` `{note?}` | `dissent` (Tier C) | `OperationReceipt` |
+| `GET /constraints?include_lifted=` | `constraints` | `ConstraintsView` |
+| `POST /constraints/{id}/lift` `{evidence_artifact_id, note?}` | `lift` (Tier C; fresh grounded evidence required) | `OperationReceipt` |
+| `POST /{id}/move` `{target_scope, idempotency_key}` | `move` (Tier C) | `OperationReceipt` |
+| `POST /export` `{selectors?}` | `export` (defaults to the caller's scope) | `ExportManifest` |
+| `GET /export/{snapshot_id}` | `serve_export` (Tier C; epoch and read-set checked) | `ExportPayload` |
+| `POST /delete` `{scope: "memory" \| "topic", target_ref}` | targeted `delete` (Tier C) | `OperationReceipt` |
 | `POST /forget` `{confirm: "DELETE"}` | `delete` scope `all`, then every chat session of the user is cleared, then three after-checks | `ForgetResult` |
 
 The models are in `apps/api/app/schemas/memory.py`; `apps/api/docs/api/openapi.json` is generated from them (`apps/api/scripts/export_openapi.py`)

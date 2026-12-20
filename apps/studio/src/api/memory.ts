@@ -6,10 +6,14 @@ import { request } from "./client";
 import type {
   AdjudicateResult,
   ChangesView,
+  ConstraintsView,
   EngineHealth,
+  ExportManifest,
+  ExportPayload,
   ForgetResult,
   MemoryItemResponse,
   MemoryView,
+  OperationReceipt,
   ProvenanceOut,
   TimelineView,
 } from "./types";
@@ -91,6 +95,65 @@ export function adjudicate(
     `${BASE}/${encodeURIComponent(id)}/adjudicate`,
     { method: "POST", json: note ? { decision, note } : { decision } },
   );
+}
+
+export function dissent(id: string, note?: string): Promise<OperationReceipt> {
+  return request<OperationReceipt>(
+    `${BASE}/${encodeURIComponent(id)}/dissent`,
+    {
+      method: "POST",
+      json: note ? { note } : {},
+    },
+  );
+}
+
+export function getConstraints(
+  includeLifted = false,
+  signal?: AbortSignal,
+): Promise<ConstraintsView> {
+  return request<ConstraintsView>(
+    `${BASE}/constraints?include_lifted=${includeLifted}`,
+    { signal },
+  );
+}
+
+export function liftConstraint(
+  id: string,
+  evidenceArtifactId: string,
+  note?: string,
+): Promise<OperationReceipt> {
+  return request<OperationReceipt>(
+    `${BASE}/constraints/${encodeURIComponent(id)}/lift`,
+    {
+      method: "POST",
+      json: note
+        ? { evidence_artifact_id: evidenceArtifactId, note }
+        : { evidence_artifact_id: evidenceArtifactId },
+    },
+  );
+}
+
+export function exportMemory(selectors?: unknown[]): Promise<ExportManifest> {
+  return request<ExportManifest>(`${BASE}/export`, {
+    method: "POST",
+    json: selectors ? { selectors } : {},
+  });
+}
+
+export function serveExport(snapshotId: string): Promise<ExportPayload> {
+  return request<ExportPayload>(
+    `${BASE}/export/${encodeURIComponent(snapshotId)}`,
+  );
+}
+
+export function deleteMemory(
+  scope: "memory" | "topic",
+  targetRef: string,
+): Promise<OperationReceipt> {
+  return request<OperationReceipt>(`${BASE}/delete`, {
+    method: "POST",
+    json: { scope, target_ref: targetRef },
+  });
 }
 
 export function forgetEverything(): Promise<ForgetResult> {

@@ -18,7 +18,7 @@ a known fact.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -178,6 +178,80 @@ class AdjudicateResult(_OutResponse):
     id: str
     effect: str = Field(..., description="'asserted' after confirm, 'retired' after deny")
     recorded_at: datetime
+
+
+class DissentIn(BaseModel):
+    """`POST /memory/{id}/dissent`: reject an inferred abstraction for this user."""
+
+    note: str | None = Field(default=None, max_length=500)
+
+
+class LiftIn(BaseModel):
+    """`POST /memory/constraints/{id}/lift`: lift only with fresh grounded evidence."""
+
+    evidence_artifact_id: str = Field(..., min_length=1)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class MoveIn(BaseModel):
+    """`POST /memory/{id}/move`: move a current artifact to an owned scope."""
+
+    target_scope: str = Field(..., min_length=1)
+    idempotency_key: str = Field(..., min_length=1, max_length=200)
+
+
+class ConstraintsView(_OutResponse):
+    """The user's sticky dissent constraints; the engine deliberately returns no content."""
+
+    constraints: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ExportIn(BaseModel):
+    """`POST /memory/export`: selectors accepted by the engine export contract."""
+
+    selectors: list[Any] = Field(default_factory=list, max_length=16)
+
+
+class ExportManifest(_OutResponse):
+    """Content-free snapshot manifest returned when an export is created."""
+
+    snapshot_id: str
+    captured_epoch: int
+    artifact_count: int
+    manifest_digest: str
+    scope_paths: list[str] = Field(default_factory=list)
+    captured_at: datetime
+    created: bool = True
+
+
+class ExportPayload(_OutResponse):
+    """Current artifact identifiers served from an epoch-valid export snapshot."""
+
+    snapshot_id: str
+    captured_epoch: int
+    artifact_count: int
+    manifest_digest: str
+    scope_paths: list[str] = Field(default_factory=list)
+    captured_at: datetime
+    artifact_ids: list[str] = Field(default_factory=list)
+
+
+class TargetedDeleteIn(BaseModel):
+    """`POST /memory/delete`: delete one memory key or topic in the caller's namespace."""
+
+    scope: Literal["memory", "topic"]
+    target_ref: str = Field(..., min_length=1)
+
+
+class OperationReceipt(_OutResponse):
+    """Content-free receipt returned by lifecycle, move, and deletion operations."""
+
+    id: str | None = None
+    effect: str | None = None
+    recorded_at: datetime | None = None
+    deletion_epoch: int | None = None
+    deleted_versions: int | None = None
+    dependents: int | None = None
 
 
 class ForgetIn(BaseModel):

@@ -356,6 +356,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/constraints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Constraints
+         * @description List this user's sticky dissent constraints, without exposing memory content.
+         */
+        get: operations["memory_constraints_api_v1_memory_constraints_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/constraints/{constraint_id}/lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lift Memory Constraint
+         * @description Lift a dissent only with fresh grounded evidence named by the user.
+         */
+        post: operations["lift_memory_constraint_api_v1_memory_constraints__constraint_id__lift_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Memory Target
+         * @description Delete one memory or topic through the Tier C engine client.
+         */
+        post: operations["delete_memory_target_api_v1_memory_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Memory Export
+         * @description Create a content-free, epoch-bound export snapshot for this user.
+         */
+        post: operations["memory_export_api_v1_memory_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/export/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Serve Export
+         * @description Serve a still-current export snapshot through the engine's read set.
+         */
+        get: operations["memory_serve_export_api_v1_memory_export__snapshot_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/forget": {
         parameters: {
             query?: never;
@@ -478,6 +578,46 @@ export interface paths {
          * @description Confirm (becomes ``asserted``) or deny (becomes ``retired``) a ``contested`` claim. Nothing else promotes one.
          */
         post: operations["adjudicate_memory_api_v1_memory__artifact_id__adjudicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{artifact_id}/dissent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dissent Memory
+         * @description Record the user's dissent against an inferred abstraction.
+         */
+        post: operations["dissent_memory_api_v1_memory__artifact_id__dissent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{artifact_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Memory
+         * @description Move an artifact between owned scopes.
+         */
+        post: operations["move_memory_api_v1_memory__artifact_id__move_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -700,6 +840,22 @@ export interface components {
             text: string;
         };
         /**
+         * ConstraintsView
+         * @description The user's sticky dissent constraints; the engine deliberately returns no content.
+         */
+        ConstraintsView: {
+            /** Constraints */
+            constraints: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Request Id
+             * Format: uuid
+             * @description Unique identifier for this request
+             */
+            request_id: string;
+        };
+        /**
          * DeletionCounts
          * @description The engine's deletion receipt, counts only: no request digest, no exclusions list, no content.
          */
@@ -737,6 +893,14 @@ export interface components {
             retired_dependents: number;
         };
         /**
+         * DissentIn
+         * @description `POST /memory/{id}/dissent`: reject an inferred abstraction for this user.
+         */
+        DissentIn: {
+            /** Note */
+            note?: string | null;
+        };
+        /**
          * EngineHealth
          * @description `GET /memory/health`: content-free, unauthenticated.
          */
@@ -746,6 +910,75 @@ export interface components {
              * @enum {string}
              */
             engine: "up" | "down" | "not_configured";
+        };
+        /**
+         * ExportIn
+         * @description `POST /memory/export`: selectors accepted by the engine export contract.
+         */
+        ExportIn: {
+            /** Selectors */
+            selectors?: unknown[];
+        };
+        /**
+         * ExportManifest
+         * @description Content-free snapshot manifest returned when an export is created.
+         */
+        ExportManifest: {
+            /** Artifact Count */
+            artifact_count: number;
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Captured Epoch */
+            captured_epoch: number;
+            /**
+             * Created
+             * @default true
+             */
+            created: boolean;
+            /** Manifest Digest */
+            manifest_digest: string;
+            /**
+             * Request Id
+             * Format: uuid
+             * @description Unique identifier for this request
+             */
+            request_id: string;
+            /** Scope Paths */
+            scope_paths: string[];
+            /** Snapshot Id */
+            snapshot_id: string;
+        };
+        /**
+         * ExportPayload
+         * @description Current artifact identifiers served from an epoch-valid export snapshot.
+         */
+        ExportPayload: {
+            /** Artifact Count */
+            artifact_count: number;
+            /** Artifact Ids */
+            artifact_ids: string[];
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Captured Epoch */
+            captured_epoch: number;
+            /** Manifest Digest */
+            manifest_digest: string;
+            /**
+             * Request Id
+             * Format: uuid
+             * @description Unique identifier for this request
+             */
+            request_id: string;
+            /** Scope Paths */
+            scope_paths: string[];
+            /** Snapshot Id */
+            snapshot_id: string;
         };
         /**
          * ForgetChecks
@@ -819,6 +1052,16 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * LiftIn
+         * @description `POST /memory/constraints/{id}/lift`: lift only with fresh grounded evidence.
+         */
+        LiftIn: {
+            /** Evidence Artifact Id */
+            evidence_artifact_id: string;
+            /** Note */
+            note?: string | null;
         };
         /**
          * MemoryItem
@@ -976,6 +1219,40 @@ export interface components {
             role: "user" | "assistant" | "system";
         };
         /**
+         * MoveIn
+         * @description `POST /memory/{id}/move`: move a current artifact to an owned scope.
+         */
+        MoveIn: {
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Target Scope */
+            target_scope: string;
+        };
+        /**
+         * OperationReceipt
+         * @description Content-free receipt returned by lifecycle, move, and deletion operations.
+         */
+        OperationReceipt: {
+            /** Deleted Versions */
+            deleted_versions: number | null;
+            /** Deletion Epoch */
+            deletion_epoch: number | null;
+            /** Dependents */
+            dependents: number | null;
+            /** Effect */
+            effect: string | null;
+            /** Id */
+            id: string | null;
+            /** Recorded At */
+            recorded_at: string | null;
+            /**
+             * Request Id
+             * Format: uuid
+             * @description Unique identifier for this request
+             */
+            request_id: string;
+        };
+        /**
          * ProvenanceEdgeOut
          * @description One edge of an item's lineage, at its distance from the item.
          */
@@ -1070,6 +1347,19 @@ export interface components {
              * @description e.g. 'external' for a turn the app recorded; None when opaque
              */
             source_type: string | null;
+        };
+        /**
+         * TargetedDeleteIn
+         * @description `POST /memory/delete`: delete one memory key or topic in the caller's namespace.
+         */
+        TargetedDeleteIn: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "memory" | "topic";
+            /** Target Ref */
+            target_ref: string;
         };
         /**
          * TimelineView
@@ -1626,6 +1916,169 @@ export interface operations {
             };
         };
     };
+    memory_constraints_api_v1_memory_constraints_get: {
+        parameters: {
+            query?: {
+                include_lifted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConstraintsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lift_memory_constraint_api_v1_memory_constraints__constraint_id__lift_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                constraint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_target_api_v1_memory_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TargetedDeleteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_export_api_v1_memory_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_serve_export_api_v1_memory_export__snapshot_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportPayload"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     forget_me_api_v1_memory_forget_post: {
         parameters: {
             query?: never;
@@ -1796,6 +2249,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdjudicateResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dissent_memory_api_v1_memory__artifact_id__dissent_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DissentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_memory_api_v1_memory__artifact_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationReceipt"];
                 };
             };
             /** @description Validation Error */

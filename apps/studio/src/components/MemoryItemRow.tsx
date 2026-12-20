@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react";
+import { useState } from "react";
 import type { MemoryItem } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { ChannelBadge } from "./ChannelBadge";
@@ -12,6 +13,7 @@ export interface MemoryItemRowProps {
 }
 
 export function MemoryItemRow({ item, onOpen, className }: MemoryItemRowProps) {
+  const [now] = useState(() => Date.now());
   return (
     <button
       type="button"
@@ -31,6 +33,13 @@ export function MemoryItemRow({ item, onOpen, className }: MemoryItemRowProps) {
           {item.label ? (
             <span className="text-xs font-medium text-muted-foreground">
               {item.label}
+            </span>
+          ) : null}
+          {item.bound ? (
+            <span className="text-xs text-muted-foreground">
+              {new Date(item.bound.expires_at).getTime() <= now
+                ? "Expired bound"
+                : `Bound until ${new Date(item.bound.expires_at).toLocaleDateString()}`}
             </span>
           ) : null}
         </div>
