@@ -198,7 +198,8 @@ async def test_a_mixed_script_conversation_is_searchable_from_either_language(da
     """One memory written in a code-switched turn is found by a query in either of its languages."""
     async with world(database) as (conn, engine, _):
         await seed(conn, "v-mixed", "My manager أحمد approved the ChronaMind roadmap")
-        assert fact_ids(await query(engine, {"text": "ahmed approved"})) == ["v-mixed"]
+        result = await query(engine, {"text": "ahmed approved"})
+        assert fact_ids(result) == ["v-mixed"]
         assert fact_ids(await query(engine, {"text": "أحمد"})) == ["v-mixed"]
         assert fact_ids(await query(engine, {"text": "roadmap"})) == ["v-mixed"]
 
@@ -458,6 +459,15 @@ async def test_dense_recall_keeps_the_old_model_visible_during_cutover(database)
         )
         assert "v-old" in fact_ids(result)
         assert "dense" in result.arms
+
+
+async def test_trigram_arm_tolerates_a_spelling_error_without_widening_scope(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _):
+        await seed(conn, "v-bees", "I practice beekeeping")
+        await seed(conn, "v-other", "I practice gardening", user="bob")
+        result = await query(engine, {"text": "beekeepng"}, user="alice")
+        assert fact_ids(result) == ["v-bees"]
+        assert "trigram" in result.arms
 
 
 async def test_the_ingest_path_stores_the_vector_under_the_configured_model(database) -> None:  # noqa: F811

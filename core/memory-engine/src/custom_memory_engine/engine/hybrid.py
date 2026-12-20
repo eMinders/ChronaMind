@@ -55,6 +55,8 @@ MAX_STATISTIC_TERMS = 6
 
 # Minimum cosine similarity for dense recall; tuned on evaluation/retrieval to avoid no-match false positives.
 DENSE_SIMILARITY_FLOOR = 0.55
+# Keep near-spelling matches while excluding weak sentence-level overlap from the trigram arm.
+TRIGRAM_SIMILARITY_FLOOR = 0.19
 
 
 class RecallError(InvalidParameterValue):
@@ -482,22 +484,29 @@ async def hybrid_recall(
     if "trigram" in query.arms and trigram_tokens:
         extension_schema = await trgm_schema(connection)
         if extension_schema is not None:
+            similarity_expressions = sql.SQL(", ").join(
+                sql.SQL("{similarity}(m.content, %(trigram_{index})s)").format(
+                    similarity=sql.Identifier(extension_schema, "similarity"), index=sql.Literal(index)
+                )
+                for index in range(len(trigram_tokens))
+            )
+            similarity_values = sql.SQL("GREATEST({})").format(similarity_expressions)
             async with connection.cursor(row_factory=tuple_row) as cursor:
                 await cursor.execute(
                     sql.SQL(
                         "SELECT m.id FROM {table} AS m WHERE {where} "
-                        "AND {similarity}(m.content, %(trigram_query)s) >= %(trigram_floor)s "
-                        "ORDER BY {similarity}(m.content, %(trigram_query)s) DESC, m.id LIMIT %(depth)s"
+                        "AND {similarity_values} >= %(trigram_floor)s "
+                        "ORDER BY {similarity_values} DESC, m.id LIMIT %(depth)s"
                     ).format(
                         table=table,
                         where=where,
-                        similarity=sql.Identifier(extension_schema, "similarity"),
+                        similarity_values=similarity_values,
                     ),
                     {
                         **compiled.parameters,
                         **read_parameters,
-                        "trigram_query": " ".join(trigram_tokens),
-                        "trigram_floor": 0.15,
+                        **{f"trigram_{index}": token for index, token in enumerate(trigram_tokens)},
+                        "trigram_floor": TRIGRAM_SIMILARITY_FLOOR,
                         "depth": depth,
                     },
                 )
@@ -518,6 +527,7 @@ __all__ = [
     "MIN_ARM_DEPTH",
     "RANKING_ARMS",
     "RRF_CONSTANT",
+    "TRIGRAM_SIMILARITY_FLOOR",
     "SLOT_TYPES",
     "ArmName",
     "ArmRanking",

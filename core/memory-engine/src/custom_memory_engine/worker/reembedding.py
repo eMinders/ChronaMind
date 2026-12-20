@@ -31,28 +31,33 @@ def job_for(*, user_id: str, target_model: str, job_id: str, idempotency_key: st
     )
 
 
-async def load_backfill_rows(
+async def load_backfill_page(
     connection: AsyncConnection,
     *,
     user_id: str,
     target_model: str,
     schema_name: str,
     role: str,
+    after_id: str | None,
+    limit: int,
+    epoch: int,
 ) -> tuple[tuple[str, str], ...]:
-    """Read authorized content that has no vector for ``target_model``."""
+    """Read one bounded, authorized keyset page that has no vector for ``target_model``."""
     async with tenant_scope(connection, user_id, role=role):
+        await require_current_deletion_epoch(connection, user_id, epoch, schema_name=schema_name)
         async with connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
                     "SELECT v.id, v.content FROM {v} AS v "
                     "WHERE v.user_id = %s AND NOT EXISTS ("
                     "SELECT 1 FROM {e} AS e WHERE e.version_id = v.id AND e.user_id = v.user_id "
-                    "AND e.embedding_model = %s) ORDER BY v.id"
+                    "AND e.embedding_model = %s) "
+                    "AND (%s IS NULL OR v.id > %s) ORDER BY v.id LIMIT %s"
                 ).format(
                     v=sql.Identifier(schema_name, "memory_version"),
                     e=sql.Identifier(schema_name, "memory_embedding"),
                 ),
-                (user_id, target_model),
+                (user_id, target_model, after_id, after_id, limit),
             )
             return tuple((str(row[0]), str(row[1])) for row in await cursor.fetchall())
 
@@ -71,12 +76,21 @@ async def backfill(
     if target_model.strip() != embedder.model:
         raise ValueError("embedding_backfill_model_mismatch")
     epoch = await current_deletion_epoch(connection, user_id, schema_name=schema_name)
-    rows = await load_backfill_rows(
-        connection, user_id=user_id, target_model=target_model, schema_name=schema_name, role=role
-    )
     total = 0
-    for start in range(0, len(rows), batch_size):
-        batch = rows[start : start + batch_size]
+    after_id: str | None = None
+    while True:
+        batch = await load_backfill_page(
+            connection,
+            user_id=user_id,
+            target_model=target_model,
+            schema_name=schema_name,
+            role=role,
+            after_id=after_id,
+            limit=batch_size,
+            epoch=epoch,
+        )
+        if not batch:
+            break
         vectors = await embedder.embed([content for _, content in batch])
         if len(vectors) != len(batch):
             raise ValueError("embedding_backfill_cardinality_mismatch")
@@ -92,7 +106,8 @@ async def backfill(
                     schema_name=schema_name,
                 )
                 total += 1
+        after_id = batch[-1][0]
     return total
 
 
-__all__ = ["JOB_KIND", "backfill", "job_for", "load_backfill_rows"]
+__all__ = ["JOB_KIND", "backfill", "job_for", "load_backfill_page"]
