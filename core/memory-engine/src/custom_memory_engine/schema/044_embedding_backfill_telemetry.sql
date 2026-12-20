@@ -2,7 +2,7 @@
 -- Migration 41 intentionally collapsed open-ended kinds to _unknown. The backfill worker is now
 -- a first-party kind, so preserve its label while continuing to collapse arbitrary custom kinds.
 
-CREATE FUNCTION sync_queue_metrics_insert() RETURNS trigger
+CREATE OR REPLACE FUNCTION sync_queue_metrics_insert() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 AS $$
@@ -21,7 +21,7 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION sync_queue_metrics_update() RETURNS trigger
+CREATE OR REPLACE FUNCTION sync_queue_metrics_update() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 AS $$
@@ -45,7 +45,7 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION sync_queue_metrics_delete() RETURNS trigger
+CREATE OR REPLACE FUNCTION sync_queue_metrics_delete() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 AS $$
@@ -73,3 +73,27 @@ SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild', 'embedding_bac
        status, count(*)::bigint, statement_timestamp()
   FROM job
  GROUP BY 1, 2;
+
+-- CREATE OR REPLACE must retain the same pinned resolution and public-execute policy as migration 41.
+DO $pin$
+DECLARE
+  engine_schema text := pg_catalog.current_schema();
+  fn text;
+BEGIN
+  FOREACH fn IN ARRAY ARRAY[
+    'sync_queue_metrics_insert',
+    'sync_queue_metrics_update',
+    'sync_queue_metrics_delete'
+  ]
+  LOOP
+    EXECUTE pg_catalog.format(
+      'ALTER FUNCTION %I.%I() SET search_path = %I, pg_catalog, pg_temp',
+      engine_schema, fn, engine_schema
+    );
+    EXECUTE pg_catalog.format(
+      'REVOKE ALL ON FUNCTION %I.%I() FROM PUBLIC',
+      engine_schema, fn
+    );
+  END LOOP;
+END
+$pin$;

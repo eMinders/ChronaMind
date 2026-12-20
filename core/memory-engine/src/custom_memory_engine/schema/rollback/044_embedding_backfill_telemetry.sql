@@ -68,3 +68,25 @@ SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE
   FROM job
  GROUP BY 1, 2;
 DELETE FROM _cme_schema_migrations WHERE version = 44;
+DO $pin$
+DECLARE
+  engine_schema text := pg_catalog.current_schema();
+  fn text;
+BEGIN
+  FOREACH fn IN ARRAY ARRAY[
+    'sync_queue_metrics_insert',
+    'sync_queue_metrics_update',
+    'sync_queue_metrics_delete'
+  ]
+  LOOP
+    EXECUTE pg_catalog.format(
+      'ALTER FUNCTION %I.%I() SET search_path = %I, pg_catalog, pg_temp',
+      engine_schema, fn, engine_schema
+    );
+    EXECUTE pg_catalog.format(
+      'REVOKE ALL ON FUNCTION %I.%I() FROM PUBLIC',
+      engine_schema, fn
+    );
+  END LOOP;
+END
+$pin$;
