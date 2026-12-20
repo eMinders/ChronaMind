@@ -15,6 +15,10 @@ BEGIN
 END
 $$;
 
+-- The migration-43 pairing check requires a model while any slot has a vector.
+-- Drop it before clearing model markers for an explicitly discarded new slot.
+ALTER TABLE entity DROP CONSTRAINT entity_embedding_model_paired;
+
 -- Explicit discard drops every vector slot. Clear the model marker as well so the
 -- restored version-42 pairing constraint remains valid for rows whose vector lived
 -- in one of the slots being removed.
