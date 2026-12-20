@@ -473,14 +473,14 @@ async def test_trigram_arm_tolerates_a_spelling_error_without_widening_scope(dat
 
 
 async def test_backfill_initial_page_query_accepts_null_cursor(database) -> None:  # noqa: F811
-    async with world(database) as (conn, engine, role):
-        del engine
+    async with world(database) as (conn, engine, schema):
+        role = engine.resolver.runtime.role  # type: ignore[attr-defined]
         await seed(conn, "v-backfill", "a row awaiting a target vector")
         page = await load_backfill_page(
             cast(AsyncConnection, conn),
             user_id="alice",
             target_model="new-model",
-            schema_name=database[1],
+            schema_name=schema,
             role=role,
             after_id=None,
             limit=8,
