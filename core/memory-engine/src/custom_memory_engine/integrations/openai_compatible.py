@@ -37,6 +37,7 @@ from custom_memory_engine.integrations.wire import (
     Completion,
     ModelClient,
     ModelError,
+    ProviderCircuit,
     parse_json_text,
     post_with_backoff,
 )
@@ -79,6 +80,7 @@ class ChatClient:
     capabilities: set[str] = field(default_factory=lambda: {"temperature", "response_format"})
     _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
     require_exact_model: bool = False
+    circuit: ProviderCircuit = field(default_factory=ProviderCircuit, compare=False)
 
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -120,8 +122,11 @@ class ChatClient:
             payload["response_format"] = {"type": "json_object"}
         started = time.perf_counter()
         adaptations = 0
+        attempt = 0
         while True:
-            response = await post_with_backoff(self.client(), "/chat/completions", payload, self.max_attempts)
+            response, attempt = await post_with_backoff(
+                self.client(), "/chat/completions", payload, self.max_attempts, self.circuit, attempt_offset=attempt
+            )
             if response.status_code == 400 and adaptations < 2 and self._adapt(payload, response) is not None:
                 adaptations += 1
                 continue

@@ -10,7 +10,7 @@ from hashlib import sha256
 from typing import Literal
 
 from psycopg import AsyncConnection, sql
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 RETENTION = timedelta(days=30)
 CAPACITY = 4096
@@ -128,6 +128,76 @@ class CostLedger:
     def __init__(self, connection: AsyncConnection, *, schema_name: str = "cme_engine") -> None:
         self.connection = connection
         self.table = sql.Identifier(schema_name, "cost_event")
+
+    async def reserve(
+        self,
+        user_id: str,
+        pending: CostEvent,
+        *,
+        tokens: int,
+        token_cap: int | None,
+        usd: Decimal | None,
+        usd_cap: Decimal | None,
+    ) -> bool:
+        """Serialize admission with record(). An unresolved attempt blocks further capped calls.
+
+        At capacity we cannot prove the last 24 hours are complete. Refuse until rows age out.
+        The caller commits this transaction before sending anything to the provider.
+        """
+        async with self.connection.cursor(row_factory=tuple_row) as cursor:
+            await cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", ("cme:cost", user_id))
+            worker_configuration = _digest(pending.configuration_id)
+            await cursor.execute(
+                sql.SQL("""SELECT count(*),
+                count(*) FILTER (
+                    WHERE configuration_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'
+                ),
+                count(*) FILTER (
+                    WHERE configuration_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'
+                        AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL
+                ),
+                coalesce(
+                    sum(
+                        coalesce(input_tokens::numeric, 0) + coalesce(output_tokens, 0) + coalesce(embedding_tokens, 0)
+                    ) FILTER (WHERE recorded_at >= statement_timestamp() - interval '24 hours'), 0
+                ),
+                count(*) FILTER (
+                    WHERE configuration_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'
+                        AND cost_usd IS NOT NULL
+                ),
+                coalesce(sum(cost_usd) FILTER (
+                    WHERE recorded_at >= statement_timestamp() - interval '24 hours'
+                ), 0)
+                FROM {} WHERE user_id=%s AND recorded_at >= statement_timestamp() - %s""").format(self.table),
+                (worker_configuration, worker_configuration, worker_configuration, user_id, RETENTION),
+            )
+            row = await cursor.fetchone()
+            assert row is not None
+            retained_count, count, measured, used, priced, spent = row
+            # `record()` trims the shared 30-day ledger across all configurations. Refuse at capacity
+            # even when the rows filling it are unrelated, or that eviction could erase worker usage
+            # still needed for the 24-hour admission window.
+            if retained_count >= CAPACITY:
+                return False
+            if token_cap is not None and (measured != count or used + tokens > token_cap):
+                return False
+            if usd_cap is not None and (priced != count or usd is None or spent + usd > usd_cap):
+                return False
+            return await self.record(user_id, pending)
+
+    async def settle(self, user_id: str, event: CostEvent) -> None:
+        """Replace the unknown failure atomically under the runtime role's insert/delete grants."""
+        await self.connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", ("cme:cost", user_id)
+        )
+        await self.connection.execute(
+            sql.SQL("""DELETE FROM {} WHERE user_id=%s AND operation_id=%s
+            AND idempotency_key=%s AND attempt=%s AND outcome='failure' AND input_tokens IS NULL""").format(
+                self.table
+            ),
+            (user_id, _digest(event.operation_id), _digest(event.idempotency_key), event.attempt),
+        )
+        await self.record(user_id, event)
 
     async def record(self, user_id: str, event: CostEvent) -> bool:
         """Record once within the retention horizon. Serialize competing writers for the same principal."""

@@ -18,7 +18,7 @@ from typing import Literal
 
 from custom_memory_engine.integrations.anthropic_messages import MessagesClient
 from custom_memory_engine.integrations.openai_compatible import ChatClient
-from custom_memory_engine.integrations.wire import Completion, ModelClient
+from custom_memory_engine.integrations.wire import Completion, ModelClient, ProviderCircuit
 
 type WireProtocol = Literal["openai", "anthropic"]
 
@@ -40,11 +40,13 @@ def client_for(
     timeout: float = 120.0,
     require_exact_model: bool = False,
     on_completion: Callable[[Completion], None] | None = None,
+    circuit: ProviderCircuit | None = None,
 ) -> ModelClient:
     """Build the client for one model. Same surface either way, so nothing downstream knows which it got."""
     chosen = protocol_for(model, explicit=protocol)
     if chosen == "anthropic":
         return MessagesClient(
+            circuit=circuit or ProviderCircuit(),
             base_url=base_url,
             api_key=api_key,
             model=model,
@@ -54,6 +56,7 @@ def client_for(
             on_completion=on_completion,
         )
     return ChatClient(
+        circuit=circuit or ProviderCircuit(),
         base_url=base_url,
         api_key=api_key,
         model=model,
@@ -64,4 +67,4 @@ def client_for(
     )
 
 
-__all__ = ["ModelClient", "WireProtocol", "client_for", "protocol_for"]
+__all__ = ["ModelClient", "ProviderCircuit", "WireProtocol", "client_for", "protocol_for"]
