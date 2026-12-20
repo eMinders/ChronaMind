@@ -38,9 +38,14 @@ async def load_backfill_rows(
     target_model: str,
     schema_name: str,
     role: str,
-) -> tuple[tuple[str, str], ...]:
-    """Read authorized content that has no vector for ``target_model``."""
+) -> tuple[int, tuple[tuple[str, str], ...]]:
+    """Read the tenant's deletion epoch and the authorized content with no vector for ``target_model``.
+
+    The epoch is read inside the same tenant scope as the rows: ``deletion_request`` is FORCE row-level secured, so a
+    read outside ``app.user_id`` sees no rows and would pin the epoch at 0 for any tenant that ever deleted something.
+    """
     async with tenant_scope(connection, user_id, role=role):
+        epoch = await current_deletion_epoch(connection, user_id, schema_name=schema_name)
         async with connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute(
                 sql.SQL(
@@ -70,8 +75,7 @@ async def backfill(
     """Embed and persist all missing target vectors, with model calls outside the write transaction."""
     if target_model.strip() != embedder.model:
         raise ValueError("embedding_backfill_model_mismatch")
-    epoch = await current_deletion_epoch(connection, user_id, schema_name=schema_name)
-    rows = await load_backfill_rows(
+    epoch, rows = await load_backfill_rows(
         connection, user_id=user_id, target_model=target_model, schema_name=schema_name, role=role
     )
     total = 0
