@@ -148,7 +148,7 @@ class CostLedger:
             await cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", ("cme:cost", user_id))
             worker_configuration = _digest(pending.configuration_id)
             await cursor.execute(
-                sql.SQL("""SELECT count(*),
+                sql.SQL("""SELECT count(*) FILTER (WHERE configuration_id=%s),
                 count(*) FILTER (WHERE configuration_id=%s AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL),
                 coalesce(
                     sum(
@@ -160,7 +160,7 @@ class CostLedger:
                 FROM {} WHERE user_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'""").format(
                     self.table
                 ),
-                (worker_configuration, worker_configuration, user_id),
+                (worker_configuration, worker_configuration, worker_configuration, user_id),
             )
             row = await cursor.fetchone()
             assert row is not None
