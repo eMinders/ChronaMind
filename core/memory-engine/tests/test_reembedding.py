@@ -25,6 +25,7 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
     cursors: list[str | None] = []
     embedded_batches: list[list[str]] = []
     attached: list[str] = []
+    renewed_leases = 0
 
     async def page(*_args, after_id: str | None, **_kwargs):
         cursors.append(after_id)
@@ -52,6 +53,11 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
     async def fence(*_args, **_kwargs):
         return None
 
+    async def renew() -> bool:
+        nonlocal renewed_leases
+        renewed_leases += 1
+        return True
+
     async def active_ids(*_args, version_ids, **_kwargs):
         return await _async_ids(tuple(version_id for version_id in version_ids if version_id != "c"))
 
@@ -71,12 +77,50 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
             schema_name="cme_engine",
             role="runtime",
             batch_size=2,
+            renew_lease=renew,
         )
         == 4
     )
     assert cursors == [None, "b", "d", "e"]
     assert embedded_batches == [["one", "two"], ["four"], ["five"]]
     assert attached == ["a", "b", "d", "e"]
+    assert renewed_leases == 4
+
+
+@pytest.mark.asyncio
+async def test_backfill_stops_before_loading_a_page_after_losing_its_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    @asynccontextmanager
+    async def no_scope(*_args, **_kwargs):
+        yield
+
+    async def lost_lease() -> bool:
+        return False
+
+    async def epoch(*_args, **_kwargs):
+        return 7
+
+    class Embedder:
+        model = "new-model"
+        dimensions = 384
+
+        async def embed(self, texts, *, query=False):
+            pytest.fail("must not embed after losing the job lease")
+
+    monkeypatch.setattr(reembedding, "tenant_scope", no_scope)
+    monkeypatch.setattr(reembedding, "current_deletion_epoch", epoch)
+
+    assert (
+        await reembedding.backfill(
+            cast(AsyncConnection, object()),
+            user_id="alice",
+            target_model="new-model",
+            embedder=Embedder(),
+            schema_name="cme_engine",
+            role="runtime",
+            renew_lease=lost_lease,
+        )
+        == 0
+    )
 
 
 @pytest.mark.asyncio

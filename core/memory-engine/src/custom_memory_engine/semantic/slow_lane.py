@@ -220,6 +220,31 @@ async def complete_one(
     return WorkerResult(status="done", job_id=job.id, attempts=job.attempts)
 
 
+async def renew_lease(
+    connection: AsyncConnection,
+    user_id: str,
+    job: Job,
+    *,
+    schema_name: str = "cme_engine",
+    role: str | None = None,
+) -> bool:
+    """Extend a live job lease, fenced so a reclaimed attempt cannot renew its successor's lease."""
+    _user(user_id)
+    table = _schema(schema_name)
+    if connection.info.transaction_status != pq.TransactionStatus.IDLE:
+        raise QueueError("lease_renewal_requires_idle_connection")
+    async with _tenant(connection, user_id, role):
+        async with connection.cursor(row_factory=tuple_row) as cursor:
+            await cursor.execute(
+                sql.SQL(
+                    "UPDATE {} SET next_run_at=pg_catalog.transaction_timestamp() + %s "
+                    "WHERE id=%s AND user_id=%s AND status='running' AND attempts=%s RETURNING id"
+                ).format(table),
+                (LEASE, job.id, user_id, job.attempts),
+            )
+            return await cursor.fetchone() == (job.id,)
+
+
 async def _record_failure(
     connection: AsyncConnection,
     user_id: str,
@@ -430,4 +455,5 @@ __all__ = [
     "complete_one",
     "enqueue_slow_lane",
     "recover_stale",
+    "renew_lease",
 ]

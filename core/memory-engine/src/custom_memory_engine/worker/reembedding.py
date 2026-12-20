@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import cast
 
 from psycopg import AsyncConnection, sql
@@ -70,6 +71,7 @@ async def backfill(
     schema_name: str,
     role: str,
     batch_size: int = 64,
+    renew_lease: Callable[[], Awaitable[bool]] | None = None,
 ) -> int:
     """Embed and persist all missing target vectors, with model calls outside the write transaction."""
     if target_model.strip() != embedder.model:
@@ -79,6 +81,8 @@ async def backfill(
     total = 0
     after_id: str | None = None
     while True:
+        if renew_lease is not None and not await renew_lease():
+            return total
         batch = await load_backfill_page(
             connection,
             user_id=user_id,

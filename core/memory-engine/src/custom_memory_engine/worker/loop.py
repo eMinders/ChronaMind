@@ -36,7 +36,7 @@ from custom_memory_engine.semantic.contracts import (
 )
 from custom_memory_engine.semantic.entities import EntityAdjudicator
 from custom_memory_engine.semantic.ingestor import apply_extraction
-from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, complete_one, recover_stale
+from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, complete_one, recover_stale, renew_lease
 from custom_memory_engine.worker.probe import WorkerMetrics
 from custom_memory_engine.worker.reembedding import JOB_KIND as EMBEDDING_BACKFILL_KIND
 from custom_memory_engine.worker.reembedding import backfill
@@ -497,6 +497,10 @@ async def _reembed(source: ConnectionSource, user_id: str, job: Job, settings: W
     assert isinstance(target_model, str)
     try:
         async with _borrow(source) as connection:
+
+            async def keep_lease() -> bool:
+                return await renew_lease(connection, user_id, job, schema_name=settings.schema, role=settings.role)
+
             count = await backfill(
                 connection,
                 user_id=user_id,
@@ -504,6 +508,7 @@ async def _reembed(source: ConnectionSource, user_id: str, job: Job, settings: W
                 embedder=settings.embedder,
                 schema_name=settings.schema,
                 role=settings.role,
+                renew_lease=keep_lease,
             )
     except Exception as error:  # noqa: BLE001 - queue failure handling owns retry policy
         if _is_db_connection_error(error):
