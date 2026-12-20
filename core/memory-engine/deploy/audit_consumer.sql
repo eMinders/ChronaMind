@@ -14,7 +14,7 @@ BEGIN
     IF EXISTS (
         SELECT FROM pg_catalog.pg_class AS t
         CROSS JOIN pg_catalog.pg_roles AS r
-        WHERE t.relnamespace = 'cme_engine'::regnamespace AND t.relkind IN ('r', 'p', 'f')
+        WHERE t.relnamespace = 'cme_engine'::regnamespace AND t.relkind IN ('r', 'p', 'f', 'v', 'm')
           AND (r.rolname = current_user OR pg_catalog.pg_has_role(current_user, r.oid, 'SET'))
           AND (pg_catalog.has_table_privilege(r.oid, t.oid, 'SELECT, INSERT, UPDATE, DELETE')
                OR pg_catalog.has_any_column_privilege(r.oid, t.oid, 'SELECT, INSERT, UPDATE'))

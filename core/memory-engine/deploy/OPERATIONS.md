@@ -10,7 +10,7 @@ On PostgreSQL 16+, run this after migrations and changes to grants or role membe
 PGUSER="$POSTGRES_USER" psql -X -v ON_ERROR_STOP=1 -f deploy/audit_consumer.sql
 ```
 
-Require exit 0. A failed connection is not a passing audit. If the consumer is isolated on a different cluster or denied `CONNECT`, verify that isolation separately; don't grant access to run this check. The audit targets the default `cme_engine` schema. It checks effective privileges including PUBLIC, columns and roles reachable via `SET ROLE`, even when schema access or RLS would hide rows. On failure block rollout, remove the offending grant or membership at its source (including default privileges), then rerun. Never share an owner login. CI exercises the same file against a migrated clone in `tests/integration/test_consumer_permissions_db.py`.
+Require exit 0. A failed connection is not a passing audit. If the consumer is isolated on a different cluster or denied `CONNECT`, verify that isolation separately; don't grant access to run this check. The audit targets the default `cme_engine` schema. It checks effective privileges on tables, views and materialized views, including PUBLIC, columns and roles reachable via `SET ROLE`, even when schema access or RLS would hide rows. On failure block rollout, remove the offending grant or membership at its source (including default privileges), then rerun. Never share an owner login. CI exercises the same file against a migrated clone in `tests/integration/test_consumer_permissions_db.py`.
 
 ## Install monitoring
 
@@ -82,7 +82,7 @@ The final line is the JSON report. Require a seeded leak before replay, measured
 
 ### Hourly LLM spend and budget
 
-Scope a provider billing export to this deployment. Normalize **one** JSON snapshot for the current UTC month, e.g. `{"spend_usd":80,"budget_usd":100,"as_of":1735689600}`. Use actual month-to-date charges including retries, an approved positive monthly limit and the provider's observation time in Unix seconds, not the job start. Sum across providers before publication and use the oldest observation time. Do not substitute zero for missing charges. The engine's RLS-scoped `cost_event` ledger may contain unpriced attempts and does not establish complete provider billing.
+Scope a provider billing export to this deployment. Normalize **one** JSON snapshot for the current UTC month, e.g. `{"period":"2025-01","spend_usd":80,"budget_usd":100,"as_of":1735689600}` for January 2025. Both `period` (YYYY-MM) and `as_of` must match the current UTC month. Use actual month-to-date charges including retries, an approved positive monthly limit and the provider's observation time in Unix seconds, not the job start. Sum across providers before publication and use the oldest observation time. Do not substitute zero for missing charges. The engine's RLS-scoped `cost_event` ledger may contain unpriced attempts and does not establish complete provider billing.
 
 ```bash
 billing() { jq -erf deploy/spend-metrics.jq /run/chronamind/billing.json; }

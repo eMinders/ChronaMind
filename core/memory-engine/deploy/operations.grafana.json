@@ -192,12 +192,12 @@
         {
           "refId": "A",
           "legendFormat": "Spend",
-          "expr": "cme_llm_month_spend_usd{job=\"cme-ops\"}"
+          "expr": "cme_llm_month_spend_usd{job=\"cme-ops\"} and cme:llm_current_month_timestamp_seconds{job=\"cme-ops\"}"
         },
         {
           "refId": "B",
           "legendFormat": "Budget",
-          "expr": "cme_llm_month_budget_usd{job=\"cme-ops\"}"
+          "expr": "cme_llm_month_budget_usd{job=\"cme-ops\"} and cme:llm_current_month_timestamp_seconds{job=\"cme-ops\"}"
         }
       ]
     },
@@ -255,7 +255,7 @@
         {
           "refId": "A",
           "legendFormat": "Used",
-          "expr": "cme_llm_month_spend_usd{job=\"cme-ops\"} / cme_llm_month_budget_usd{job=\"cme-ops\"}"
+          "expr": "cme_llm_month_spend_usd{job=\"cme-ops\"} / cme_llm_month_budget_usd{job=\"cme-ops\"} and cme:llm_current_month_timestamp_seconds{job=\"cme-ops\"}"
         }
       ]
     }

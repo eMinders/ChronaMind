@@ -398,11 +398,17 @@ PY
 ok "non-BYPASSRLS host /metrics reports aggregate queue, erasure-journal, and maintenance telemetry"
 
 # Exercise the billing adapter and its refusal path before importing the dashboard.
-billing=$(jq -erf deploy/spend-metrics.jq <<<'{"spend_usd":80,"budget_usd":100,"as_of":1}')
+snapshot=$(jq -nc 'now | floor | {period: strftime("%Y-%m"), spend_usd:80, budget_usd:100, as_of:.}')
+billing=$(jq -erf deploy/spend-metrics.jq <<<"$snapshot")
 grep -qx 'cme_llm_month_spend_usd 80' <<<"$billing" || fail "missing monthly spend"
-if jq -erf deploy/spend-metrics.jq <<<'{"budget_usd":100,"as_of":1}' >/dev/null 2>&1; then
-  fail "billing export accepted missing spend"
-fi
+previous=$(jq '.period + "-01T00:00:00Z" | fromdateiso8601 - 1' <<<"$snapshot")
+for invalid in 'del(.spend_usd)' '.as_of = $prev' '.period = ($prev | strftime("%Y-%m"))' \
+  '.as_of = $prev | .period = ($prev | strftime("%Y-%m"))'; do
+  bad_snapshot=$(jq --argjson prev "$previous" "$invalid" <<<"$snapshot")
+  if jq -erf deploy/spend-metrics.jq <<<"$bad_snapshot" >/dev/null 2>&1; then
+    fail "billing export accepted invalid snapshot: $invalid"
+  fi
+done
 jq -e '.panels | length > 0 and all(.[]; .targets | length > 0)' deploy/operations.grafana.json >/dev/null
 ok "operations dashboard parses and billing export rejects missing spend"
 

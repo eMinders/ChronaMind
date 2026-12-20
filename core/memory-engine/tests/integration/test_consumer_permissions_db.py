@@ -47,6 +47,17 @@ async def test_http_consumer_login_has_no_engine_grants() -> None:
                             await api.execute(AUDIT)
                         await owner.execute(sql.SQL("REVOKE ALL ON {} FROM {}").format(table, role))
                         await api.execute(AUDIT)
+                    await owner.execute("CREATE VIEW cme_engine.audit_view AS SELECT * FROM cme_engine.audit_control")
+                    await owner.execute(
+                        "CREATE MATERIALIZED VIEW cme_engine.audit_mv AS SELECT * FROM cme_engine.audit_control"
+                    )
+                    for name in ("audit_view", "audit_mv"):
+                        view = sql.Identifier(schema, name)
+                        await owner.execute(sql.SQL("GRANT SELECT ON {} TO PUBLIC").format(view))
+                        with pytest.raises(RaiseException, match="consumer_has_engine_privileges"):
+                            await api.execute(AUDIT)
+                        await owner.execute(sql.SQL("REVOKE SELECT ON {} FROM PUBLIC").format(view))
+                        await api.execute(AUDIT)
                     await owner.execute(sql.SQL("GRANT {} TO {}").format(group, role))
                     with pytest.raises(RaiseException, match="consumer_has_engine_privileges"):
                         await api.execute(AUDIT)

@@ -28,15 +28,21 @@ groups:
           or time() - cme_restore_last_success_timestamp_seconds{job="cme-ops"} > 8 * 86400
         annotations:
           summary: No successful weekly restore rehearsal; check the isolated drill runner.
+      # A failed first export of the month leaves last month's textfile on disk.
+      - record: cme:llm_current_month_timestamp_seconds
+        expr: |
+          cme_llm_spend_timestamp_seconds{job="cme-ops"}
+          and (year(cme_llm_spend_timestamp_seconds{job="cme-ops"}) == scalar(year()))
+          and (month(cme_llm_spend_timestamp_seconds{job="cme-ops"}) == scalar(month()))
       - alert: CMESpendMissing
         expr: |
-          absent(cme_llm_spend_timestamp_seconds{job="cme-ops"})
+          absent(cme:llm_current_month_timestamp_seconds{job="cme-ops"})
           or time() - cme_llm_spend_timestamp_seconds{job="cme-ops"} > 7200
           or absent(cme_llm_month_spend_usd{job="cme-ops"})
           or absent(cme_llm_month_budget_usd{job="cme-ops"})
         annotations:
           summary: Refresh the provider billing export; missing data is not zero spend.
       - alert: CMELLMBudgetWarning
-        expr: cme_llm_month_spend_usd{job="cme-ops"} / cme_llm_month_budget_usd{job="cme-ops"} >= 0.8
+        expr: cme_llm_month_spend_usd{job="cme-ops"} / cme_llm_month_budget_usd{job="cme-ops"} >= 0.8 and cme:llm_current_month_timestamp_seconds{job="cme-ops"}
         annotations:
           summary: LLM spend reached 80% of the monthly budget; check provider limits.
