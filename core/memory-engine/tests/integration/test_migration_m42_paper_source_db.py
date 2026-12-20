@@ -42,12 +42,17 @@ async def test_migration_043_refuses_vector_loss_and_explicit_discard_restores_p
     runner = MigrationRunner(MigrationConfig(database_url=config.database_url, schema_name=schema))
     vector = vector_literal([1.0] + [0.0] * 383)
     async with connect(database) as conn:
-        await conn.execute(
-            "INSERT INTO entity (id, user_id, scope_path, canonical_name, entity_type, aliases, embedding_384, "
-            "embedding_model) VALUES ('e-m43', 'u1', '/u/u1/', 'm43 rollback test', 'person', '{}', "
-            "%s::halfvec(384), 'old/384')",
-            (vector,),
-        )
+        async with conn.transaction():
+            await conn.execute(
+                "INSERT INTO entity (id, user_id, scope_path, canonical_name, entity_type, aliases, embedding_384, "
+                "embedding_model) VALUES ('e-m43', 'u1', '/u/u1/', 'm43 rollback test', 'person', '{}', "
+                "%s::halfvec(384), 'old/384')",
+                (vector,),
+            )
+            await conn.execute(
+                "INSERT INTO artifact_provenance (id, user_id, artifact_kind, artifact_id, origin_kind, created_by) "
+                "VALUES ('ap-e-m43', 'u1', 'entity', 'e-m43', 'tier_c_call', 'u1')"
+            )
         down = cast(LiteralString, rollback_sql(from_version=43, to_version=42))
         for setting in (None, "other"):
             with pytest.raises(RaiseException, match="m43_rollback_refused_entity_vectors_exist"):

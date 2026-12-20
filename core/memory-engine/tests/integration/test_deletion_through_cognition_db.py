@@ -599,6 +599,7 @@ async def test_backfill_cannot_attach_a_vector_after_a_racing_deletion_commits(d
         role_row = await role_cursor.fetchone()
         assert role_row is not None
         role = str(role_row[0])
+        await conn.commit()
 
         class DeletingEmbedder:
             model = "new-model"
