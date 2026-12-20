@@ -1,0 +1,70 @@
+-- Rollback for migration 44: restore migration 41’s allowlist and refresh aggregate attribution.
+CREATE OR REPLACE FUNCTION sync_queue_metrics_insert() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  rec record;
+BEGIN
+  FOR rec IN
+    SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+           status, count(*)::bigint AS delta
+      FROM new_rows
+     GROUP BY 1, 2
+  LOOP
+    PERFORM add_queue_delta(rec.metric_kind, rec.status, rec.delta);
+  END LOOP;
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION sync_queue_metrics_update() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  rec record;
+BEGIN
+  FOR rec IN
+    SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+           status, sum(delta)::bigint AS delta
+      FROM (
+        SELECT kind, status, -1::bigint AS delta FROM old_rows
+        UNION ALL
+        SELECT kind, status, 1::bigint AS delta FROM new_rows
+      ) AS combined
+     GROUP BY 1, 2
+    HAVING sum(delta) <> 0
+  LOOP
+    PERFORM add_queue_delta(rec.metric_kind, rec.status, rec.delta);
+  END LOOP;
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION sync_queue_metrics_delete() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  rec record;
+BEGIN
+  FOR rec IN
+    SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+           status, -count(*)::bigint AS delta
+      FROM old_rows
+     GROUP BY 1, 2
+  LOOP
+    PERFORM add_queue_delta(rec.metric_kind, rec.status, rec.delta);
+  END LOOP;
+  RETURN NULL;
+END
+$$;
+
+DELETE FROM queue_metrics_aggregate;
+INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
+SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+       status, count(*)::bigint, statement_timestamp()
+  FROM job
+ GROUP BY 1, 2;
+DELETE FROM _cme_schema_migrations WHERE version = 44;
