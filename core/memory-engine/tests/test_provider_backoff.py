@@ -1,6 +1,7 @@
 """Both structured protocols honor provider cooldowns at the physical request boundary."""
 
 import asyncio
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -12,7 +13,7 @@ from structlog.testing import capture_logs
 
 from custom_memory_engine.integrations import wire
 from custom_memory_engine.integrations.anthropic_messages import MessagesClient
-from custom_memory_engine.integrations.attempts import AttemptUsage, observer
+from custom_memory_engine.integrations.attempts import AttemptUsage, llm_admission, observer
 from custom_memory_engine.integrations.openai_compatible import ChatClient
 from custom_memory_engine.integrations.wire import MAX_COOLDOWN_SECONDS, ModelError, ProviderStatusError
 
@@ -25,6 +26,47 @@ class Meter:
     def reserve(self) -> Callable[[AttemptUsage], None]:
         self.reservations += 1
         return self.finished.append
+
+
+@pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
+async def test_parameter_adaptation_keeps_physical_attempt_number(implementation):
+    attempts = []
+
+    async def admit(_route, _payload, attempt):
+        attempts.append(attempt)
+
+        async def finish(_usage):
+            return None
+
+        return finish
+
+    def send(request):
+        payload = json.loads(request.content)
+        if "temperature" in payload:
+            return httpx.Response(400, json={"error": {"message": "Omit temperature for this model."}})
+        if implementation is ChatClient:
+            return httpx.Response(
+                200,
+                json={
+                    "model": "local",
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"model": "local", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1}},
+        )
+
+    client = implementation("http://offline.invalid", "fixture", "local", transport=httpx.MockTransport(send))
+    token = llm_admission.set(admit)
+    try:
+        await client.complete([])
+    finally:
+        llm_admission.reset(token)
+        await client.aclose()
+
+    assert attempts == [1, 2]
 
 
 @pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])

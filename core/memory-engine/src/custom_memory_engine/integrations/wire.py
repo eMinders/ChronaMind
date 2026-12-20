@@ -150,11 +150,17 @@ def _before_sleep(state: RetryCallState) -> None:
 
 
 async def post_with_backoff(
-    client: httpx.AsyncClient, route: str, payload: Mapping[str, object], max_attempts: int, circuit: ProviderCircuit
-) -> httpx.Response:
+    client: httpx.AsyncClient,
+    route: str,
+    payload: Mapping[str, object],
+    max_attempts: int,
+    circuit: ProviderCircuit,
+    *,
+    attempt_offset: int = 0,
+) -> tuple[httpx.Response, int]:
     """Reserve and meter each physical POST. Hand long cooldowns back to the caller immediately."""
 
-    attempt = 0
+    attempt = attempt_offset
 
     async def request() -> httpx.Response:
         nonlocal attempt
@@ -164,13 +170,14 @@ async def post_with_backoff(
             raise ProviderStatusError(response)
         return response
 
-    return await AsyncRetrying(
+    response = await AsyncRetrying(
         stop=stop_after_attempt(max_attempts),
         wait=_wait,
         before_sleep=_before_sleep,
         retry=retry_if_exception(retryable),
         reraise=True,
     )(request)
+    return response, attempt
 
 
 def parse_json_text(text: str) -> Any:

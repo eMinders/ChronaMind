@@ -86,8 +86,11 @@ class MessagesClient:
         if "temperature" in self.capabilities:
             payload["temperature"] = self.temperature
         started = time.perf_counter()
+        attempt = 0
         while True:
-            response = await post_with_backoff(self.client(), "/messages", payload, self.max_attempts, self.circuit)
+            response, attempt = await post_with_backoff(
+                self.client(), "/messages", payload, self.max_attempts, self.circuit, attempt_offset=attempt
+            )
             if response.status_code == 400 and "temperature" in payload and "temperature" in _message(response):
                 payload.pop("temperature")
                 self.capabilities.discard("temperature")

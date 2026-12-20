@@ -122,9 +122,10 @@ class ChatClient:
             payload["response_format"] = {"type": "json_object"}
         started = time.perf_counter()
         adaptations = 0
+        attempt = 0
         while True:
-            response = await post_with_backoff(
-                self.client(), "/chat/completions", payload, self.max_attempts, self.circuit
+            response, attempt = await post_with_backoff(
+                self.client(), "/chat/completions", payload, self.max_attempts, self.circuit, attempt_offset=attempt
             )
             if response.status_code == 400 and adaptations < 2 and self._adapt(payload, response) is not None:
                 adaptations += 1
