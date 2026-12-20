@@ -143,9 +143,13 @@ def dispatch(
                 request_id,
                 {"content": [{"type": "text", "text": "delete_confirmation_required"}], "isError": True},
             )
-        if not isinstance(supplied, str) or not hmac.compare_digest(
-            supplied.encode("utf-8"), delete_confirmation.encode("utf-8")
-        ):
+        try:
+            confirmed = isinstance(supplied, str) and hmac.compare_digest(
+                supplied.encode("utf-8"), delete_confirmation.encode("utf-8")
+            )
+        except UnicodeEncodeError:
+            confirmed = False
+        if not confirmed:
             return _response(
                 request_id,
                 {"content": [{"type": "text", "text": "delete_confirmation_invalid"}], "isError": True},

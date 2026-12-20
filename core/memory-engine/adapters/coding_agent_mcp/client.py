@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import SplitResult, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 class TransportError(RuntimeError):
@@ -96,7 +96,12 @@ class _NoRedirectHandler(HTTPRedirectHandler):
         raise TransportError("redirect_not_allowed")
 
 
-_NO_REDIRECT_OPENER = build_opener(_NoRedirectHandler)
+def _build_opener():
+    """Keep credentials off environment-configured proxies, including loopback HTTP."""
+    return build_opener(ProxyHandler({}), _NoRedirectHandler)
+
+
+_NO_REDIRECT_OPENER = _build_opener()
 
 
 def _parse_endpoint(endpoint: str) -> SplitResult:

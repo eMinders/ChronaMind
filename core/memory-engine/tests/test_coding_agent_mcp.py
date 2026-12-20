@@ -12,10 +12,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
-from urllib.request import Request
+from urllib.request import ProxyHandler, Request
 
 import pytest
 
+from adapters.coding_agent_mcp import client as client_module
 from adapters.coding_agent_mcp.client import AdapterConfig, CallClient, TransportError
 from adapters.coding_agent_mcp.server import TOOLS, dispatch, serve
 
@@ -217,6 +218,42 @@ def test_non_ascii_delete_confirmation_is_rejected_without_stopping_stdio() -> N
     responses = [json.loads(line) for line in output_stream.getvalue().splitlines()]
     assert responses[0]["result"]["content"][0]["text"] == "delete_confirmation_invalid"
     assert responses[1]["result"]["serverInfo"]["name"] == "chronamind-coding-memory"
+
+
+def test_lone_surrogate_confirmation_does_not_stop_stdio() -> None:
+    input_stream = io.StringIO(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "coding_memory_delete", "arguments": {"confirmation": "\ud800"}},
+            }
+        )
+        + "\n"
+        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "initialize"})
+        + "\n"
+    )
+    output_stream = io.StringIO()
+
+    class FakeClient:
+        def call(self, operation: str, arguments: dict[str, object], *, tier: str) -> object:
+            raise AssertionError(f"unexpected {operation} call with {arguments} at tier {tier}")
+
+    serve(input_stream, output_stream, FakeClient(), delete_confirmation="approved")
+    responses = [json.loads(line) for line in output_stream.getvalue().splitlines()]
+    assert responses[0]["result"]["content"][0]["text"] == "delete_confirmation_invalid"
+    assert responses[1]["result"]["serverInfo"]["name"] == "chronamind-coding-memory"
+
+
+def test_adapter_opener_ignores_http_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:8123")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:8123")
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("no_proxy", "")
+    opener = client_module._build_opener()
+    proxies = [handler for handler in getattr(opener, "handlers", ()) if isinstance(handler, ProxyHandler)]
+    assert proxies == []
 
 
 def test_refute_schema_accepts_nonempty_citation_array() -> None:
