@@ -51,7 +51,7 @@ async def load_backfill_page(
                     "WHERE v.user_id = %s AND v.status = 'active' AND NOT EXISTS ("
                     "SELECT 1 FROM {e} AS e WHERE e.version_id = v.id AND e.user_id = v.user_id "
                     "AND e.embedding_model = %s) "
-                    "AND (%s IS NULL OR v.id > %s) ORDER BY v.id LIMIT %s"
+                    "AND (%s::text IS NULL OR v.id > %s) ORDER BY v.id LIMIT %s"
                 ).format(
                     v=sql.Identifier(schema_name, "memory_version"),
                     e=sql.Identifier(schema_name, "memory_embedding"),

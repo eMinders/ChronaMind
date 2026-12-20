@@ -15,6 +15,13 @@ BEGIN
 END
 $$;
 
+-- Explicit discard drops every vector slot. Clear the model marker as well so the
+-- restored version-42 pairing constraint remains valid for rows whose vector lived
+-- in one of the slots being removed.
+UPDATE entity SET embedding_model = NULL
+WHERE COALESCE(pg_catalog.current_setting('cme.rollback_discard', true), '') = 'entity_embedding_slots'
+  AND (embedding_384 IS NOT NULL OR embedding_768 IS NOT NULL OR embedding_1536 IS NOT NULL OR embedding_3072 IS NOT NULL);
+
 DROP INDEX entity_embedding_384_hnsw_idx;
 DROP INDEX entity_embedding_768_hnsw_idx;
 DROP INDEX entity_embedding_1536_hnsw_idx;

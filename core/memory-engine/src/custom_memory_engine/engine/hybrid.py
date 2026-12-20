@@ -497,22 +497,36 @@ async def hybrid_recall(
                 for index in range(len(trigram_tokens))
             )
             similarity_values = sql.SQL("GREATEST({})").format(similarity_expressions)
+            word_similarity_expressions = sql.SQL(", ").join(
+                sql.SQL("{word_similarity}(%(trigram_{index})s, m.content)").format(
+                    word_similarity=sql.Identifier(extension_schema, "word_similarity"), index=sql.Literal(index)
+                )
+                for index in range(len(trigram_tokens))
+            )
+            best_word_similarity = sql.SQL("GREATEST({})").format(word_similarity_expressions)
+            candidate_predicate = sql.SQL(" OR ").join(
+                sql.SQL(
+                    "m.content ILIKE ('%%' || %(trigram_{index})s || '%%') "
+                    "OR %(trigram_{index})s OPERATOR({operator_schema}.<%) m.content"
+                ).format(index=sql.Literal(index), operator_schema=sql.Identifier(extension_schema))
+                for index in range(len(trigram_tokens))
+            )
             async with connection.cursor(row_factory=tuple_row) as cursor:
                 await cursor.execute(
                     sql.SQL(
-                        "SELECT m.id FROM {table} AS m WHERE {where} "
-                        "AND {similarity_values} >= %(trigram_floor)s "
-                        "ORDER BY {similarity_values} DESC, m.id LIMIT %(depth)s"
+                        "SELECT m.id FROM {table} AS m WHERE {where} AND ({candidate_predicate}) "
+                        "ORDER BY {best_word_similarity} DESC, {similarity_values} DESC, m.id LIMIT %(depth)s"
                     ).format(
                         table=table,
                         where=where,
+                        candidate_predicate=candidate_predicate,
+                        best_word_similarity=best_word_similarity,
                         similarity_values=similarity_values,
                     ),
                     {
                         **compiled.parameters,
                         **read_parameters,
                         **{f"trigram_{index}": token for index, token in enumerate(trigram_tokens)},
-                        "trigram_floor": TRIGRAM_SIMILARITY_FLOOR,
                         "depth": depth,
                     },
                 )

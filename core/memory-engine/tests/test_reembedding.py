@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
+from typing import cast
 
 import pytest
+from psycopg import AsyncConnection
 
 from custom_memory_engine.worker import reembedding
 from custom_memory_engine.worker.reembedding import JOB_KIND, job_for
@@ -34,6 +36,7 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
 
     class Embedder:
         model = "new-model"
+        dimensions = 384
 
         async def embed(self, texts, *, query=False):
             assert query is False
@@ -49,8 +52,11 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
     async def fence(*_args, **_kwargs):
         return None
 
+    async def active_ids(*_args, version_ids, **_kwargs):
+        return await _async_ids(tuple(version_id for version_id in version_ids if version_id != "c"))
+
     monkeypatch.setattr(reembedding, "load_backfill_page", page)
-    monkeypatch.setattr(reembedding, "load_active_ids", lambda *_args, version_ids, **_kwargs: _async_ids(version_ids))
+    monkeypatch.setattr(reembedding, "load_active_ids", active_ids)
     monkeypatch.setattr(reembedding, "tenant_scope", no_scope)
     monkeypatch.setattr(reembedding, "attach_embedding", attach)
     monkeypatch.setattr(reembedding, "current_deletion_epoch", epoch)
@@ -58,7 +64,7 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
 
     assert (
         await reembedding.backfill(
-            object(),
+            cast(AsyncConnection, object()),
             user_id="alice",
             target_model="new-model",
             embedder=Embedder(),
@@ -66,11 +72,49 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
             role="runtime",
             batch_size=2,
         )
-        == 5
+        == 4
     )
     assert cursors == [None, "b", "d", "e"]
-    assert embedded_batches == [["one", "two"], ["three", "four"], ["five"]]
-    assert attached == ["a", "b", "c", "d", "e"]
+    assert embedded_batches == [["one", "two"], ["four"], ["five"]]
+    assert attached == ["a", "b", "d", "e"]
+
+
+@pytest.mark.asyncio
+async def test_backfill_refuses_a_changed_deletion_epoch_before_embedding(monkeypatch: pytest.MonkeyPatch) -> None:
+    @asynccontextmanager
+    async def no_scope(*_args, **_kwargs):
+        yield
+
+    class Embedder:
+        model = "new-model"
+        dimensions = 384
+
+        async def embed(self, texts, *, query=False):
+            del texts
+            pytest.fail("must not embed after the deletion epoch changes")
+
+    async def epoch(*_args, **_kwargs):
+        return 7
+
+    async def page(*_args, **_kwargs):
+        return (("a", "private content"),)
+
+    async def changed_epoch(*_args, **_kwargs):
+        raise ValueError("deletion_epoch_changed")
+
+    monkeypatch.setattr(reembedding, "tenant_scope", no_scope)
+    monkeypatch.setattr(reembedding, "current_deletion_epoch", epoch)
+    monkeypatch.setattr(reembedding, "load_backfill_page", page)
+    monkeypatch.setattr(reembedding, "load_active_ids", changed_epoch)
+    with pytest.raises(ValueError, match="deletion_epoch_changed"):
+        await reembedding.backfill(
+            cast(AsyncConnection, object()),
+            user_id="alice",
+            target_model="new-model",
+            embedder=Embedder(),
+            schema_name="cme_engine",
+            role="runtime",
+        )
 
 
 async def _async_ids(version_ids: tuple[str, ...]) -> set[str]:
