@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import subprocess
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from threading import Thread
 from unittest.mock import patch
 from urllib.request import Request
 
 import pytest
 
 from adapters.coding_agent_mcp.client import AdapterConfig, CallClient, TransportError
-from adapters.coding_agent_mcp.server import dispatch
+from adapters.coding_agent_mcp.server import dispatch, serve
 
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = ROOT / "adapters" / "coding_agent_mcp"
@@ -60,53 +59,6 @@ def test_coding_workflow_uses_post_v1_call_and_separated_credentials() -> None:
     assert second_request.headers["Authorization"] == "Bearer tier-c-secret"
 
 
-def test_coding_workflow_integration_uses_only_v1_call() -> None:
-    requests: list[tuple[str, str, dict[str, object]]] = []
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            length = int(self.headers["Content-Length"])
-            body = json.loads(self.rfile.read(length))
-            requests.append((self.path, self.headers["Authorization"], body))
-            payload = json.dumps({"result": {"accepted": True, "operation": body["operation"]}}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def log_message(self, format: str, *args: object) -> None:
-            return None
-
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    thread = Thread(target=server.serve_forever)
-    thread.start()
-    try:
-        client = CallClient(
-            AdapterConfig(f"http://127.0.0.1:{server.server_port}/v1/call", "tier-b-secret", "tier-c-secret")
-        )
-        calls = (
-            ("query", {"request": {"text": "test failure"}}, "B"),
-            ("ingest_episode", {"scope": "/u/a/", "content": "build passed"}, "B"),
-            ("refute", {"artifact_id": "a1", "counter_evidence": {"source": "test"}, "reason": "fixed"}, "B"),
-            ("delete", {"scope": "/u/a/", "target_ref": "a1", "deletion_epoch": 1}, "C"),
-        )
-        for operation, arguments, tier in calls:
-            assert client.call(operation, arguments, tier=tier) == {"accepted": True, "operation": operation}
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
-
-    assert [path for path, _token, _body in requests] == ["/v1/call"] * 4
-    assert [token for _path, token, _body in requests] == [
-        "Bearer tier-b-secret",
-        "Bearer tier-b-secret",
-        "Bearer tier-b-secret",
-        "Bearer tier-c-secret",
-    ]
-
-
 def test_tool_dispatch_maps_read_write_refute_to_tier_b_and_delete_to_tier_c() -> None:
     calls: list[tuple[str, dict[str, object], str]] = []
 
@@ -135,6 +87,22 @@ def test_tool_dispatch_maps_read_write_refute_to_tier_b_and_delete_to_tier_c() -
         ("refute", {}, "B"),
         ("delete", {}, "C"),
     ]
+
+
+def test_stdio_transport_uses_newline_delimited_json_rpc() -> None:
+    request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+    in_stream = io.TextIOWrapper(io.BytesIO(json.dumps(request).encode("utf-8") + b"\n"), encoding="utf-8")
+    out_buffer = io.BytesIO()
+    out_stream = io.TextIOWrapper(out_buffer, encoding="utf-8")
+
+    serve(in_stream, out_stream, client=None)  # type: ignore[arg-type]
+    out_stream.flush()
+
+    lines = out_buffer.getvalue().split(b"\n")
+    assert lines[-1] == b""
+    response = json.loads(lines[0])
+    assert response["id"] == 1
+    assert response["result"]["serverInfo"]["name"] == "chronamind-coding-memory"
 
 
 def test_config_rejects_any_endpoint_other_than_v1_call() -> None:

@@ -49,7 +49,22 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "type": "object",
             "properties": {
                 "artifact_id": {"type": "string"},
-                "counter_evidence": {"type": "object"},
+                "counter_evidence": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string"},
+                            "ref": {"type": "string", "minLength": 1, "maxLength": 256},
+                            "span": {"type": "string", "minLength": 1},
+                            "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                        },
+                        "required": ["type", "ref"],
+                        "additionalProperties": False,
+                    },
+                },
                 "reason": {"type": "string"},
             },
             "required": ["artifact_id", "counter_evidence", "reason"],
@@ -125,23 +140,16 @@ def dispatch(message: Mapping[str, Any], client: _CallClient) -> dict[str, Any] 
 
 
 def serve(in_stream: TextIO, out_stream: TextIO, client: CallClient) -> None:
-    """Serve MCP Content-Length framed JSON-RPC messages over stdio."""
+    """Serve newline-delimited JSON-RPC messages over stdio."""
     while True:
-        headers: dict[str, str] = {}
         line = in_stream.buffer.readline()
         if not line:
             return
-        while line not in (b"\r\n", b"\n"):
-            key, separator, value = line.decode("ascii").partition(":")
-            if separator:
-                headers[key.lower()] = value.strip()
-            line = in_stream.buffer.readline()
-            if not line:
-                return
+        if not line.strip():
+            continue
         try:
-            length = int(headers["content-length"])
-            message = json.loads(in_stream.buffer.read(length))
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
+            message = json.loads(line.decode("utf-8"))
+        except (ValueError, TypeError):
             response = _error(None, -32700, "parse_error")
         else:
             response = (
@@ -149,7 +157,7 @@ def serve(in_stream: TextIO, out_stream: TextIO, client: CallClient) -> None:
             )
         if response is not None:
             encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
-            out_stream.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+            out_stream.buffer.write(encoded + b"\n")
             out_stream.buffer.flush()
 
 
