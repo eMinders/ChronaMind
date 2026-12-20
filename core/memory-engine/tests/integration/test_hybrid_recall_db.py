@@ -434,6 +434,32 @@ async def test_a_vector_the_caller_supplies_is_the_one_that_ranks(database) -> N
         assert "dense" in result.arms
 
 
+async def test_dense_recall_keeps_the_old_model_visible_during_cutover(database) -> None:  # noqa: F811
+    """The new query vector and the old query vector can rank their own model rows in one authorized read."""
+    async with world(database) as (conn, engine, _):
+        await seed(conn, "v-old", "legacy residence vector", minutes=0)
+        await seed(conn, "v-new", "new unrelated vector", minutes=1)
+        await seed_vector(conn, "v-old", axis=0, dimensions=384, model="old-model")
+        await seed_vector(conn, "v-new", axis=1, dimensions=1024, model="new-model")
+        register_read_handlers(engine, engine.resolver.runtime)  # type: ignore[attr-defined]
+        new_vector = [0.0] * 1024
+        new_vector[1] = 1.0
+        old_vector = [0.0] * 384
+        old_vector[0] = 1.0
+        result = await query(
+            engine,
+            {
+                "text": "unrelated query",
+                "embedding": new_vector,
+                "embedding_model": "new-model",
+                "fallback_embedding": old_vector,
+                "fallback_embedding_model": "old-model",
+            },
+        )
+        assert "v-old" in fact_ids(result)
+        assert "dense" in result.arms
+
+
 async def test_the_ingest_path_stores_the_vector_under_the_configured_model(database) -> None:  # noqa: F811
     """One model for both sides, or the dense arm compares two different vector spaces.
 

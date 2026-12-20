@@ -467,6 +467,31 @@ async def test_without_an_embedding_the_cascade_behaves_exactly_as_before(databa
         assert outcome.stage in ("created", "unresolved", "trigram")
 
 
+async def test_entity_vector_candidates_use_the_configured_384_dimension_slot(database) -> None:  # noqa: F811
+    async with world(database) as (conn, schema, role):
+        await as_role(conn, role, schema)
+        entity_id = await entities.create_entity(
+            conn,
+            user_id="alice",
+            scope_path="/u/alice/",
+            label="Layla Hassan",
+            embedding=[1.0] + [0.0] * 383,
+            embedding_model="old/384",
+            schema_name=schema,
+        )
+        outcome = await entities.resolve_mention(
+            conn,
+            user_id="alice",
+            scope_path="/u/alice/",
+            label="ليلى حسن",
+            embedding=[1.0] + [0.0] * 383,
+            embedding_model="old/384",
+            adjudicator=ConfirmAll(),
+            schema_name=schema,
+        )
+        assert outcome.entity_id == entity_id and outcome.stage == "adjudicated"
+
+
 async def test_a_vector_proposal_is_never_a_merge_without_an_adjudicator(database) -> None:  # noqa: F811
     """The regression this closes: with no adjudicator configured, a single vector candidate used to *resolve*.
 

@@ -1009,6 +1009,13 @@ class ReadHandlers:
                 raise EntryError("validation_error", "embedding_invalid")
             embedding = tuple(raw_embedding)  # type: ignore[arg-type]
         model = request.get("embedding_model")
+        raw_fallback = request.get("fallback_embedding")
+        fallback_embedding: tuple[float, ...] | None = None
+        if raw_fallback is not None:
+            if not isinstance(raw_fallback, Sequence) or isinstance(raw_fallback, str | bytes):
+                raise EntryError("validation_error", "fallback_embedding_invalid")
+            fallback_embedding = tuple(raw_fallback)  # type: ignore[arg-type]
+        fallback_model = request.get("fallback_embedding_model")
         if embedding is None and self.embedder is not None:
             embedded = await self._query_vector(text)
             if embedded is not None:
@@ -1022,6 +1029,8 @@ class ReadHandlers:
                 text=text,
                 embedding=embedding,
                 embedding_model=model if isinstance(model, str) else None,
+                fallback_embedding=fallback_embedding,
+                fallback_embedding_model=fallback_model if isinstance(fallback_model, str) else None,
             )
         except RecallError as exc:
             raise EntryError("validation_error", exc.code) from None

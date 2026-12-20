@@ -38,12 +38,14 @@ from custom_memory_engine.semantic.entities import EntityAdjudicator
 from custom_memory_engine.semantic.ingestor import apply_extraction
 from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, complete_one, recover_stale
 from custom_memory_engine.worker.probe import WorkerMetrics
+from custom_memory_engine.worker.reembedding import JOB_KIND as EMBEDDING_BACKFILL_KIND
+from custom_memory_engine.worker.reembedding import backfill
 
 logger = structlog.get_logger(__name__)
 
 #: The job kinds this worker serves. ``index_rebuild`` is enqueued by ``rebuild_index``; a worker claiming
 #: only extraction would leave every maintenance job queued for ever.
-KINDS = ("semantic_extraction", JOB_KIND)
+KINDS = ("semantic_extraction", JOB_KIND, EMBEDDING_BACKFILL_KIND)
 
 type ConnectionSource = AsyncConnection | AsyncConnectionPool
 
@@ -237,6 +239,8 @@ async def run_once(
     try:
         if job.kind == JOB_KIND:
             outcome = await _rebuild(source, user_id, job, settings)
+        elif job.kind == EMBEDDING_BACKFILL_KIND:
+            outcome = await _reembed(source, user_id, job, settings)
         else:
             outcome = await _extract(source, user_id, job, settings)
         if metrics is not None:
@@ -478,6 +482,40 @@ async def _rebuild(source: ConnectionSource, user_id: str, job: Job, settings: W
 
     async with _borrow(source) as connection:
         result = await complete_one(connection, user_id, job, nothing, schema_name=settings.schema, role=settings.role)
+    return f"{result.status}:{job.id}"
+
+
+async def _reembed(source: ConnectionSource, user_id: str, job: Job, settings: WorkerSettings) -> str:
+    """Run the model outside the completion transaction, then write under the tenant role."""
+    if (
+        settings.embedder is None
+        or not isinstance(job.payload, dict)
+        or not isinstance(job.payload.get("target_model"), str)
+    ):
+        return await _fail(source, user_id, job, settings, ValueError("embedding_backfill_configuration_invalid"))
+    target_model = job.payload["target_model"]
+    assert isinstance(target_model, str)
+    try:
+        async with _borrow(source) as connection:
+            count = await backfill(
+                connection,
+                user_id=user_id,
+                target_model=target_model,
+                embedder=settings.embedder,
+                schema_name=settings.schema,
+                role=settings.role,
+            )
+    except Exception as error:  # noqa: BLE001 - queue failure handling owns retry policy
+        if _is_db_connection_error(error):
+            raise
+        return await _fail(source, user_id, job, settings, error)
+
+    async def nothing(conn: AsyncConnection, claimed: Job, tick: ClockTick) -> None:
+        del conn, claimed, tick
+
+    async with _borrow(source) as connection:
+        result = await complete_one(connection, user_id, job, nothing, schema_name=settings.schema, role=settings.role)
+    logger.info("embedding_backfill_completed", user_id=user_id, rows=count)
     return f"{result.status}:{job.id}"
 
 

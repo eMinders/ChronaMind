@@ -1,0 +1,98 @@
+"""Asynchronous embedding backfill used during a model or dimension cutover (V2-D142)."""
+
+from __future__ import annotations
+
+from typing import cast
+
+from psycopg import AsyncConnection, sql
+from psycopg.rows import tuple_row
+from pydantic import JsonValue
+
+from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
+from custom_memory_engine.engine.ingest import attach_embedding
+from custom_memory_engine.security.scoping import tenant_scope
+from custom_memory_engine.semantic.contracts import Embedder
+
+JOB_KIND = "embedding_backfill"
+
+
+def job_for(*, user_id: str, target_model: str, job_id: str, idempotency_key: str):
+    """Build an idempotent queue entry for one tenant's target model."""
+    from custom_memory_engine.queue.contracts import NewJob
+
+    if not target_model.strip():
+        raise ValueError("embedding_backfill_model_required")
+    return NewJob(
+        id=job_id,
+        user_id=user_id,
+        kind=JOB_KIND,
+        idempotency_key=idempotency_key,
+        payload=cast(JsonValue, {"target_model": target_model}),
+    )
+
+
+async def load_backfill_rows(
+    connection: AsyncConnection,
+    *,
+    user_id: str,
+    target_model: str,
+    schema_name: str,
+    role: str,
+) -> tuple[tuple[str, str], ...]:
+    """Read authorized content that has no vector for ``target_model``."""
+    async with tenant_scope(connection, user_id, role=role):
+        async with connection.cursor(row_factory=tuple_row) as cursor:
+            await cursor.execute(
+                sql.SQL(
+                    "SELECT v.id, v.content FROM {v} AS v "
+                    "WHERE v.user_id = %s AND NOT EXISTS ("
+                    "SELECT 1 FROM {e} AS e WHERE e.version_id = v.id AND e.user_id = v.user_id "
+                    "AND e.embedding_model = %s) ORDER BY v.id"
+                ).format(
+                    v=sql.Identifier(schema_name, "memory_version"),
+                    e=sql.Identifier(schema_name, "memory_embedding"),
+                ),
+                (user_id, target_model),
+            )
+            return tuple((str(row[0]), str(row[1])) for row in await cursor.fetchall())
+
+
+async def backfill(
+    connection: AsyncConnection,
+    *,
+    user_id: str,
+    target_model: str,
+    embedder: Embedder,
+    schema_name: str,
+    role: str,
+    batch_size: int = 64,
+) -> int:
+    """Embed and persist all missing target vectors, with model calls outside the write transaction."""
+    if target_model.strip() != embedder.model:
+        raise ValueError("embedding_backfill_model_mismatch")
+    epoch = await current_deletion_epoch(connection, user_id, schema_name=schema_name)
+    rows = await load_backfill_rows(
+        connection, user_id=user_id, target_model=target_model, schema_name=schema_name, role=role
+    )
+    total = 0
+    for start in range(0, len(rows), batch_size):
+        batch = rows[start : start + batch_size]
+        vectors = await embedder.embed([content for _, content in batch])
+        if len(vectors) != len(batch):
+            raise ValueError("embedding_backfill_cardinality_mismatch")
+        async with tenant_scope(connection, user_id, role=role):
+            await require_current_deletion_epoch(connection, user_id, epoch, schema_name=schema_name)
+            for (version_id, _), vector in zip(batch, vectors, strict=True):
+                await attach_embedding(
+                    connection,
+                    version_id=version_id,
+                    user_id=user_id,
+                    embedding=vector,
+                    embedding_model=target_model,
+                    schema_name=schema_name,
+                )
+                total += 1
+    return total
+
+
+__all__ = ["JOB_KIND", "backfill", "job_for", "load_backfill_rows"]

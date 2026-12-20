@@ -37,7 +37,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, LiteralString, Protocol, cast, runtime_checkable
 from unicodedata import normalize as unicode_normalize
 from uuid import uuid4
 
@@ -67,6 +67,13 @@ CANDIDATE_LIMIT = 5
 
 #: Width of ``entity.embedding_1024`` (migration 26). Non-1024-dim embedders skip the entity vector stage cleanly.
 ENTITY_EMBEDDING_DIMENSIONS = 1024
+ENTITY_EMBEDDING_SLOTS = {
+    384: ("embedding_384", "vector"),
+    768: ("embedding_768", "halfvec"),
+    1024: ("embedding_1024", "halfvec"),
+    1536: ("embedding_1536", "halfvec"),
+    3072: ("embedding_3072", "halfvec"),
+}
 #: Sentinel returned by an ``EntityAdjudicator`` to confirm that none of the candidates match and a new entity
 #: should be created (distinct from ``None``, which indicates abstention or ambiguity).
 NEW_ENTITY = "__new_entity__"
@@ -270,13 +277,17 @@ async def _vector_candidates(
     """
     from custom_memory_engine.engine.hybrid import vector_literal
 
-    if not embedding or len(embedding) != ENTITY_EMBEDDING_DIMENSIONS:
+    if not embedding:
+        return ()
+    try:
+        column, slot_type = ENTITY_EMBEDDING_SLOTS[len(embedding)]
+    except KeyError:
         return ()
     if embedding_model is not None and (not isinstance(embedding_model, str) or not embedding_model.strip()):
         raise ResolutionError("embedding_model_required")
     statement = (
-        "SELECT id, canonical_name, 1 - (embedding_1024 <=> %(q)s::halfvec(1024)) AS score FROM {e} "
-        "WHERE user_id = %(user)s AND scope_path = %(scope)s AND embedding_1024 IS NOT NULL"
+        "SELECT id, canonical_name, 1 - ({column} <=> %(q)s::{slot_type}({dimensions})) AS score FROM {e} "
+        "WHERE user_id = %(user)s AND scope_path = %(scope)s AND {column} IS NOT NULL"
     )
     parameters: dict[str, object] = {
         "user": user_id,
@@ -287,9 +298,17 @@ async def _vector_candidates(
     if embedding_model is not None:
         statement += " AND embedding_model = %(model)s"
         parameters["model"] = embedding_model
-    statement += " ORDER BY embedding_1024 <=> %(q)s::halfvec(1024), id LIMIT %(limit)s"
+    statement += " ORDER BY {column} <=> %(q)s::{slot_type}({dimensions}), id LIMIT %(limit)s"
     async with connection.cursor(row_factory=tuple_row) as cursor:
-        await cursor.execute(sql.SQL(statement).format(e=entities), parameters)
+        await cursor.execute(
+            sql.SQL(statement).format(
+                e=entities,
+                column=sql.Identifier(column),
+                slot_type=sql.SQL(cast(LiteralString, slot_type)),
+                dimensions=sql.Literal(len(embedding)),
+            ),
+            parameters,
+        )
         rows = await cursor.fetchall()
     del schema_name  # the identifier already carries the schema; kept for signature symmetry with the other stages
     return tuple(
@@ -366,16 +385,26 @@ async def create_entity(
         # model without its vector is a claim about nothing.
         raise ResolutionError("embedding_and_model_must_be_paired")
     async with connection.transaction():
-        if embedding is not None and len(embedding) == ENTITY_EMBEDDING_DIMENSIONS:
+        if embedding is not None:
             from custom_memory_engine.engine.hybrid import vector_literal
+
+            try:
+                column, slot_type = ENTITY_EMBEDDING_SLOTS[len(embedding)]
+            except KeyError:
+                raise ResolutionError("entity_embedding_dimension_unsupported") from None
 
             async with connection.cursor() as cursor:
                 await cursor.execute(
                     sql.SQL(
                         "INSERT INTO {e} (id, user_id, scope_path, canonical_name, entity_type, aliases, "
-                        "origin, embedding_1024, embedding_model) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s::halfvec(1024), %s)"
-                    ).format(e=sql.Identifier(schema_name, "entity")),
+                        "origin, {column}, embedding_model) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s::{slot_type}({dimensions}), %s)"
+                    ).format(
+                        e=sql.Identifier(schema_name, "entity"),
+                        column=sql.Identifier(column),
+                        slot_type=sql.SQL(cast(LiteralString, slot_type)),
+                        dimensions=sql.Literal(len(embedding)),
+                    ),
                     (
                         identifier,
                         user_id,
