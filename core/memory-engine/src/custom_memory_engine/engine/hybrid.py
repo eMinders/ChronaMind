@@ -412,8 +412,10 @@ async def hybrid_recall(
         dense_queries = [(query.embedding, query.embedding_model)]
         if query.fallback_embedding is not None and query.fallback_embedding_model is not None:
             dense_queries.append((query.fallback_embedding, query.fallback_embedding_model))
-        dense_ids: list[str] = []
+        per_model_ids: list[list[str]] = []
         for dense_embedding, dense_model in dense_queries:
+            model_ids: list[str] = []
+            per_model_ids.append(model_ids)
             column, slot_type = slot_for_dimension(len(dense_embedding))
             async with connection.cursor(row_factory=tuple_row) as cursor:
                 await cursor.execute(
@@ -482,20 +484,28 @@ async def hybrid_recall(
     if "trigram" in query.arms and trigram_tokens:
         extension_schema = await trgm_schema(connection)
         if extension_schema is not None:
+            # Exact tokens match as substrings anywhere in the content (however long); misspellings match by the
+            # best-matching span of the content, which whole-content similarity would dilute in a long memory.
+            substring_patterns = [
+                "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                for token in trigram_tokens
+            ]
             async with connection.cursor(row_factory=tuple_row) as cursor:
                 await cursor.execute(
                     sql.SQL(
                         "SELECT m.id FROM {table} AS m WHERE {where} "
-                        "AND {similarity}(m.content, %(trigram_query)s) >= %(trigram_floor)s "
-                        "ORDER BY {similarity}(m.content, %(trigram_query)s) DESC, m.id LIMIT %(depth)s"
+                        "AND (m.content ILIKE ANY(%(substring_patterns)s) "
+                        "OR {word_similarity}(%(trigram_query)s, m.content) >= %(trigram_floor)s) "
+                        "ORDER BY {word_similarity}(%(trigram_query)s, m.content) DESC, m.id LIMIT %(depth)s"
                     ).format(
                         table=table,
                         where=where,
-                        similarity=sql.Identifier(extension_schema, "similarity"),
+                        word_similarity=sql.Identifier(extension_schema, "word_similarity"),
                     ),
                     {
                         **compiled.parameters,
                         **read_parameters,
+                        "substring_patterns": substring_patterns,
                         "trigram_query": " ".join(trigram_tokens),
                         "trigram_floor": 0.15,
                         "depth": depth,
@@ -515,6 +525,26 @@ async def hybrid_recall(
 __all__ = [
     "ARM_DEPTH_FACTOR",
     "EMBEDDING_SLOTS",
+    "MIN_ARM_DEPTH",
+    "RANKING_ARMS",
+    "RRF_CONSTANT",
+    "SLOT_TYPES",
+    "ArmName",
+    "ArmRanking",
+    "arm_depth",
+    "Recall",
+    "RecallError",
+    "RecallQuery",
+    "JUDGE_CANDIDATES",
+    "JUDGE_RELEVANCE_FLOOR",
+    "RelevanceJudge",
+    "fuse",
+    "hybrid_recall",
+    "slot_for_dimension",
+    "trigram_token",
+    "vector_literal",
+]
+ING_SLOTS",
     "MIN_ARM_DEPTH",
     "RANKING_ARMS",
     "RRF_CONSTANT",
