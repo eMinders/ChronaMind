@@ -89,7 +89,20 @@ function Explorer({ userKey }: { userKey: string }) {
     try {
       const manifest = await exportMemory();
       const served = await serveExport(manifest.snapshot_id);
-      setNotice(`Export ready: ${served.artifact_ids.length} memory items.`);
+      const blob = new Blob([JSON.stringify(served, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `chronamind-export-${served.snapshot_id}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice(
+        `Export downloaded: ${served.artifact_ids.length} memory item identifiers. The file holds identifiers only, not memory content.`,
+      );
     } catch (failure) {
       setNotice(messageFor(failure));
     } finally {
