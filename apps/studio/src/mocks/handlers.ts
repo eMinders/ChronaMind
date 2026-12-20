@@ -469,6 +469,8 @@ export const handlers = [
     // an erasure removes the past too: Time Travel to before it finds nothing
     user.acc.steps = [{ at: 0, step: "empty" }];
     user.acc.sessions = {};
+    user.acc.constraints = [];
+    user.acc.exports = {};
     save(user.state);
     return json(fixtures.forget);
   }),
@@ -497,17 +499,24 @@ export const handlers = [
     const existing = user.acc.constraints.find(
       (constraint) => constraint.constraint_id === constraintId,
     );
+    const dissentedAt = new Date().toISOString();
     if (!existing) {
       user.acc.constraints.push({
         constraint_id: constraintId,
         scope_path: "/u/mock/",
         predicate_key: `mock:${id}`,
         method_family: "abstraction",
-        dissented_at: new Date().toISOString(),
+        dissented_at: dissentedAt,
         lifted_at: null,
         lift_evidence_version_id: null,
         reason: body.note?.trim() || "Demo dissent",
       });
+      save(user.state);
+    } else if (existing.lifted_at !== null) {
+      existing.dissented_at = dissentedAt;
+      existing.lifted_at = null;
+      existing.lift_evidence_version_id = null;
+      existing.reason = body.note?.trim() || existing.reason;
       save(user.state);
     }
     return json({

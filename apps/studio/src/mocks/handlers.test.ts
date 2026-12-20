@@ -251,6 +251,24 @@ describe("mock mode state machine", () => {
       (await get<ConstraintsView>(user, constraintsPath)).constraints,
     ).toEqual([]);
 
+    const redissent = await call(`/api/v1/memory/${item.id}/dissent`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ note: "Please keep this dissent active." }),
+    });
+    expect(redissent.status).toBe(200);
+    const redissentedConstraints = await get<ConstraintsView>(
+      user,
+      constraintsPath,
+    );
+    expect(redissentedConstraints.constraints).toHaveLength(1);
+    expect(redissentedConstraints.constraints[0]).toMatchObject({
+      constraint_id: constraint.constraint_id,
+      reason: "Please keep this dissent active.",
+      lifted_at: null,
+      lift_evidence_version_id: null,
+    });
+
     const manifestResponse = await call("/api/v1/memory/export", {
       method: "POST",
       headers,
@@ -267,6 +285,17 @@ describe("mock mode state machine", () => {
     expect(served.snapshot_id).toBe(manifest.snapshot_id);
     expect(served.artifact_ids).toContain(item.id);
     expect(served.artifact_count).toBe(served.artifact_ids.length);
+
+    const forget = await call("/api/v1/memory/forget", {
+      method: "POST",
+      headers,
+    });
+    expect(forget.status).toBe(200);
+    const afterForget = await call(
+      `/api/v1/memory/export/${manifest.snapshot_id}`,
+      { headers },
+    );
+    expect(afterForget.status).toBe(404);
   });
 
   it("answers the demo question from what it believes, and the turn lands in the record", async () => {
