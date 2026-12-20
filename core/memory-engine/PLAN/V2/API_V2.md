@@ -81,6 +81,20 @@ items rendered, tokens evaluated, and tokens rendered (stage cost aggregation is
 Every artifact in an answer channel carries its own provenance bundle; `provenance_bundle` is the flattened,
 channel-ordered `(artifact_id, bundle)` view of those same items. Audit rows never enter it.
 
+For `query` and `refine`, `coverage.evidence` measures the **returned page**, after budgets. Each record gives
+`scope_path`, `entity_id` (null for the exact scope total), `sources`, `floor` and `abstain`. Records sort by path,
+then scope total before readable typed subjects. A scoped empty answer reports zero for the requested scope;
+unscoped empty answers and audit results enumerate nothing. No unseen entities or child scopes are enumerated.
+Each observed/asserted fact contributes its distinct visible `(source_type, source_id)` pairs once per group.
+Opaque references, conflicts, procedures and inferences add no support. Entity visibility is checked separately
+under the effective selectors and RLS. This measures source diversity, not statistical independence or the
+held-out verification coverage of a bound.
+
+Below two sources (the minimum for corroboration), `coverage.abstained_ids` lists the sorted returned IDs whose
+scope or readable subject falls short. Query and refinement withhold `recommendation` and `decision_support`
+from those artifacts' `allowed_uses`; form adaptation remains subject to the ordinary facet rules. The gate
+never grants a use, changes channel membership, or suppresses direct recall. Narrowing can reopen a gap.
+
 ## 3. Operations and tiers (the tier matrix, `MA-015`)
 
 `✓` = permitted, `—` = not permitted (calling it is `forbidden`). **35 operations, eleven capability classes**:

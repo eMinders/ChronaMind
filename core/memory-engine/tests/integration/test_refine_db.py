@@ -127,6 +127,33 @@ async def test_refine_narrows_to_the_named_artifact_channel_text_or_scope(databa
         assert nothing.facts == () and nothing.result_id is not None, "an empty drill-down is an answer, not an error"
 
 
+async def test_refining_a_scoped_empty_query_preserves_its_coverage_gap(database) -> None:  # noqa: F811
+    async with world(database) as (_conn, engine, _schema):
+        runtime = engine.resolver.runtime  # type: ignore[attr-defined]
+        register_read_handlers(engine, runtime)
+
+        empty = await answer(engine, reader("alice", REPO_A), {"scope": REPO_A})
+        assert empty.facts == ()
+        expected = ((REPO_A, None, 0, 2, True),)
+        assert (
+            tuple(
+                (item.scope_path, item.entity_id, item.sources, item.floor, item.abstain)
+                for item in empty.coverage.evidence
+            )
+            == expected
+        )
+
+        drilled = await refined(engine, reader("alice", REPO_A), empty, "mention unreturned")
+        assert drilled.facts == () and drilled.result_id is not None
+        assert (
+            tuple(
+                (item.scope_path, item.entity_id, item.sources, item.floor, item.abstain)
+                for item in drilled.coverage.evidence
+            )
+            == expected
+        )
+
+
 async def test_an_unrecognised_instruction_is_a_static_error_never_the_unmodified_result(database) -> None:  # noqa: F811
     async with world(database) as (_conn, engine, _schema):
         runtime = engine.resolver.runtime  # type: ignore[attr-defined]
