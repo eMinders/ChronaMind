@@ -70,6 +70,8 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     (40, "040_export_selector_limit.sql"),
     (41, "041_operations_telemetry.sql"),
     (42, "042_paper_source_type.sql"),
+    (43, "043_embedding_cutover.sql"),
+    (44, "044_embedding_backfill_telemetry.sql"),
 )
 VERSION = MIGRATIONS[-1][0]
 OWNER_MARKER = "chronamind:RL-041:v1"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from math import isfinite
 from re import findall
 from typing import Literal, LiteralString, Protocol, cast, runtime_checkable
@@ -55,6 +56,9 @@ MAX_STATISTIC_TERMS = 6
 
 # Minimum cosine similarity for dense recall; tuned on evaluation/retrieval to avoid no-match false positives.
 DENSE_SIMILARITY_FLOOR = 0.55
+# Keep near-spelling matches while excluding weak sentence-level overlap from the trigram arm.
+TRIGRAM_SIMILARITY_FLOOR = 0.19
+TRIGRAM_STRICT_WORD_SIMILARITY_FLOOR = 0.40
 
 
 class RecallError(InvalidParameterValue):
@@ -72,6 +76,8 @@ class RecallQuery:
     text: str
     embedding: tuple[float, ...] | None = None
     embedding_model: str | None = None
+    fallback_embedding: tuple[float, ...] | None = None
+    fallback_embedding_model: str | None = None
     similarity_floor: float | None = None
 
     def __post_init__(self) -> None:
@@ -80,6 +86,8 @@ class RecallQuery:
         if self.embedding is None:
             if self.embedding_model is not None:
                 raise RecallError("embedding_model_without_embedding")
+            if self.fallback_embedding is not None or self.fallback_embedding_model is not None:
+                raise RecallError("fallback_embedding_requires_primary_embedding")
             return
         if not self.embedding:
             raise RecallError("nonempty_query_embedding_required")
@@ -90,6 +98,19 @@ class RecallQuery:
         if not isinstance(self.embedding_model, str) or not self.embedding_model.strip():
             raise RecallError("nonblank_embedding_model_required")
         slot_for_dimension(len(self.embedding))  # refuses a dimension no slot can index
+        if self.fallback_embedding is not None:
+            if not self.fallback_embedding_model or not self.fallback_embedding_model.strip():
+                raise RecallError("nonblank_fallback_embedding_model_required")
+            if self.fallback_embedding_model == self.embedding_model:
+                raise RecallError("fallback_embedding_model_must_differ")
+            if not self.fallback_embedding or not all(
+                isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(float(value))
+                for value in self.fallback_embedding
+            ):
+                raise RecallError("fallback_query_embedding_invalid")
+            slot_for_dimension(len(self.fallback_embedding))
+        elif self.fallback_embedding_model is not None:
+            raise RecallError("fallback_embedding_model_without_embedding")
 
     @property
     def arms(self) -> tuple[ArmName, ...]:
@@ -393,35 +414,46 @@ async def hybrid_recall(
 
     if "dense" in query.arms:
         assert query.embedding is not None and query.embedding_model is not None
-        column, slot_type = slot_for_dimension(len(query.embedding))
         await _relax_ann_filter(connection)
-        async with connection.cursor(row_factory=tuple_row) as cursor:
-            await cursor.execute(
-                sql.SQL(
-                    "SELECT m.id FROM {table} AS m JOIN {embeddings} AS e "
-                    "ON e.version_id = m.id AND e.user_id = m.user_id "
-                    "WHERE {where} AND e.embedding_model = %(embedding_model)s AND e.{slot} IS NOT NULL "
-                    "AND 1 - (e.{slot} <=> %(embedding)s::{slot_type}({dimensions})) >= %(floor)s "
-                    "ORDER BY e.{slot} <=> %(embedding)s::{slot_type}({dimensions}), m.id "
-                    "LIMIT %(depth)s"
-                ).format(
-                    table=table,
-                    embeddings=sql.Identifier(schema_name, "memory_embedding"),
-                    where=where,
-                    slot=sql.Identifier(column),
-                    slot_type=sql.SQL(cast(LiteralString, slot_type)),
-                    dimensions=sql.Literal(len(query.embedding)),
-                ),
-                {
-                    **compiled.parameters,
-                    **read_parameters,
-                    "embedding_model": query.embedding_model,
-                    "embedding": vector_literal(query.embedding),
-                    "floor": query.similarity_floor if query.similarity_floor is not None else DENSE_SIMILARITY_FLOOR,
-                    "depth": depth,
-                },
-            )
-            arms.append(ArmRanking("dense", tuple(str(row[0]) for row in await cursor.fetchall())))
+        dense_queries = [(query.embedding, query.embedding_model)]
+        if query.fallback_embedding is not None and query.fallback_embedding_model is not None:
+            dense_queries.append((query.fallback_embedding, query.fallback_embedding_model))
+        dense_rankings: list[tuple[str, ...]] = []
+        for dense_embedding, dense_model in dense_queries:
+            column, slot_type = slot_for_dimension(len(dense_embedding))
+            async with connection.cursor(row_factory=tuple_row) as cursor:
+                await cursor.execute(
+                    sql.SQL(
+                        "SELECT m.id FROM {table} AS m JOIN {embeddings} AS e "
+                        "ON e.version_id = m.id AND e.user_id = m.user_id "
+                        "WHERE {where} AND e.embedding_model = %(embedding_model)s AND e.{slot} IS NOT NULL "
+                        "AND 1 - (e.{slot} <=> %(embedding)s::{slot_type}({dimensions})) >= %(floor)s "
+                        "ORDER BY e.{slot} <=> %(embedding)s::{slot_type}({dimensions}), m.id "
+                        "LIMIT %(depth)s"
+                    ).format(
+                        table=table,
+                        embeddings=sql.Identifier(schema_name, "memory_embedding"),
+                        where=where,
+                        slot=sql.Identifier(column),
+                        slot_type=sql.SQL(cast(LiteralString, slot_type)),
+                        dimensions=sql.Literal(len(dense_embedding)),
+                    ),
+                    {
+                        **compiled.parameters,
+                        **read_parameters,
+                        "embedding_model": dense_model,
+                        "embedding": vector_literal(dense_embedding),
+                        "floor": query.similarity_floor
+                        if query.similarity_floor is not None
+                        else DENSE_SIMILARITY_FLOOR,
+                        "depth": depth,
+                    },
+                )
+                dense_rankings.append(tuple(str(row[0]) for row in await cursor.fetchall()))
+        dense_ids = [
+            version_id for ranks in zip_longest(*dense_rankings, fillvalue=None) for version_id in ranks if version_id
+        ]
+        arms.append(ArmRanking("dense", tuple(dict.fromkeys(dense_ids))))
 
     informative_lexical: tuple[str, ...] | None = None
     if "lexical" in query.arms:
@@ -457,21 +489,54 @@ async def hybrid_recall(
         else statistic_terms(query.text, limit=MAX_TRIGRAM_TOKENS)
     )
     if "trigram" in query.arms and trigram_tokens:
-        async with connection.cursor(row_factory=tuple_row) as cursor:
-            await cursor.execute(
-                sql.SQL(
-                    "SELECT m.id FROM {table} AS m WHERE {where} "
-                    "AND m.content ILIKE ANY(%(patterns)s) "
-                    "ORDER BY pg_catalog.length(m.content), m.id LIMIT %(depth)s"
-                ).format(table=table, where=where),
-                {
-                    **compiled.parameters,
-                    **read_parameters,
-                    "patterns": [f"%{tok}%" for tok in trigram_tokens],
-                    "depth": depth,
-                },
+        extension_schema = await trgm_schema(connection)
+        if extension_schema is not None:
+            similarity_expressions = sql.SQL(", ").join(
+                sql.SQL("{similarity}(m.content, %(trigram_{index})s)").format(
+                    similarity=sql.Identifier(extension_schema, "similarity"), index=sql.Literal(index)
+                )
+                for index in range(len(trigram_tokens))
             )
-            arms.append(ArmRanking("trigram", tuple(str(row[0]) for row in await cursor.fetchall())))
+            similarity_values = sql.SQL("GREATEST({})").format(similarity_expressions)
+            word_similarity_expressions = sql.SQL(", ").join(
+                sql.SQL("{strict_word_similarity}(%(trigram_{index})s, m.content)").format(
+                    strict_word_similarity=sql.Identifier(extension_schema, "strict_word_similarity"),
+                    index=sql.Literal(index),
+                )
+                for index in range(len(trigram_tokens))
+            )
+            best_word_similarity = sql.SQL("GREATEST({})").format(word_similarity_expressions)
+            candidate_predicate = sql.SQL(" OR ").join(
+                sql.SQL(
+                    "m.content ILIKE ('%%' || %(trigram_{index})s || '%%') "
+                    "OR %(trigram_{index})s OPERATOR({operator_schema}.<<%%) m.content"
+                ).format(index=sql.Literal(index), operator_schema=sql.Identifier(extension_schema))
+                for index in range(len(trigram_tokens))
+            )
+            async with connection.cursor(row_factory=tuple_row) as cursor:
+                await cursor.execute(
+                    "SELECT pg_catalog.set_config('pg_trgm.strict_word_similarity_threshold', %s, true)",
+                    (str(TRIGRAM_STRICT_WORD_SIMILARITY_FLOOR),),
+                )
+                await cursor.execute(
+                    sql.SQL(
+                        "SELECT m.id FROM {table} AS m WHERE {where} AND ({candidate_predicate}) "
+                        "ORDER BY {best_word_similarity} DESC, {similarity_values} DESC, m.id LIMIT %(depth)s"
+                    ).format(
+                        table=table,
+                        where=where,
+                        candidate_predicate=candidate_predicate,
+                        best_word_similarity=best_word_similarity,
+                        similarity_values=similarity_values,
+                    ),
+                    {
+                        **compiled.parameters,
+                        **read_parameters,
+                        **{f"trigram_{index}": token for index, token in enumerate(trigram_tokens)},
+                        "depth": depth,
+                    },
+                )
+                arms.append(ArmRanking("trigram", tuple(str(row[0]) for row in await cursor.fetchall())))
 
     fused = fuse(arms, limit=limit)
     return Recall(
@@ -488,6 +553,8 @@ __all__ = [
     "MIN_ARM_DEPTH",
     "RANKING_ARMS",
     "RRF_CONSTANT",
+    "TRIGRAM_SIMILARITY_FLOOR",
+    "TRIGRAM_STRICT_WORD_SIMILARITY_FLOOR",
     "SLOT_TYPES",
     "ArmName",
     "ArmRanking",

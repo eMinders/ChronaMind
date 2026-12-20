@@ -13,6 +13,8 @@ from custom_memory_engine.worker.loop import (
     settings_from_environment,
 )
 from custom_memory_engine.worker.probe import WORKER_METRIC_LABELS, WorkerMetrics, create_worker_app
+from custom_memory_engine.worker.reembedding import JOB_KIND as EMBEDDING_BACKFILL_KIND
+from custom_memory_engine.worker.reembedding import job_for
 
 __all__ = [
     "KINDS",
@@ -20,6 +22,8 @@ __all__ = [
     "WorkerMetrics",
     "WorkerSettings",
     "create_worker_app",
+    "EMBEDDING_BACKFILL_KIND",
+    "job_for",
     "open_worker_pool",
     "run_once",
     "serve",

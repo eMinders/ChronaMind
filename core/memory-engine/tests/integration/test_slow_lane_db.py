@@ -29,7 +29,13 @@ from custom_memory_engine.queue.contracts import QueueError
 from custom_memory_engine.queue.worker import MAX_ATTEMPTS, enqueue
 from custom_memory_engine.semantic.contracts import ExtractedClaim, ExtractionResult
 from custom_memory_engine.semantic.ingestor import apply_extraction
-from custom_memory_engine.semantic.slow_lane import claim_one, complete_one, enqueue_slow_lane, recover_stale
+from custom_memory_engine.semantic.slow_lane import (
+    claim_one,
+    complete_one,
+    enqueue_slow_lane,
+    recover_stale,
+    renew_lease,
+)
 from tests.integration.test_migration_m1 import connect, database, rows  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.integration
@@ -194,6 +200,26 @@ async def test_a_crashed_workers_lease_is_recovered(database) -> None:  # noqa: 
         assert await recover_stale(conn, "alice", schema_name=schema) == 1
         reclaimed = await claim_one(conn, "alice", schema_name=schema)
         assert reclaimed is not None and reclaimed.attempts == 2  # the retry is counted, so a poison job still dies
+
+
+async def test_a_live_attempt_can_renew_its_lease_but_a_reclaimed_attempt_cannot(database) -> None:  # noqa: F811
+    async with world(database) as (conn, schema):
+        await enqueue_one(conn, schema)
+        first = await claim_one(conn, "alice", schema_name=schema)
+        assert first is not None
+        assert await renew_lease(conn, "alice", first, schema_name=schema) is True
+        assert await renew_lease(conn, "bob", first, schema_name=schema) is False
+
+        await conn.execute(
+            pg_sql.SQL("UPDATE {} SET next_run_at=pg_catalog.now() - interval '1 hour'").format(
+                pg_sql.Identifier(schema, "job")
+            )
+        )
+        assert await recover_stale(conn, "alice", schema_name=schema) == 1
+        second = await claim_one(conn, "alice", schema_name=schema)
+        assert second is not None and second.attempts == first.attempts + 1
+        assert await renew_lease(conn, "alice", first, schema_name=schema) is False
+        assert await renew_lease(conn, "alice", second, schema_name=schema) is True
 
 
 async def test_the_claim_is_tenant_scoped(database) -> None:  # noqa: F811

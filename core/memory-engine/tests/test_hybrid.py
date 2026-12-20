@@ -79,6 +79,35 @@ def test_a_query_with_a_vector_adds_the_dense_arm() -> None:
     assert query.arms == ("dense", "lexical", "trigram")
 
 
+def test_a_query_can_carry_a_second_model_vector_during_cutover() -> None:
+    query = RecallQuery(
+        text="where do I live",
+        embedding=(0.1,) * 1024,
+        embedding_model="new-model",
+        fallback_embedding=(0.2,) * 384,
+        fallback_embedding_model="old-model",
+    )
+    assert query.fallback_embedding_model == "old-model"
+
+
+def test_a_cutover_fallback_requires_a_distinct_model_and_supported_width() -> None:
+    with pytest.raises(RecallError) as same_model:
+        RecallQuery(
+            text="x",
+            embedding=(0.1,) * 384,
+            embedding_model="model",
+            fallback_embedding=(0.2,) * 384,
+            fallback_embedding_model="model",
+        )
+    assert same_model.value.code == "fallback_embedding_model_must_differ"
+    with pytest.raises(RecallError) as missing_model:
+        RecallQuery(text="x", embedding=(0.1,) * 384, embedding_model="model", fallback_embedding=(0.2,) * 384)
+    assert missing_model.value.code == "nonblank_fallback_embedding_model_required"
+    with pytest.raises(RecallError) as fallback_only:
+        RecallQuery(text="x", fallback_embedding=(0.2,) * 384, fallback_embedding_model="old-model")
+    assert fallback_only.value.code == "fallback_embedding_requires_primary_embedding"
+
+
 def test_a_query_modelled_search_requires_the_model_name_the_dense_arm_filters_on() -> None:
     with pytest.raises(RecallError) as refused:
         RecallQuery(text="x", embedding=(0.1,))

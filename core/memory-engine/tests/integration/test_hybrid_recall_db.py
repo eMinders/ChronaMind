@@ -8,9 +8,10 @@ the *order* of rows the caller may already read, never the set.
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from psycopg import AsyncConnection
 
 from custom_memory_engine.api.entry import Engine, EntryError
 from custom_memory_engine.api.ingest_handlers import register_ingest_handlers
@@ -18,6 +19,7 @@ from custom_memory_engine.api.read_handlers import Artifact, QueryResult, regist
 from custom_memory_engine.api.runtime import Receipt
 from custom_memory_engine.engine.predicates import TemporalQuery, compile_predicate
 from custom_memory_engine.grounding.sources import canonical_hash
+from custom_memory_engine.worker.reembedding import load_backfill_page
 from tests.integration.test_api_wiring_structure import caller, database  # noqa: F401
 from tests.integration.test_api_wiring_structure import world as structure_world
 
@@ -105,7 +107,7 @@ def fact_ids(result: QueryResult) -> list[str]:
 async def test_query_and_get_project_the_typed_predicate(database) -> None:  # noqa: F811
     async with world(database) as (conn, engine, _):
         await seed(
-            conn,
+            cast(AsyncConnection, conn),
             "v-predicate",
             "I prefer tea",
             minutes=0,
@@ -198,7 +200,8 @@ async def test_a_mixed_script_conversation_is_searchable_from_either_language(da
     """One memory written in a code-switched turn is found by a query in either of its languages."""
     async with world(database) as (conn, engine, _):
         await seed(conn, "v-mixed", "My manager أحمد approved the ChronaMind roadmap")
-        assert fact_ids(await query(engine, {"text": "ahmed approved"})) == ["v-mixed"]
+        result = await query(engine, {"text": "ahmed approved"})
+        assert fact_ids(result) == ["v-mixed"]
         assert fact_ids(await query(engine, {"text": "أحمد"})) == ["v-mixed"]
         assert fact_ids(await query(engine, {"text": "roadmap"})) == ["v-mixed"]
 
@@ -432,6 +435,68 @@ async def test_a_vector_the_caller_supplies_is_the_one_that_ranks(database) -> N
         )
         assert fact_ids(result) == ["v-coffee"]
         assert "dense" in result.arms
+
+
+async def test_dense_recall_keeps_the_old_model_visible_during_cutover(database) -> None:  # noqa: F811
+    """The new query vector and the old query vector can rank their own model rows in one authorized read."""
+    async with world(database) as (conn, engine, _):
+        await seed(conn, "v-old", "legacy residence vector", minutes=0)
+        await seed(conn, "v-new", "new unrelated vector", minutes=1)
+        await seed_vector(conn, "v-old", axis=0, dimensions=384, model="old-model")
+        await seed_vector(conn, "v-new", axis=1, dimensions=1024, model="new-model")
+        register_read_handlers(engine, engine.resolver.runtime)  # type: ignore[attr-defined]
+        new_vector = [0.0] * 1024
+        new_vector[1] = 1.0
+        old_vector = [0.0] * 384
+        old_vector[0] = 1.0
+        result = await query(
+            engine,
+            {
+                "text": "unrelated query",
+                "embedding": new_vector,
+                "embedding_model": "new-model",
+                "fallback_embedding": old_vector,
+                "fallback_embedding_model": "old-model",
+            },
+        )
+        assert "v-old" in fact_ids(result)
+        assert "dense" in result.arms
+
+
+async def test_trigram_arm_tolerates_a_spelling_error_without_widening_scope(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _):
+        await seed(conn, "v-bees", "I practice beekeeping " + ("in my garden every weekend. " * 150))
+        await seed(conn, "v-other", "I practice gardening", user="bob")
+        result = await query(engine, {"text": "beekeepng"}, user="alice")
+        assert fact_ids(result) == ["v-bees"]
+        assert "trigram" in result.arms
+
+
+async def test_trigram_word_threshold_avoids_overmatching_short_words(database) -> None:  # noqa: F811
+    async with world(database) as (_conn, engine, _schema):
+        await seed(_conn, "v-exact-bees", "I keep bees in Lisbon")
+        await seed(_conn, "v-beekeeping", "Beekeeping is a lovely hobby")
+        result = await query(engine, {"text": "bees"})
+        assert fact_ids(result) == ["v-exact-bees"]
+        typo_result = await query(engine, {"text": "beez"})
+        assert fact_ids(typo_result) == ["v-exact-bees"]
+
+
+async def test_backfill_initial_page_query_accepts_null_cursor(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, schema):
+        role = engine.resolver.runtime.role  # type: ignore[attr-defined]
+        await seed(conn, "v-backfill", "a row awaiting a target vector")
+        page = await load_backfill_page(
+            cast(AsyncConnection, conn),
+            user_id="alice",
+            target_model="new-model",
+            schema_name=schema,
+            role=role,
+            after_id=None,
+            limit=8,
+            epoch=0,
+        )
+        assert page == (("v-backfill", "a row awaiting a target vector"),)
 
 
 async def test_the_ingest_path_stores_the_vector_under_the_configured_model(database) -> None:  # noqa: F811

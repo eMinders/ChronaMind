@@ -46,6 +46,14 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` �
 | `040_export_selector_limit.sql` | Migration 40 (`V2-D141`) widens `export_snapshot.scope_paths` CHECK bound from 8 to 16 selectors to match `API_V2.md` §6 (`MAX_SELECTORS = 16`). |
 | `041_operations_telemetry.sql` | Migration 41 (`V2-D144`, `T-45`, `T-48`): `queue_metrics_aggregate`, `erasure_journal_status`, and `maintenance_status` with statement-level `SECURITY DEFINER` triggers on `job` and `deletion_request`, exposing read-only tenant-free operational telemetry without granting `BYPASSRLS`. |
 | `042_paper_source_type.sql` | Migration 42 (`V2-D41`): admits `paper` as a declared evidence source and keeps the source shape trigger aligned with the grounding and transaction contracts. |
+| `043_embedding_cutover.sql` | Migration 43 (`V2-D142`): adds entity vector slots and HNSW indexes for every supported embedding dimension during model cutover. |
+| `044_embedding_backfill_telemetry.sql` | Migration 44 recognizes the bounded `embedding_backfill` job kind in queue telemetry, reclassifies existing queued jobs, and continues mapping custom kinds to `_unknown`. Its rollback restores migration 41’s allowlist. |
+
+During a cutover, callers may provide `embedding`/`embedding_model` for the target model plus
+`fallback_embedding`/`fallback_embedding_model` for the retiring model. The dense arm interleaves the two model-local
+rankings before reciprocal-rank fusion. Operators enqueue `worker.reembedding.job_for(...)` with the target model. The
+worker reads bounded keyset pages, embeds outside write transactions, and fences every page and write with the tenant's
+deletion epoch.
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 
@@ -53,7 +61,7 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` �
 
 ## Operational telemetry without BYPASSRLS (migration 41, `V2-D144`)
 
-`job` and `deletion_request` enforce `FORCE ROW LEVEL SECURITY`, so a non-`BYPASSRLS` host login previously reported `cme_queue_metrics_available 0`. Migration 41 adds three non-tenant deployment aggregate tables (`queue_metrics_aggregate`, `erasure_journal_status`, and `maintenance_status`) with zero tenant identifiers or memory content. Statement-level `SECURITY DEFINER` triggers with pinned `search_path` (`<schema>, pg_catalog, pg_temp`) maintain `queue_metrics_aggregate` on every `job` insert/update/delete using signed partial counts. Writers reuse rows with `FOR UPDATE SKIP LOCKED` or insert a new part when busy. Readers sum all parts by kind and status. Custom kinds map to `_unknown`. The deletion triggers update `erasure_journal_status` on completed `deletion_request` changes; `deletion/journal.py::export_to_file` records export checkpoints and `worker/maintenance.py::run_maintenance_once` records non-dry-run maintenance health. The restricted runtime role holds `SELECT` only on all three tables. Rollback (`rollback/041_operations_telemetry.sql`) drops the triggers, functions, and tables and removes version 41 from `_cme_schema_migrations`.
+`job` and `deletion_request` enforce `FORCE ROW LEVEL SECURITY`, so a non-`BYPASSRLS` host login previously reported `cme_queue_metrics_available 0`. Migration 41 adds three non-tenant deployment aggregate tables (`queue_metrics_aggregate`, `erasure_journal_status`, and `maintenance_status`) with zero tenant identifiers or memory content. Statement-level `SECURITY DEFINER` triggers with pinned `search_path` (`<schema>, pg_catalog, pg_temp`) maintain `queue_metrics_aggregate` on every `job` insert/update/delete using signed partial counts. Writers reuse rows with `FOR UPDATE SKIP LOCKED` or insert a new part when busy. Readers sum all parts by kind and status. Custom kinds map to `_unknown`. Migration 44 adds the first-party `embedding_backfill` kind to the published allowlist while keeping arbitrary kinds private. The deletion triggers update `erasure_journal_status` on completed `deletion_request` changes; `deletion/journal.py::export_to_file` records export checkpoints and `worker/maintenance.py::run_maintenance_once` records non-dry-run maintenance health. The restricted runtime role holds `SELECT` only on all three tables. Rollback (`rollback/041_operations_telemetry.sql`) drops the triggers, functions, and tables and removes version 41 from `_cme_schema_migrations`.
 
 ## External speaker authority (migration 39, `V2-D140`)
 
@@ -92,7 +100,7 @@ Only schemas created and marked by this runner, owned by the current role, are
 managed. Existing unmarked schemas are never adopted or erased. The twelve
 canonical tables stay unchanged; `_cme_schema_migrations` is a private migration-history
 table recording version, filename, canonical-LF source SHA-256, live-catalog digest
-and application time. Migrations **1–40** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
+and application time. Migrations **1–44** are registered in `migrate.MIGRATIONS` (append-only); integration suites build their
 schema from the same list (`tests/integration/schema.py`), so every migration is exercised by every suite.
 Unknown versions and edited historical sources are refused, rather than reapplied.
 
