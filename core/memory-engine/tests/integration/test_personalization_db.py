@@ -10,7 +10,7 @@ from chronamind_cognition.facets import infer_facet
 from chronamind_cognition.personalization import personalization_context, recommend_option
 from custom_memory_engine.api.entry import CallerContext, Engine, EntryError
 from custom_memory_engine.api.facet_predicate import FacetPredicate
-from custom_memory_engine.api.read_handlers import Artifact
+from custom_memory_engine.api.read_handlers import Artifact, QueryResult
 from custom_memory_engine.api.runtime import Receipt
 from custom_memory_engine.engine.statistics import ArtifactStats
 from research.benchmarks.own_U.generator import generate_suite_u
@@ -97,6 +97,12 @@ async def test_the_public_ladder_demotes_at_expiry_and_requires_new_ground_for_r
         await engine.call(ctx, "verify", {**args, "verification": split})
         item = await engine.call(ctx, "get", args)
         assert isinstance(item, Artifact) and item.bound and item.um_facet == "preference"
+        full = await engine.call(ctx, "query", {"request": {"scope": SCOPE}})
+        assert isinstance(full, QueryResult) and target not in full.coverage.abstained_ids
+        clipped = await engine.call(ctx, "refine", {"result_id": full.result_id, "instruction": f"artifact {target}"})
+        assert isinstance(clipped, QueryResult)
+        assert clipped.coverage.abstained_ids == (target,)
+        assert clipped.facts[0].allowed_uses == ("form",)
         suggestion = await recommend_option(engine, ctx, scope=SCOPE, slot="context_0")
         assert suggestion and suggestion.option.value == "blue" and suggestion.evidence.bound == item.bound
         assert await recommend_option(engine, ctx, scope=SCOPE, slot="work_goal") is None
