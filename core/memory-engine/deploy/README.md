@@ -1,5 +1,8 @@
 # Deployment (W3.6, V2-D117, V2-D119): host, worker, maintenance, database
 
+See the [operations runbooks](OPERATIONS.md) for the HTTP consumer permission audit, Prometheus alerts,
+Grafana dashboard, retention, restore drills, journal lag and LLM budget monitoring.
+
 Four processes and one database. This file covers the operational processes a deployment of this engine runs; the
 database is PostgreSQL 16 with `pgvector`, `btree_gist`, and `pg_trgm`, provisioned by migrations (see
 `src/custom_memory_engine/schema/README.md`).
@@ -251,7 +254,7 @@ depend on process-wide HMAC keys outside the database. Therefore:
    schema dump. Restore a `--schema=cme_engine` dump with `pg_restore --no-owner --no-acl --exit-on-error` (omit
    `--schema=` on `pg_restore` so `CREATE SCHEMA` and `COMMENT ON SCHEMA` are restored), confirm the `cme_engine`
    schema comment carries `OWNER_MARKER`, then run the migration, provisioning and status commands in the upgrade
-   section above. Verify `state == 'applied'`, `version == migrate.VERSION` (34 in this release), and matching
+   section above. Verify `state == 'applied'`, `version == migrate.VERSION`, and matching
    `_cme_schema_migrations` checksums and catalog fingerprint. Use the actual restore mode in step 5.
 5. **Deletions survive an older backup: the erasure journal (`V2-D122`).** A backup taken before a deletion still
    holds the deleted rows, and restoring it rolls back the `deletion_request` rows too. So the deletion log is copied
@@ -261,7 +264,7 @@ depend on process-wide HMAC keys outside the database. Therefore:
    database cannot shrink it, and an exclusive lock keeps two exports from interleaving. It runs as its own transient
 user (`DynamicUser=yes`, never the worker's `chronamind`) from `/etc/chronamind/journal.env`, which is `root:root`
 `0600` (systemd reads it as root; the worker can neither read it nor the journal process's environment):
-   - `CME_JOURNAL_DATABASE_URL`: a `BYPASSRLS` role that can only read `deletion_request`
+   - `CME_JOURNAL_DATABASE_URL`: a dedicated `BYPASSRLS` role with the limited grants below
      (`CREATE ROLE cme_journal LOGIN BYPASSRLS; GRANT USAGE ON SCHEMA cme_engine TO cme_journal;
      GRANT SELECT ON cme_engine.deletion_request TO cme_journal;`). Without `BYPASSRLS` it would read zero rows under
      forced RLS, so the export refuses (`journal_export_requires_bypassrls`);
