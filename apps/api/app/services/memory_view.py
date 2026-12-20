@@ -121,6 +121,13 @@ def view_from_query(result: object) -> MemoryView:
     for channel, items in channels.items():
         sections[channel], episodes = _split_episodes(items)
         conversation.extend(episodes)
+    # The engine's channel is a retrieval bucket; lifecycle is the epistemic
+    # authority. Keep inferred artifacts out of the facts section even when a
+    # host returns one there, so the consumer cannot render an inference as a
+    # stated fact.
+    inferred = [item for item in sections["facts"] if item.lifecycle == "inferred"]
+    sections["facts"] = [item for item in sections["facts"] if item.lifecycle != "inferred"]
+    sections["hypotheses"].extend(inferred)
     return MemoryView(
         known_facts=sections["facts"],
         hypotheses=sections["hypotheses"],

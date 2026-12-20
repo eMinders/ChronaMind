@@ -73,6 +73,30 @@ it("presents the explorer with a page header like the other screens", () => {
   ).toBeInTheDocument();
 });
 
+it("distinguishes a constraint-read failure from an empty list and retries", async () => {
+  let attempts = 0;
+  stubApi({
+    "GET /api/v1/memory/health": json(200, { engine: "up" }),
+    "GET /api/v1/memory/": json(200, empty),
+    "GET /api/v1/memory/constraints": () =>
+      ++attempts === 1
+        ? json(503, { detail: "unavailable" })
+        : json(200, { constraints: [] }),
+  });
+  openExplorer();
+  expect(
+    await screen.findByText("Could not load dissent constraints."),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText("No active dissent constraints."),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByText("No active dissent constraints."),
+  ).toBeInTheDocument();
+  expect(attempts).toBe(2);
+});
+
 it("waits 300 ms for a valid search and keeps the selected tab and search around the drawer", async () => {
   const { calls } = stubApi({
     "GET /api/v1/memory/health": json(200, { engine: "up" }),

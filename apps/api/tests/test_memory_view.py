@@ -81,6 +81,13 @@ def test_an_episode_outside_the_facts_channel_is_still_moved_to_the_conversation
     assert [item.id for item in view.conversation] == ["v-turn"]
 
 
+def test_an_inferred_artifact_in_the_facts_bucket_is_moved_to_hypotheses() -> None:
+    view = view_from_query({"facts": [artifact("v-inferred", "abstraction", "maybe", lifecycle="inferred")]})
+
+    assert view.known_facts == []
+    assert [item.id for item in view.hypotheses] == ["v-inferred"]
+
+
 def test_missing_channels_are_empty_sections_and_is_empty_says_so() -> None:
     view = view_from_query({})
     assert view.is_empty()

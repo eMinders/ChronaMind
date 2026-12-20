@@ -25,6 +25,11 @@ export type ProvenanceOut = Schemas["ProvenanceOut"];
 export type TimelineView = Schemas["TimelineView"];
 export type ChangesView = Schemas["ChangesView"];
 export type AdjudicateResult = Schemas["AdjudicateResult"];
+export type OperationReceipt = Schemas["OperationReceipt"];
+export type ConstraintsView = Schemas["ConstraintsView"];
+export type ConstraintOut = Schemas["ConstraintOut"];
+export type ExportManifest = Schemas["ExportManifest"];
+export type ExportPayload = Schemas["ExportPayload"];
 export type ForgetResult = Schemas["ForgetResult"];
 
 export type UserResponse = Schemas["UserResponse"];

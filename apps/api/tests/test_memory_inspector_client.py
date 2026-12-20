@@ -69,6 +69,16 @@ async def test_the_inspector_sends_the_tier_c_token_and_the_end_user_as_principa
 
 
 @pytest.mark.anyio
+async def test_move_normalizes_the_engine_string_result_to_a_receipt() -> None:
+    handler = answer(200, {"result": "v-successor"})
+    client = inspector(handler)
+
+    result = await client.call("42", "move", {"artifact_id": "v-old"})
+
+    assert result == {"id": "v-successor", "effect": "moved"}
+
+
+@pytest.mark.anyio
 async def test_the_agents_client_never_sends_the_inspector_token() -> None:
     """Regression guard: the Tier C token can delete and export for every user; the agent must stay on Tier B."""
     handler = answer(200, {"result": {}})
