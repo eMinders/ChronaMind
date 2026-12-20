@@ -27,7 +27,13 @@
  * Any email and password sign in. Nothing here is sent anywhere: the service worker answers every `/api` call.
  */
 import { http, HttpResponse, type JsonBodyType } from "msw";
-import type { ChatMessage, MemoryItem, MemoryView } from "@/api/types";
+import type {
+  ChatMessage,
+  ConstraintOut,
+  ExportPayload,
+  MemoryItem,
+  MemoryView,
+} from "@/api/types";
 import { fixtures, LAYLA_EMAIL, LAYLA_HELD_CLAIM_ID } from "./fixtures";
 
 type Step =
@@ -43,6 +49,9 @@ interface Account {
   steps: { at: number; step: Step }[];
   /** Chat history per chat session token. */
   sessions: Record<string, StoredTurn[]>;
+  /** Dissent/export state for the memory inspector demo routes. */
+  constraints: ConstraintOut[];
+  exports: Record<string, ExportPayload>;
 }
 
 interface MockState {
@@ -100,8 +109,14 @@ function account(state: MockState, email: string): Account {
   state.accounts[key] ??= {
     steps: [{ at: 0, step: key === LAYLA_EMAIL ? "layla" : "empty" }],
     sessions: {},
+    constraints: [],
+    exports: {},
   };
-  return state.accounts[key];
+  const acc = state.accounts[key];
+  // Older sessionStorage snapshots are still usable after a hot reload.
+  acc.constraints ??= [];
+  acc.exports ??= {};
+  return acc;
 }
 
 function stepAt(acc: Account, at: number): Step {
@@ -456,6 +471,124 @@ export const handlers = [
     user.acc.sessions = {};
     save(user.state);
     return json(fixtures.forget);
+  }),
+
+  http.get(`${MEMORY}/constraints`, ({ request }) => {
+    const user = signedIn(request);
+    if (!user) return unauthorized();
+    const includeLifted =
+      new URL(request.url).searchParams.get("include_lifted") === "true";
+    const constraints = includeLifted
+      ? user.acc.constraints
+      : user.acc.constraints.filter(
+          (constraint) => constraint.lifted_at === null,
+        );
+    return json({ request_id: fixtures.memoryEmpty.request_id, constraints });
+  }),
+
+  http.post(`${MEMORY}/:id/dissent`, async ({ request, params }) => {
+    const user = signedIn(request);
+    if (!user) return unauthorized();
+    const id = String(params.id);
+    const item = findItem(stepAt(user.acc, Date.now()), id, user.acc);
+    if (!item) return notFound();
+    const body = (await request.json().catch(() => ({}))) as { note?: string };
+    const constraintId = `mock-constraint-${id}`;
+    const existing = user.acc.constraints.find(
+      (constraint) => constraint.constraint_id === constraintId,
+    );
+    if (!existing) {
+      user.acc.constraints.push({
+        constraint_id: constraintId,
+        scope_path: "/u/mock/",
+        predicate_key: `mock:${id}`,
+        method_family: "abstraction",
+        dissented_at: new Date().toISOString(),
+        lifted_at: null,
+        lift_evidence_version_id: null,
+        reason: body.note?.trim() || "Demo dissent",
+      });
+      save(user.state);
+    }
+    return json({
+      request_id: fixtures.memoryEmpty.request_id,
+      id,
+      effect: "dissented",
+      recorded_at: new Date().toISOString(),
+      deleted_versions: null,
+      deletion_epoch: null,
+      dependents: null,
+    });
+  }),
+
+  http.post(
+    `${MEMORY}/constraints/:constraint_id/lift`,
+    async ({ request, params }) => {
+      const user = signedIn(request);
+      if (!user) return unauthorized();
+      const constraint = user.acc.constraints.find(
+        (entry) => entry.constraint_id === String(params.constraint_id),
+      );
+      if (!constraint || constraint.lifted_at !== null) {
+        return json({ detail: { code: "not_found" } }, 404);
+      }
+      const body = (await request.json()) as { evidence_artifact_id: string };
+      constraint.lifted_at = new Date().toISOString();
+      constraint.lift_evidence_version_id = body.evidence_artifact_id;
+      save(user.state);
+      return json({
+        request_id: fixtures.memoryEmpty.request_id,
+        id: constraint.constraint_id,
+        effect: "lifted",
+        recorded_at: constraint.lifted_at,
+        deleted_versions: null,
+        deletion_epoch: null,
+        dependents: null,
+      });
+    },
+  ),
+
+  http.post(`${MEMORY}/export`, async ({ request }) => {
+    const user = signedIn(request);
+    if (!user) return unauthorized();
+    const snapshotId = `mock-snapshot-${Date.now()}`;
+    const step = stepAt(user.acc, Date.now());
+    const view = VIEWS[step];
+    const artifactIds = [
+      ...new Set([
+        ...itemsOf(view).map((item) => item.id),
+        ...conversationOf(user.acc, step).map((item) => item.id),
+      ]),
+    ];
+    const payload: ExportPayload = {
+      request_id: fixtures.memoryEmpty.request_id,
+      snapshot_id: snapshotId,
+      captured_at: new Date().toISOString(),
+      captured_epoch: 1,
+      manifest_digest: `mock-digest-${snapshotId}`,
+      scope_paths: ["/u/mock/"],
+      artifact_count: artifactIds.length,
+      artifact_ids: artifactIds,
+    };
+    user.acc.exports[snapshotId] = payload;
+    save(user.state);
+    return json({
+      request_id: payload.request_id,
+      snapshot_id: payload.snapshot_id,
+      captured_at: payload.captured_at,
+      captured_epoch: payload.captured_epoch,
+      manifest_digest: payload.manifest_digest,
+      scope_paths: payload.scope_paths,
+      artifact_count: payload.artifact_count,
+      created: true,
+    });
+  }),
+
+  http.get(`${MEMORY}/export/:snapshot_id`, ({ request, params }) => {
+    const user = signedIn(request);
+    if (!user) return unauthorized();
+    const payload = user.acc.exports[String(params.snapshot_id)];
+    return payload ? json(payload) : notFound();
   }),
 
   http.get(`${MEMORY}/:id/provenance`, ({ request, params }) => {
