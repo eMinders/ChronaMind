@@ -840,14 +840,37 @@ export interface components {
             text: string;
         };
         /**
+         * ConstraintOut
+         * @description An identifier-only sticky dissent constraint, suitable for explicit selection in the inspector.
+         */
+        ConstraintOut: {
+            /** Constraint Id */
+            constraint_id: string;
+            /**
+             * Dissented At
+             * Format: date-time
+             */
+            dissented_at: string;
+            /** Lift Evidence Version Id */
+            lift_evidence_version_id: string | null;
+            /** Lifted At */
+            lifted_at: string | null;
+            /** Method Family */
+            method_family: string;
+            /** Predicate Key */
+            predicate_key: string;
+            /** Reason */
+            reason: string;
+            /** Scope Path */
+            scope_path: string;
+        };
+        /**
          * ConstraintsView
          * @description The user's sticky dissent constraints; the engine deliberately returns no content.
          */
         ConstraintsView: {
             /** Constraints */
-            constraints: {
-                [key: string]: unknown;
-            }[];
+            constraints: components["schemas"]["ConstraintOut"][];
             /**
              * Request Id
              * Format: uuid
@@ -897,7 +920,10 @@ export interface components {
          * @description `POST /memory/{id}/dissent`: reject an inferred abstraction for this user.
          */
         DissentIn: {
-            /** Note */
+            /**
+             * Note
+             * @description Static reason code
+             */
             note?: string | null;
         };
         /**
@@ -1060,7 +1086,10 @@ export interface components {
         LiftIn: {
             /** Evidence Artifact Id */
             evidence_artifact_id: string;
-            /** Note */
+            /**
+             * Note
+             * @description Static reason code
+             */
             note?: string | null;
         };
         /**

@@ -295,13 +295,77 @@
         "title": "ConflictSideOut",
         "type": "object"
       },
+      "ConstraintOut": {
+        "description": "An identifier-only sticky dissent constraint, suitable for explicit selection in the inspector.",
+        "properties": {
+          "constraint_id": {
+            "title": "Constraint Id",
+            "type": "string"
+          },
+          "dissented_at": {
+            "format": "date-time",
+            "title": "Dissented At",
+            "type": "string"
+          },
+          "lift_evidence_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lift Evidence Version Id"
+          },
+          "lifted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lifted At"
+          },
+          "method_family": {
+            "title": "Method Family",
+            "type": "string"
+          },
+          "predicate_key": {
+            "title": "Predicate Key",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope_path": {
+            "title": "Scope Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "constraint_id",
+          "scope_path",
+          "predicate_key",
+          "method_family",
+          "dissented_at",
+          "lifted_at",
+          "lift_evidence_version_id",
+          "reason"
+        ],
+        "title": "ConstraintOut",
+        "type": "object"
+      },
       "ConstraintsView": {
         "description": "The user's sticky dissent constraints; the engine deliberately returns no content.",
         "properties": {
           "constraints": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ConstraintOut"
             },
             "title": "Constraints",
             "type": "array"
@@ -380,13 +444,14 @@
           "note": {
             "anyOf": [
               {
-                "maxLength": 500,
+                "pattern": "^[a-z0-9_]{1,64}$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Static reason code",
             "title": "Note"
           }
         },
@@ -669,13 +734,14 @@
           "note": {
             "anyOf": [
               {
-                "maxLength": 500,
+                "pattern": "^[a-z0-9_]{1,64}$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Static reason code",
             "title": "Note"
           }
         },

@@ -116,7 +116,7 @@ agent writes under, and no request field can name another user or a tier.
 | `POST /{id}/move` `{target_scope, idempotency_key}` | `move` (Tier C) | `OperationReceipt` |
 | `POST /export` `{selectors?}` | `export` (defaults to the caller's scope) | `ExportManifest` |
 | `GET /export/{snapshot_id}` | `serve_export` (Tier C; epoch and read-set checked) | `ExportPayload` |
-| `POST /delete` `{scope: "memory" \| "topic", target_ref}` | targeted `delete` (Tier C) | `OperationReceipt` |
+| `POST /delete` `{scope: "memory" \| "topic", target_ref}` | targeted `delete` (Tier C; `memory` target is an engine `memory_key`) | `OperationReceipt` |
 | `POST /forget` `{confirm: "DELETE"}` | `delete` scope `all`, then every chat session of the user is cleared, then three after-checks | `ForgetResult` |
 
 The models are in `apps/api/app/schemas/memory.py`; `apps/api/docs/api/openapi.json` is generated from them (`apps/api/scripts/export_openapi.py`)
@@ -147,8 +147,9 @@ session's whole transcript every turn and would otherwise keep answering from it
 A check that could not run is `null`, never `true`. If any transcript could not be cleared, `failed_chat_sessions` is
 above 0 and `chat_history_cleared` is false. The forget is then **incomplete**, because the agent still reads that
 transcript, and the caller must say so. `POST /forget` is idempotent: calling it again finds nothing left to erase and
-retries the clearing. Deleting a single memory is not offered: `delete` scope `memory`
-takes a `memory_key` that no API response exposes.
+retries the clearing. Deleting a single memory is not offered in Studio: `delete` scope `memory` takes a `memory_key` that
+the inspector artifact responses do not expose. The API endpoint remains available to callers that already hold a valid
+engine key, and its response reports zero deleted versions instead of claiming success for a no-op.
 
 **Held claims.** A claim the gate holds (for example `assertion_mode: hedged`) is `contested`, and `get` returns it in
 the `conflicts` channel. `query` delivers it in no mode until it is adjudicated (`API_V2.md` §4.2). Only the `assert`

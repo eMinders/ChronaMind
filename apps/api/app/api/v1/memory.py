@@ -276,7 +276,18 @@ async def delete_memory_target(
     request: Request, body: TargetedDeleteIn, user: User = Depends(get_current_user)
 ) -> OperationReceipt:
     """Delete one memory or topic through the Tier C engine client."""
-    return OperationReceipt(**(await engine(user, "delete", body.model_dump())))
+    result = await engine(user, "delete", body.model_dump())
+    try:
+        # The engine's request_id is a `del-…` audit identifier, not the API's
+        # UUID correlation id. Keep only the stable deletion receipt fields.
+        return OperationReceipt(
+            effect="deleted",
+            deletion_epoch=int(result["deletion_epoch"]),
+            deleted_versions=int(result["deleted_versions"]),
+            dependents=int(result["dependents"]),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        _shape_error(EngineShapeError(f"delete:{error}"))
 
 
 @router.post("/forget", response_model=ForgetResult)

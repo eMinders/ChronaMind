@@ -1,15 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import { messageFor } from "@/api/errors";
 import {
   adjudicate,
-  deleteMemory,
   dissent,
-  getConstraints,
   getMemoryItem,
   getProvenance,
-  liftConstraint,
 } from "@/api/memory";
 import type { MemoryItem, MemoryKind } from "@/api/types";
 import { ChannelBadge } from "@/components/ChannelBadge";
@@ -101,7 +98,15 @@ export function MemoryDrawer({
     item.isError || !item.isFetchedAfterMount ? undefined : item.data;
   const contested =
     current?.kind === "claim" && current.lifecycle === "contested";
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!current?.bound) return;
+    const delay =
+      Math.max(0, new Date(current.bound.expires_at).getTime() - Date.now()) +
+      1;
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [current?.bound]);
   const expired = Boolean(
     current?.bound && new Date(current.bound.expires_at).getTime() <= now,
   );
@@ -111,14 +116,10 @@ export function MemoryDrawer({
     queryFn: ({ signal }) => getProvenance(id, depth, signal),
     enabled: Boolean(current),
   });
-  const constraints = useQuery({
-    queryKey: [...root, "constraints"],
-    queryFn: ({ signal }) => getConstraints(false, signal),
-    enabled: current?.channel === "hypotheses",
-  });
   const [decision, setDecision] = useState(requestedDecision);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
   const noteId = useId();
@@ -126,7 +127,7 @@ export function MemoryDrawer({
   async function submit() {
     if (!decision || !contested || pending.current || item.isFetching) return;
     pending.current = true;
-    setBusy(true);
+    setClaimBusy(true);
     setError("");
     try {
       await adjudicate(id, decision, note.trim());
@@ -150,14 +151,14 @@ export function MemoryDrawer({
       // permitting another write, and discard cached list/search/provenance results.
       await client.invalidateQueries({ queryKey: root });
       pending.current = false;
-      setBusy(false);
+      setClaimBusy(false);
       setDecision(undefined);
       setNote("");
     }
   }
 
   async function rejectHypothesis() {
-    if (!current || current.channel !== "hypotheses" || pending.current) return;
+    if (!current || current.lifecycle !== "inferred" || pending.current) return;
     if (
       !window.confirm(
         "Reject this inferred hypothesis? It will not be silently re-derived.",
@@ -165,7 +166,7 @@ export function MemoryDrawer({
     )
       return;
     pending.current = true;
-    setBusy(true);
+    setActionBusy(true);
     setError("");
     try {
       await dissent(id);
@@ -177,53 +178,7 @@ export function MemoryDrawer({
     } finally {
       await client.invalidateQueries({ queryKey: root });
       pending.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function removeMemory() {
-    if (!current || pending.current) return;
-    if (!window.confirm("Delete this memory and its dependent inferences?"))
-      return;
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await deleteMemory("memory", id);
-      onNotice("Memory deleted.");
-      onClose(true);
-    } catch (failure) {
-      setError(messageFor(failure));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function reconsiderWithEvidence() {
-    const constraint = constraints.data?.constraints[0];
-    if (!constraint) {
-      setError("No active dissent is available to lift.");
-      return;
-    }
-    const evidence = window.prompt(
-      "Enter the ID of fresh grounded evidence already in your memory:",
-    );
-    if (!evidence?.trim() || pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await liftConstraint(String(constraint.constraint_id), evidence.trim());
-      onNotice(
-        "Dissent lifted using fresh evidence. The engine may reconsider it.",
-      );
-      await client.invalidateQueries({ queryKey: root });
-    } catch (failure) {
-      setError(messageFor(failure));
-    } finally {
-      pending.current = false;
-      setBusy(false);
+      setActionBusy(false);
     }
   }
 
@@ -274,7 +229,7 @@ export function MemoryDrawer({
               />
             </div>
             <p className="text-sm text-muted-foreground">
-              {current.channel === "hypotheses"
+              {current.lifecycle === "inferred"
                 ? "Inferred by the memory engine; it is not a stated fact."
                 : current.channel === "facts"
                   ? "Stated or directly recorded; shown separately from inferences."
@@ -285,7 +240,7 @@ export function MemoryDrawer({
             </p>
             {current.label && <p>{current.label}</p>}
             {current.support_summary && <p>{current.support_summary}</p>}
-            {current.channel === "hypotheses" && (
+            {current.lifecycle === "inferred" && (
               <aside className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                 <strong>Inferred hypothesis.</strong> This is a model-derived
                 possibility, separate from known facts.
@@ -340,13 +295,13 @@ export function MemoryDrawer({
             {contested && (
               <div className="flex gap-2">
                 <Button
-                  disabled={busy || item.isFetching}
+                  disabled={claimBusy || item.isFetching}
                   onClick={() => setDecision("confirm")}
                 >
                   Confirm
                 </Button>
                 <Button
-                  disabled={busy || item.isFetching}
+                  disabled={claimBusy || item.isFetching}
                   variant="destructive"
                   onClick={() => setDecision("deny")}
                 >
@@ -354,39 +309,16 @@ export function MemoryDrawer({
                 </Button>
               </div>
             )}
-            {current.channel === "hypotheses" && (
+            {current.lifecycle === "inferred" && (
               <div className="flex gap-2">
                 <Button
-                  disabled={busy}
+                  disabled={actionBusy}
                   variant="outline"
                   onClick={() => void rejectHypothesis()}
                 >
                   Dissent
                 </Button>
-                <Button
-                  disabled={busy || constraints.isFetching}
-                  variant="outline"
-                  onClick={() => void reconsiderWithEvidence()}
-                >
-                  Lift with fresh evidence
-                </Button>
-                <Button
-                  disabled={busy}
-                  variant="destructive"
-                  onClick={() => void removeMemory()}
-                >
-                  Delete
-                </Button>
               </div>
-            )}
-            {current.channel !== "hypotheses" && (
-              <Button
-                disabled={busy}
-                variant="destructive"
-                onClick={() => void removeMemory()}
-              >
-                Delete this memory
-              </Button>
             )}
           </>
         ) : (
@@ -394,7 +326,7 @@ export function MemoryDrawer({
         )}
         <footer className="text-sm underline">{onForget}</footer>
         <Dialog
-          open={Boolean(decision && contested && !item.isFetching) || busy}
+          open={Boolean(decision && contested && !item.isFetching) || claimBusy}
           onOpenChange={(open) => {
             if (!open && !pending.current) {
               setDecision(undefined);
@@ -421,14 +353,14 @@ export function MemoryDrawer({
               id={noteId}
               maxLength={500}
               value={note}
-              disabled={busy}
+              disabled={claimBusy}
               className="rounded-lg border border-input bg-background p-2"
               onChange={(event) => setNote(event.target.value)}
             />
             <DialogFooter>
               <Button
                 variant="outline"
-                disabled={busy}
+                disabled={claimBusy}
                 onClick={() => {
                   setDecision(undefined);
                   setNote("");
@@ -437,7 +369,7 @@ export function MemoryDrawer({
                 Cancel
               </Button>
               <Button
-                disabled={busy || item.isFetching}
+                disabled={claimBusy || item.isFetching}
                 onClick={() => void submit()}
               >
                 {decision === "confirm" ? "Confirm claim" : "Deny claim"}

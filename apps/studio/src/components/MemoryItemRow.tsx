@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { MemoryItem } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { ChannelBadge } from "./ChannelBadge";
@@ -13,7 +13,14 @@ export interface MemoryItemRowProps {
 }
 
 export function MemoryItemRow({ item, onOpen, className }: MemoryItemRowProps) {
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!item.bound) return;
+    const delay =
+      Math.max(0, new Date(item.bound.expires_at).getTime() - Date.now()) + 1;
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [item.bound]);
   return (
     <button
       type="button"

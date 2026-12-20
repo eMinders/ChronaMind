@@ -483,3 +483,40 @@ def test_an_unreadable_session_list_is_a_failed_clear_not_a_success(client, engi
 
     assert body["failed_chat_sessions"] == 1
     assert body["checks"]["chat_history_cleared"] is False
+
+
+def test_targeted_delete_whitelists_engine_request_id_and_returns_counts(client, engine) -> None:  # type: ignore[no-untyped-def]
+    engine.answers["delete"] = [
+        {
+            "request_id": "del-0123456789abcdef",
+            "scope": "memory",
+            "deletion_epoch": 3,
+            "deleted_versions": 2,
+            "dependents": 1,
+            "deleted_turns": 1,
+        }
+    ]
+    response = client.post("/api/v1/memory/delete", json={"scope": "memory", "target_ref": "mk-1"})
+
+    assert response.status_code == 200
+    assert response.json()["effect"] == "deleted"
+    assert response.json()["deleted_versions"] == 2
+    assert "del-0123456789abcdef" not in response.text
+    assert engine.calls[0]["principal"] == str(USER_ID)
+
+
+def test_move_accepts_the_engine_string_result(client, engine) -> None:  # type: ignore[no-untyped-def]
+    engine.answers["move"] = ["v-moved"]
+    response = client.post(
+        "/api/v1/memory/v-old/move",
+        json={"target_scope": "/u/42/archive/", "idempotency_key": "move-1"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == "v-moved"
+    assert response.json()["effect"] == "moved"
+
+
+def test_dissent_note_is_a_reason_code(client, engine) -> None:  # type: ignore[no-untyped-def]
+    assert client.post("/api/v1/memory/v-inferred/dissent", json={"note": "not right"}).status_code == 422
+    assert engine.calls == []

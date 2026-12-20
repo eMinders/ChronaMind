@@ -183,14 +183,14 @@ class AdjudicateResult(_OutResponse):
 class DissentIn(BaseModel):
     """`POST /memory/{id}/dissent`: reject an inferred abstraction for this user."""
 
-    note: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,64}$", description="Static reason code")
 
 
 class LiftIn(BaseModel):
     """`POST /memory/constraints/{id}/lift`: lift only with fresh grounded evidence."""
 
     evidence_artifact_id: str = Field(..., min_length=1)
-    note: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,64}$", description="Static reason code")
 
 
 class MoveIn(BaseModel):
@@ -200,10 +200,23 @@ class MoveIn(BaseModel):
     idempotency_key: str = Field(..., min_length=1, max_length=200)
 
 
+class ConstraintOut(_Out):
+    """An identifier-only sticky dissent constraint, suitable for explicit selection in the inspector."""
+
+    constraint_id: str
+    scope_path: str
+    predicate_key: str
+    method_family: str
+    dissented_at: datetime
+    lifted_at: datetime | None = None
+    lift_evidence_version_id: str | None = None
+    reason: str
+
+
 class ConstraintsView(_OutResponse):
     """The user's sticky dissent constraints; the engine deliberately returns no content."""
 
-    constraints: list[dict[str, Any]] = Field(default_factory=list)
+    constraints: list[ConstraintOut] = Field(default_factory=list)
 
 
 class ExportIn(BaseModel):
