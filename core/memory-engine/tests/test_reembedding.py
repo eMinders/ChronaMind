@@ -67,6 +67,7 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
     monkeypatch.setattr(reembedding, "attach_embedding", attach)
     monkeypatch.setattr(reembedding, "current_deletion_epoch", epoch)
     monkeypatch.setattr(reembedding, "require_current_deletion_epoch", fence)
+    monkeypatch.setattr(reembedding, "guard_verification_commit", fence)
 
     assert (
         await reembedding.backfill(
@@ -159,6 +160,58 @@ async def test_backfill_refuses_a_changed_deletion_epoch_before_embedding(monkey
             schema_name="cme_engine",
             role="runtime",
         )
+
+
+@pytest.mark.asyncio
+async def test_backfill_refuses_a_deletion_racing_with_embedding_before_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @asynccontextmanager
+    async def no_scope(*_args, **_kwargs):
+        yield
+
+    attached: list[str] = []
+
+    class Embedder:
+        model = "new-model"
+        dimensions = 384
+
+        async def embed(self, texts, *, query=False):
+            assert list(texts) == ["memory content"]
+            assert query is False
+            return [[1.0] * self.dimensions]
+
+    async def epoch(*_args, **_kwargs):
+        return 7
+
+    async def page(*_args, **_kwargs):
+        return (("a", "memory content"),)
+
+    async def active(*_args, **_kwargs):
+        return {"a"}
+
+    async def deletion_committed(*_args, **_kwargs):
+        raise ValueError("deletion_epoch_changed")
+
+    async def attach(*_args, version_id: str, **_kwargs):
+        attached.append(version_id)
+
+    monkeypatch.setattr(reembedding, "tenant_scope", no_scope)
+    monkeypatch.setattr(reembedding, "current_deletion_epoch", epoch)
+    monkeypatch.setattr(reembedding, "load_backfill_page", page)
+    monkeypatch.setattr(reembedding, "load_active_ids", active)
+    monkeypatch.setattr(reembedding, "guard_verification_commit", deletion_committed)
+    monkeypatch.setattr(reembedding, "attach_embedding", attach)
+    with pytest.raises(ValueError, match="deletion_epoch_changed"):
+        await reembedding.backfill(
+            cast(AsyncConnection, object()),
+            user_id="alice",
+            target_model="new-model",
+            embedder=Embedder(),
+            schema_name="cme_engine",
+            role="runtime",
+        )
+    assert attached == []
 
 
 async def _async_ids(version_ids: tuple[str, ...]) -> set[str]:

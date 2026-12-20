@@ -1,6 +1,7 @@
 """Both structured protocols honor provider cooldowns at the physical request boundary."""
 
 import asyncio
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -12,9 +13,14 @@ from structlog.testing import capture_logs
 
 from custom_memory_engine.integrations import wire
 from custom_memory_engine.integrations.anthropic_messages import MessagesClient
-from custom_memory_engine.integrations.attempts import AttemptUsage, observer
+from custom_memory_engine.integrations.attempts import AttemptUsage, llm_admission, observer
 from custom_memory_engine.integrations.openai_compatible import ChatClient
-from custom_memory_engine.integrations.wire import MAX_COOLDOWN_SECONDS, ModelError, ProviderStatusError
+from custom_memory_engine.integrations.wire import (
+    MAX_COOLDOWN_SECONDS,
+    ModelError,
+    ProviderCircuit,
+    ProviderStatusError,
+)
 
 
 class Meter:
@@ -25,6 +31,83 @@ class Meter:
     def reserve(self) -> Callable[[AttemptUsage], None]:
         self.reservations += 1
         return self.finished.append
+
+
+@pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
+async def test_parameter_adaptation_keeps_physical_attempt_number(implementation):
+    attempts = []
+
+    async def admit(_route, _payload, attempt):
+        attempts.append(attempt)
+
+        async def finish(_usage):
+            return None
+
+        return finish
+
+    def send(request):
+        payload = json.loads(request.content)
+        if "temperature" in payload:
+            return httpx.Response(400, json={"error": {"message": "Omit temperature for this model."}})
+        if implementation is ChatClient:
+            return httpx.Response(
+                200,
+                json={
+                    "model": "local",
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"model": "local", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1}},
+        )
+
+    client = implementation("http://offline.invalid", "fixture", "local", transport=httpx.MockTransport(send))
+    token = llm_admission.set(admit)
+    try:
+        await client.complete([])
+    finally:
+        llm_admission.reset(token)
+        await client.aclose()
+
+    assert attempts == [1, 2]
+
+
+@pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
+@pytest.mark.parametrize("status", [429, 503, 599])
+async def test_circuit_defers_calls_and_recovers_after_cooldown(implementation, status, monkeypatch):
+    clock = Mock()
+    clock.monotonic.return_value = 100
+    monkeypatch.setattr(wire, "time", clock)
+    calls = []
+
+    def send(request):
+        calls.append(request)
+        return (
+            httpx.Response(status, headers={"Retry-After": "45"}) if len(calls) <= 3 else httpx.Response(200, json={})
+        )
+
+    client = implementation(
+        "http://offline.invalid", "fixture", "local", max_attempts=1, transport=httpx.MockTransport(send)
+    )
+    try:
+        for _ in range(2):
+            with pytest.raises(ProviderStatusError):
+                await client.complete([])
+        with pytest.raises(wire.CircuitOpenError) as opened:
+            await client.complete([])
+        assert opened.value.retry_after_seconds == 45
+        clock.monotonic.return_value = 144
+        with pytest.raises(wire.CircuitOpenError):
+            await client.complete([])
+        assert len(calls) == 3
+        clock.monotonic.return_value = 145
+        await client.complete([])
+        await client.complete([])
+        assert len(calls) == 5
+    finally:
+        await client.aclose()
 
 
 @pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
@@ -126,3 +209,27 @@ async def test_a_durable_refusal_with_retry_after_is_still_terminal(implementati
         observer.reset(token)
         await client.aclose()
     assert meter.reservations == len(meter.finished) == 1 and not meter.finished[0].success
+
+
+async def test_stale_response_after_probe_recovery_is_ignored(monkeypatch):
+    circuit = ProviderCircuit()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_post(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return httpx.Response(200)
+
+    monkeypatch.setattr(wire, "post", delayed_post)
+    stale = asyncio.create_task(circuit.send(Mock(), "route", {"model": "local"}, 1))
+    await started.wait()
+    circuit.generation = 2
+    circuit.failures = 0
+    circuit.until = 0
+    release.set()
+    response = await stale
+    assert response.status_code == 200
+    assert circuit.generation == 2
+    assert circuit.failures == 0
+    assert circuit.until == 0

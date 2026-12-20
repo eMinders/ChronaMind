@@ -63,6 +63,7 @@ from custom_memory_engine.grounding.sources import canonical_hash
 from custom_memory_engine.schema import migrate
 from custom_memory_engine.scope.access import Selector, resolve_read_set
 from custom_memory_engine.security import provision_runtime_role, tenant_scope
+from custom_memory_engine.worker.reembedding import backfill
 from evaluation.harness.leak_scanner import (
     abstraction_bounds_probe,
     answer_probe,
@@ -584,6 +585,48 @@ async def test_verification_started_before_deletion_cannot_commit(db) -> None:
                 )
         cur = await conn.execute("SELECT count(*) FROM verification WHERE id = 'ver-late'")
         assert await cur.fetchone() == (0,)
+
+
+async def test_backfill_cannot_attach_a_vector_after_a_racing_deletion_commits(db) -> None:
+    """The per-user deletion lock fences the backfill commit after an embedder call races with deletion."""
+    _, schema = db
+    async with connect(db) as conn:
+        await _set_user(conn)
+        async with conn.transaction():
+            await _add_claim(conn, "v-backfill-race", "content deleted during embedding", with_embedding=False)
+
+        role_cursor = await conn.execute("SELECT current_user")
+        role_row = await role_cursor.fetchone()
+        assert role_row is not None
+        role = str(role_row[0])
+
+        class DeletingEmbedder:
+            model = "new-model"
+            dimensions = 384
+
+            async def embed(self, texts: Sequence[str], *, query: bool = False) -> Sequence[Sequence[float]]:
+                assert tuple(texts) == ("content deleted during embedding",)
+                assert query is False
+                async with connect(db) as deletion_conn:
+                    await _set_user(deletion_conn)
+                    async with deletion_conn.transaction():
+                        await delete_memory(deletion_conn, "u1", target_ref="v-backfill-race", schema_name=schema)
+                return ((1.0,) + (0.0,) * 383,)
+
+        with pytest.raises(StaleDeletionEpoch):
+            await backfill(
+                conn,
+                user_id="u1",
+                target_model="new-model",
+                embedder=DeletingEmbedder(),
+                schema_name=schema,
+                role=role,
+            )
+        stored = await conn.execute(
+            "SELECT count(*) FROM memory_embedding WHERE version_id = 'v-backfill-race' "
+            "AND embedding_model = 'new-model'"
+        )
+        assert await stored.fetchone() == (0,)
 
 
 async def test_closure_hash_cache_is_invalidated_inside_the_deletion_transaction(db) -> None:

@@ -18,6 +18,7 @@ from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 from custom_memory_engine.clock import ClockTick
 from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
 from custom_memory_engine.deletion.markers import RestoreNotReconciled, TurnErased, turn_is_erased
+from custom_memory_engine.engine.cost_accounting import CostLedger
 from custom_memory_engine.engine.index_maintenance import JOB_KIND, logical_index, perform_inline, reindex_concurrently
 from custom_memory_engine.engine.ingest import TurnInput
 from custom_memory_engine.queue.contracts import Job
@@ -40,6 +41,7 @@ from custom_memory_engine.semantic.slow_lane import JobFailure, claim_one, compl
 from custom_memory_engine.worker.probe import WorkerMetrics
 from custom_memory_engine.worker.reembedding import JOB_KIND as EMBEDDING_BACKFILL_KIND
 from custom_memory_engine.worker.reembedding import backfill
+from custom_memory_engine.worker.spend import SpendPolicy, measure
 
 logger = structlog.get_logger(__name__)
 
@@ -75,6 +77,7 @@ class WorkerSettings:
     http_host: str = "127.0.0.1"
     #: HTTP port for worker ``/healthz`` and ``/metrics``; ``0`` disables the HTTP probe server in ``run_worker.py``.
     http_port: int = 8101
+    spend: SpendPolicy = SpendPolicy()
 
     def __post_init__(self) -> None:
         if (
@@ -360,15 +363,22 @@ async def _extract(source: ConnectionSource, user_id: str, job: Job, settings: W
                         event_at=turn.occurred_at,
                         schema_name=settings.schema,
                     )
-        extraction: ExtractionResult = await settings.extractor.extract(
-            ExtractionRequest(
-                text=turn.content,
-                occurred_at=turn.occurred_at.isoformat(),
-                scope_path=scope,
-                context=context,
-                preference_offers=offers,
+
+        @asynccontextmanager
+        async def ledger() -> AsyncIterator[CostLedger]:
+            async with _borrow(source) as conn, tenant_scope(conn, user_id, role=settings.role):
+                yield CostLedger(conn, schema_name=settings.schema)
+
+        with measure(ledger, settings.spend, user_id, "semantic_extraction"):
+            extraction: ExtractionResult = await settings.extractor.extract(
+                ExtractionRequest(
+                    text=turn.content,
+                    occurred_at=turn.occurred_at.isoformat(),
+                    scope_path=scope,
+                    context=context,
+                    preference_offers=offers,
+                )
             )
-        )
 
         if "model_error" in extraction.diagnostics:
             raise _model_failure(extraction.diagnostics["model_error"])
@@ -397,13 +407,14 @@ async def _extract(source: ConnectionSource, user_id: str, job: Job, settings: W
             except _Rollback:
                 pass
 
-        sheet = await judgements.prepare(
-            extraction,
-            dry_run,
-            embedder=settings.embedder,
-            adjudicator=settings.adjudicator,
-            entity_adjudicator=settings.entity_adjudicator,
-        )
+        with measure(ledger, settings.spend, user_id, "semantic_adjudication"):
+            sheet = await judgements.prepare(
+                extraction,
+                dry_run,
+                embedder=settings.embedder,
+                adjudicator=settings.adjudicator,
+                entity_adjudicator=settings.entity_adjudicator,
+            )
     except RetryableModelFailure as error:
         failure = JobFailure(
             error.code,
@@ -698,7 +709,7 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
         OpenAiCompatibleEntityAdjudicator,
         OpenAiCompatibleExtractor,
     )
-    from custom_memory_engine.integrations.provider import client_for
+    from custom_memory_engine.integrations.provider import ProviderCircuit, client_for
 
     def required(name: str) -> str:
         value = environment.get(name, "").strip()
@@ -743,8 +754,11 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
     # relation adjudication is not the one that merges least. Defaults to the relation adjudicator when unset.
     entity_model = environment.get("CME_ENTITY_ADJUDICATOR_MODEL", "").strip() or adjudicator_model
 
+    circuit = ProviderCircuit()
+
     def client(model: str) -> object:
         return client_for(
+            circuit=circuit,
             base_url=base_url,
             api_key=api_key,
             model=model,
@@ -767,6 +781,7 @@ def settings_from_environment(environment: Mapping[str, str]) -> WorkerSettings:
     if contextual_preferences:
         prompt_version = "extract-v6-contextual-preference"
     return WorkerSettings(
+        spend=SpendPolicy.from_environment(environment),
         role=required("CME_RUNTIME_ROLE"),
         users=users,
         schema=environment.get("CME_SCHEMA", "cme_engine"),

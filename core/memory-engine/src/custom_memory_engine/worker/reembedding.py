@@ -9,7 +9,11 @@ from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
 from pydantic import JsonValue
 
-from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
+from custom_memory_engine.deletion.closure import (
+    current_deletion_epoch,
+    guard_verification_commit,
+    require_current_deletion_epoch,
+)
 from custom_memory_engine.engine.ingest import attach_embedding
 from custom_memory_engine.queue.contracts import NewJob
 from custom_memory_engine.security.scoping import tenant_scope
@@ -112,7 +116,7 @@ async def backfill(
         if len(vectors) != len(batch):
             raise ValueError("embedding_backfill_cardinality_mismatch")
         async with tenant_scope(connection, user_id, role=role):
-            await require_current_deletion_epoch(connection, user_id, epoch, schema_name=schema_name)
+            await guard_verification_commit(connection, user_id, epoch, schema_name=schema_name)
             for (version_id, _), vector in zip(batch, vectors, strict=True):
                 await attach_embedding(
                     connection,
