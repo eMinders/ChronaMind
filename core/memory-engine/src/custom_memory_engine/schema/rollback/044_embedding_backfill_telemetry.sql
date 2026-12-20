@@ -1,5 +1,4 @@
 -- Rollback for migration 44: restore migration 41’s allowlist and refresh aggregate attribution.
-LOCK TABLE job IN SHARE ROW EXCLUSIVE MODE;
 CREATE OR REPLACE FUNCTION sync_queue_metrics_insert() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -62,12 +61,17 @@ BEGIN
 END
 $$;
 
-DELETE FROM queue_metrics_aggregate;
-INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
-SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
-       status, count(*)::bigint, statement_timestamp()
-  FROM job
- GROUP BY 1, 2;
+DO $rebuild$
+BEGIN
+  LOCK TABLE job IN SHARE ROW EXCLUSIVE MODE;
+  DELETE FROM queue_metrics_aggregate;
+  INSERT INTO queue_metrics_aggregate (kind, status, job_count, updated_at)
+  SELECT CASE WHEN kind IN ('semantic_extraction', 'index_rebuild') THEN kind ELSE '_unknown' END AS metric_kind,
+         status, count(*)::bigint, statement_timestamp()
+    FROM job
+   GROUP BY 1, 2;
+END
+$rebuild$;
 DELETE FROM _cme_schema_migrations WHERE version = 44;
 DO $pin$
 DECLARE
