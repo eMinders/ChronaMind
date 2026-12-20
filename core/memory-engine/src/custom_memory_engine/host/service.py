@@ -18,8 +18,7 @@ import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from email.utils import format_datetime
+from datetime import UTC, datetime
 from math import isfinite
 
 import structlog
@@ -40,6 +39,18 @@ from custom_memory_engine.engine.staleness import ClosureCache
 from custom_memory_engine.host.credentials import HostCredentials
 from custom_memory_engine.host.limits import ConcurrencyLimiter, RateLimiter, ResourceLimitError
 from custom_memory_engine.host.metrics import HostMetrics
+from custom_memory_engine.host.versioning import (
+    API_DEPRECATION_ENV,
+    API_SUNSET_ENV,
+    API_VERSION,
+    API_VERSION_HEADER,
+    DEPRECATION_HEADER,
+    MIN_DEPRECATION_WINDOW,
+    SUNSET_HEADER,
+    SUPPORTED_API_VERSIONS,
+    negotiate_api_version,
+    version_response_headers,
+)
 from custom_memory_engine.profile import Profile, ProfileError, resolve_profile
 from custom_memory_engine.queue.telemetry import OperationalTelemetry, read_operational_telemetry
 from custom_memory_engine.scope.access import Selector, resolve_read_set
@@ -55,59 +66,6 @@ DEV_MODE_ENV = "CME_HOST_DEV_MODE"
 RATE_LIMIT_RPS_ENV = "CME_HOST_RATE_LIMIT_RPS"
 #: How many selectors one call may name. Matches ``API_V2.md`` §6 (``MAX_SELECTORS = 16``, ``V2-D141``).
 MAX_READ_SELECTORS = MAX_READ_SCOPE_PREFIXES
-
-#: Wire-protocol version headers (``V2-D17``). The URL carries the major version (``/v1/call``), and the
-#: ``X-CME-API-Version`` header lets a caller negotiate the same major version explicitly. Every ``/v1/call``
-#: response advertises the negotiated version; an unsupported version is refused fail-closed, never guessed.
-API_VERSION = "1"
-API_VERSION_HEADER = "X-CME-API-Version"
-DEPRECATION_HEADER = "Deprecation"
-SUNSET_HEADER = "Sunset"
-SUPPORTED_API_VERSIONS: frozenset[str] = frozenset({API_VERSION})
-#: ``V2-D17`` minimum deprecation window: 90 days or one minor release, whichever is longer.
-MIN_DEPRECATION_WINDOW = timedelta(days=90)
-
-
-def negotiate_api_version(requested: str | None) -> str:
-    """Resolve an optional ``X-CME-API-Version`` request header to a supported canonical version.
-
-    An absent header means the route's major version. A present header must name a supported major version exactly
-    (an optional leading ``v`` mirrors the URL prefix). Anything else fails closed with ``validation_error`` and the
-    static detail ``api_version_unsupported`` — an unknown version is never silently downgraded to the current one.
-    """
-    if requested is None:
-        return API_VERSION
-    if isinstance(requested, str):
-        candidate = requested.strip()
-        normalized = candidate[1:] if candidate[:1] in ("v", "V") else candidate
-        if normalized in SUPPORTED_API_VERSIONS:
-            return normalized
-    raise EntryError("validation_error", "api_version_unsupported")
-
-
-def version_response_headers(
-    version: str = API_VERSION,
-    *,
-    deprecated_at: datetime | None = None,
-    sunset_at: datetime | None = None,
-) -> dict[str, str]:
-    """The response headers for one wire version: its version, plus ``Deprecation`` / ``Sunset`` when announced.
-
-    ``Deprecation`` uses the RFC 9745 structured-field date (``@<unix seconds>``) and ``Sunset`` the RFC 8594
-    HTTP-date. When only one end of the window is configured the other is derived from the policy's 90-day minimum,
-    so a deprecated deployment always announces both headers.
-    """
-    headers = {API_VERSION_HEADER: version}
-    if deprecated_at is None and sunset_at is None:
-        return headers
-    if deprecated_at is None:
-        assert sunset_at is not None
-        deprecated_at = sunset_at - MIN_DEPRECATION_WINDOW
-    if sunset_at is None:
-        sunset_at = deprecated_at + MIN_DEPRECATION_WINDOW
-    headers[DEPRECATION_HEADER] = f"@{int(deprecated_at.astimezone(UTC).timestamp())}"
-    headers[SUNSET_HEADER] = format_datetime(sunset_at.astimezone(UTC), usegmt=True)
-    return headers
 
 
 class _InstrumentedEmbedder:
@@ -255,6 +213,11 @@ class HostSettings:
                 raise EntryError("validation_error", f"{attribute}_invalid")
             normalized = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
             object.__setattr__(self, attribute, normalized)
+        if self.api_deprecation is not None and self.api_sunset is not None:
+            if self.api_sunset <= self.api_deprecation:
+                raise EntryError("validation_error", "api_sunset_not_after_deprecation")
+            if self.api_sunset - self.api_deprecation < MIN_DEPRECATION_WINDOW:
+                raise EntryError("validation_error", "api_deprecation_window_too_short")
 
 
 class HostService:
@@ -688,6 +651,15 @@ def settings_from_environment(environment: Mapping[str, str] | None = None) -> H
             return False
         raise EntryError("validation_error", f"{name.lower()}_invalid")
 
+    def parse_timestamp(name: str) -> datetime | None:
+        raw = env.get(name, "").strip()
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw)
+        except ValueError:
+            raise EntryError("validation_error", f"{name.lower()}_invalid") from None
+
     dev_mode = parse_bool(DEV_MODE_ENV, default=False)
     rate_limit_rps = parse_float(RATE_LIMIT_RPS_ENV, "0.0")
     if rate_limit_rps == 0.0 and not dev_mode:
@@ -739,10 +711,14 @@ def settings_from_environment(environment: Mapping[str, str] | None = None) -> H
         judge_floor=judge_floor_from_environment(env),
         dev_mode=dev_mode,
         enqueue_extraction=env.get("CME_ENQUEUE_SLOW_LANE", "0").strip().lower() in {"1", "true", "yes"},
+        api_deprecation=parse_timestamp(API_DEPRECATION_ENV),
+        api_sunset=parse_timestamp(API_SUNSET_ENV),
     )
 
 
 __all__ = [
+    "API_DEPRECATION_ENV",
+    "API_SUNSET_ENV",
     "API_VERSION",
     "API_VERSION_HEADER",
     "DEPRECATION_HEADER",

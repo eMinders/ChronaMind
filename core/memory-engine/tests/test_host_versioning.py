@@ -14,6 +14,8 @@ import pytest
 from custom_memory_engine.api.entry import Credential, EntryError
 from custom_memory_engine.host import HostCredentials, HostService, HostSettings, create_app
 from custom_memory_engine.host.service import (
+    API_DEPRECATION_ENV,
+    API_SUNSET_ENV,
     API_VERSION,
     API_VERSION_HEADER,
     DEPRECATION_HEADER,
@@ -21,9 +23,16 @@ from custom_memory_engine.host.service import (
     SUNSET_HEADER,
     SUPPORTED_API_VERSIONS,
     negotiate_api_version,
+    settings_from_environment,
 )
 
 TOKEN = "test-token-host-versioning"  # pragma: allowlist secret
+BASE_ENV = {
+    "CME_DATABASE_URL": "postgresql://u:p@127.0.0.1:5432/db",
+    "CME_RUNTIME_ROLE": "cme_rt",
+    "CME_PROVENANCE_KEY": "p" * 32,
+    "CME_DELETION_RECEIPT_KEY": "d" * 32,
+}
 
 
 def settings(**overrides: object) -> HostSettings:
@@ -102,3 +111,47 @@ async def test_the_http_host_advertises_its_version_and_rejects_an_unsupported_o
         assert refused.status_code == 400
         assert refused.json() == {"error": {"code": "validation_error", "detail": "api_version_unsupported"}}
         assert refused.headers[API_VERSION_HEADER.lower()] == API_VERSION
+
+
+def test_deprecation_and_sunset_are_read_from_the_environment() -> None:
+    parsed = settings_from_environment(
+        {
+            **BASE_ENV,
+            API_DEPRECATION_ENV: "2026-12-01T00:00:00+00:00",
+            API_SUNSET_ENV: "2027-03-01T00:00:00+00:00",
+        }
+    )
+    assert parsed.api_deprecation == datetime(2026, 12, 1, tzinfo=UTC)
+    assert parsed.api_sunset == datetime(2027, 3, 1, tzinfo=UTC)
+    service = HostService(parsed, HostCredentials({TOKEN: Credential("alice", "B")}))
+    headers = service.version_headers(API_VERSION)
+    assert headers[DEPRECATION_HEADER] == f"@{int(datetime(2026, 12, 1, tzinfo=UTC).timestamp())}"
+    assert headers[SUNSET_HEADER] == "Mon, 01 Mar 2027 00:00:00 GMT"
+
+
+@pytest.mark.parametrize("variable", [API_DEPRECATION_ENV, API_SUNSET_ENV])
+def test_malformed_version_window_environment_values_fail_closed(variable: str) -> None:
+    with pytest.raises(EntryError) as refused:
+        settings_from_environment({**BASE_ENV, variable: "not-a-timestamp"})
+    assert (refused.value.code, refused.value.detail) == ("validation_error", f"{variable.lower()}_invalid")
+    assert "not-a-timestamp" not in str(refused.value)
+
+
+def test_a_reversed_deprecation_window_is_refused() -> None:
+    deprecated_at = datetime(2027, 3, 1, tzinfo=UTC)
+    with pytest.raises(EntryError) as refused:
+        settings(api_deprecation=deprecated_at, api_sunset=deprecated_at - timedelta(days=1))
+    assert (refused.value.code, refused.value.detail) == ("validation_error", "api_sunset_not_after_deprecation")
+
+
+def test_a_deprecation_window_shorter_than_the_policy_minimum_is_refused() -> None:
+    deprecated_at = datetime(2026, 12, 1, tzinfo=UTC)
+    with pytest.raises(EntryError) as refused:
+        settings(
+            api_deprecation=deprecated_at,
+            api_sunset=deprecated_at + MIN_DEPRECATION_WINDOW - timedelta(seconds=1),
+        )
+    assert (refused.value.code, refused.value.detail) == ("validation_error", "api_deprecation_window_too_short")
+    exact = settings(api_deprecation=deprecated_at, api_sunset=deprecated_at + MIN_DEPRECATION_WINDOW)
+    assert exact.api_sunset is not None
+    assert exact.api_sunset - deprecated_at == MIN_DEPRECATION_WINDOW

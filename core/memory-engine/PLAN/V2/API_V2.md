@@ -511,10 +511,15 @@ made before a deletion must not be served after it (channel 11). *Errors:* `forb
 **`serve_export(ctx, snapshot_id) → ExportPayload`** (`V2-D99`)
 Returns a previously recorded export manifest and the frozen artifact ids it covers. Tier C only: serving a snapshot
 is a bulk read of the caller's read set, so Tier B cannot call it. A snapshot belonging to another user or missing from
-the caller's read scope is `forbidden` (indistinguishable from absent, `T-11`). A snapshot captured before a later
-deletion in the same user's namespace is refused with `precondition_failed` (`snapshot_invalidated_by_a_deletion`,
-channel 11), and an inconsistent manifest is `precondition_failed` (`snapshot_manifest_is_inconsistent`). *Errors:*
-`forbidden`, `precondition_failed`, `validation_error`.
+the caller's read scope is `forbidden` (indistinguishable from absent, `T-11`). Serving runs under the per-user
+deletion advisory lock and re-checks every frozen id against the caller's current read set and the artifact read
+policy: a snapshot captured before a later deletion in the same user's namespace is refused with
+`precondition_failed` (`snapshot_invalidated_by_a_deletion`, channel 11), a revoked grant, lowered visibility or
+retired row refuses the whole snapshot (`snapshot_not_readable`), an inconsistent manifest is
+`precondition_failed` (`snapshot_manifest_is_inconsistent`), and a fence that cannot acquire its read-committed lock
+is `precondition_failed` (`snapshot_not_servable`). A cross-scope `export` or `serve_export` writes the content-free
+`scope_read` audit row for the paths the caller's read set actually covered; a denied selector records nothing.
+*Errors:* `forbidden`, `precondition_failed`, `validation_error`.
 
 ### 4.10 Scope — Tier C only (`V2-D46`)
 

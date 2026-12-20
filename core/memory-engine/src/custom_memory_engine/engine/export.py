@@ -12,9 +12,12 @@ export turns into a leak. Serving a snapshot re-reads through the ordinary read 
 expiry lands in the served result as it lands everywhere else.
 
 **Channel 11, enforced.** ``captured_epoch`` is compared with the caller's *current* epoch (``MAX`` over the
-append-only ``deletion_request`` log) on every serve. A deletion advances it, so every snapshot taken before it stops
-being servable in the same instant the deletion commits — no trigger, no cache to invalidate, no window. The refusal
-is a static code, never a hint about what the deletion removed.
+append-only ``deletion_request`` log) on every serve under the same per-user advisory lock a deletion holds. A
+deletion advances it, so every snapshot taken before it stops being servable in the same instant the deletion
+commits — no trigger, no cache to invalidate, no window. Serving also re-checks every frozen id against the caller's
+current read set and the artifact read policy: a revoked grant, lowered visibility or retired row refuses the whole
+snapshot rather than serving a stale part of it. The refusal is a static code, never a hint about what the deletion
+or access change removed.
 
 **Bounded.** ``resource_limit`` is the contract's error for this operation, and it is real: a read set with more
 artifacts than :data:`MAX_EXPORT_ARTIFACTS` is refused rather than materialised. The count is stated in the error
@@ -33,7 +36,12 @@ from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
-from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
+from custom_memory_engine.deletion.closure import (
+    DeletionPolicyError,
+    StaleDeletionEpoch,
+    current_deletion_epoch,
+    guard_verification_commit,
+)
 from custom_memory_engine.scope.access import ReadSet, Selector, read_predicate_named
 from custom_memory_engine.scope.paths import MAX_READ_SCOPE_PREFIXES, ScopeError
 
@@ -298,19 +306,47 @@ def snapshot_id_for(user_id: str, epoch: int, digest: str) -> str:
     return "exp-" + hashlib.sha256(material).hexdigest()[:32]
 
 
+async def _manifest_ids_readable(
+    connection: AsyncConnection, read_set: ReadSet, ids: Sequence[str], schema_name: str
+) -> bool:
+    """Whether every frozen manifest id is still an active, non-retired row inside the caller's current read set.
+
+    The read predicate and lifecycle filters are the same ones :func:`_readable_ids` uses for a fresh export, so
+    serving can never return an id that a fresh export would omit. A revoked grant, a lowered visibility or a
+    concurrent RLS change makes at least one id vanish and refuses the whole snapshot.
+    """
+    if not ids:
+        return True
+    read_filter, parameters = read_predicate_named(read_set, "m.scope_path", "m.visibility")
+    async with connection.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                "SELECT m.id FROM {v} AS m WHERE {where} "
+                "AND m.id = ANY(%(ids)s::text[]) "
+                "AND m.status = 'active' AND m.lifecycle IS NOT NULL AND m.lifecycle <> 'retired' "
+                "AND m.recorded_range IS NOT NULL AND upper_inf(m.recorded_range)"
+            ).format(v=sql.Identifier(schema_name, "memory_version"), where=read_filter),
+            {**parameters, "ids": list(ids)},
+        )
+        readable = {str(row[0]) for row in await cursor.fetchall()}
+    return readable == set(ids)
+
+
 async def serve_snapshot(
     connection: AsyncConnection,
     *,
     user_id: str,
     snapshot_id: str,
+    read_set: ReadSet,
     schema_name: str = "cme_engine",
 ) -> tuple[ExportManifest, tuple[str, ...]]:
-    """Read one manifest back, refusing it if a deletion has intervened (channel 11). Returns ``(manifest, ids)``.
+    """Read one manifest back, refusing it if a deletion has intervened or any id is no longer readable.
 
-    ``require_current_deletion_epoch`` is the same guard a verification commit uses (``F5``): it takes the per-user
-    advisory lock and compares, so a serve racing a deletion either completes before it or is refused after it. There
-    is no third outcome, which is what makes this a guarantee rather than a check.
-    """
+    ``guard_verification_commit`` is the same lock-plus-epoch guard a verification commit uses (``F5``): it takes
+    the per-user advisory lock ``delete_memory`` holds before comparing the epoch, and the transaction keeps that lock
+    until commit. A serve racing a deletion therefore either commits before it or is refused after it; there is no
+    third outcome. After the guard, the frozen ids are re-checked against the caller's current read set under the
+    same transaction."""
     async with connection.cursor(row_factory=tuple_row) as cursor:
         await cursor.execute(
             sql.SQL(
@@ -322,18 +358,23 @@ async def serve_snapshot(
         row = await cursor.fetchone()
     if row is None:
         raise ExportError("snapshot_not_found")
-    try:
-        await require_current_deletion_epoch(connection, user_id, int(row[0]), schema_name=schema_name)
-    except Exception as error:  # noqa: BLE001 - StaleDeletionEpoch and its base both mean "not servable"
-        raise ExportError("snapshot_invalidated_by_a_deletion") from error
+    captured_epoch = int(row[0])
     ids = tuple(str(item) for item in (row[5] or []))
-    if manifest_digest(ids) != str(row[2]) or len(ids) != int(row[1]):
+    if manifest_digest(ids) != str(row[2]) or len(ids) != int(row[1]) or len(set(ids)) != len(ids):
         # A manifest that does not match its own digest is not a manifest. The append-only trigger makes this
         # unreachable in practice; checking it anyway means the serve never trusts a row more than arithmetic.
         raise ExportError("snapshot_manifest_is_inconsistent")
+    try:
+        await guard_verification_commit(connection, user_id, captured_epoch, schema_name=schema_name)
+    except StaleDeletionEpoch:
+        raise ExportError("snapshot_invalidated_by_a_deletion") from None
+    except DeletionPolicyError:
+        raise ExportError("snapshot_not_servable") from None
+    if not await _manifest_ids_readable(connection, read_set, ids, schema_name):
+        raise ExportError("snapshot_not_readable")
     return (
         ExportManifest(
-            snapshot_id, int(row[0]), int(row[1]), str(row[2]), tuple(str(p) for p in row[3]), row[4], False
+            snapshot_id, captured_epoch, int(row[1]), str(row[2]), tuple(str(p) for p in row[3]), row[4], False
         ),
         ids,
     )

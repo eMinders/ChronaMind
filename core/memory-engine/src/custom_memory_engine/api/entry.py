@@ -48,6 +48,7 @@ from custom_memory_engine.deletion.closure import DeletionPolicyError
 from custom_memory_engine.engine.channels import opens_contradiction
 from custom_memory_engine.engine.cost import CostStore
 from custom_memory_engine.engine.cost_accounting import CostEvent
+from custom_memory_engine.engine.export import ExportManifest, ExportPayload
 from custom_memory_engine.model.association import ASSOCIATION_TYPES
 from custom_memory_engine.model.axes import LIFECYCLES, Lifecycle
 from custom_memory_engine.scope.access import ReadSet, authorize_write, covers, row_visible
@@ -252,6 +253,11 @@ def _within_callers_namespace(principal: str, scope_path: str) -> bool:
         return parse_scope(scope_path).is_within(parse_scope("/u/" + principal + "/"))
     except ScopeError:
         return False
+
+
+def _read_set_covers_cross_path(read_set: ReadSet, scope_path: str) -> bool:
+    """Whether ``read_set`` admits ``scope_path`` through a cross-user grant (``project`` or ``shared`` only)."""
+    return row_visible(read_set, scope_path, "project") or row_visible(read_set, scope_path, "shared")
 
 
 # --- condition checks ----------------------------------------------------------------------------------
@@ -566,6 +572,20 @@ class Engine:
                 for item in items:
                     scope_path = getattr(item, "scope_path", None)
                     if isinstance(scope_path, str) and not _within_callers_namespace(ctx.principal, scope_path):
+                        cross.add(scope_path)
+            if isinstance(result, ExportPayload):
+                if result.artifact_ids:
+                    resolved = await self.resolver.resolve(ctx, result.artifact_ids)
+                    for info in resolved.values():
+                        if not _within_callers_namespace(ctx.principal, info.scope_path):
+                            cross.add(info.scope_path)
+            elif isinstance(result, ExportManifest):
+                # The manifest itself names the selected scope paths. Only a path the caller's read set actually
+                # covers was read from; a denied selector leaves no audit row.
+                for scope_path in result.scope_paths:
+                    if not _within_callers_namespace(ctx.principal, scope_path) and _read_set_covers_cross_path(
+                        ctx.read_set, scope_path
+                    ):
                         cross.add(scope_path)
         if not cross:
             return

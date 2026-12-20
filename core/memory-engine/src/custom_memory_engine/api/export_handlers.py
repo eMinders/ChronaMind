@@ -63,7 +63,7 @@ class ExportHandlers:
                 )
             except ExportError as exc:
                 code = "resource_limit" if exc.code == "export_exceeds_artifact_limit" else "validation_error"
-                raise EntryError(code, exc.code) from exc
+                raise EntryError(code, exc.code) from None
 
     async def serve_export(self, call: Call) -> ExportPayload:
         """Serve one manifest captured by the caller, unless a deletion has advanced its epoch (channel 11)."""
@@ -77,13 +77,14 @@ class ExportHandlers:
                     connection,
                     user_id=user,
                     snapshot_id=snapshot_id,
+                    read_set=call.ctx.read_set,
                     schema_name=self.runtime.schema_name,
                 )
             except ExportError as exc:
                 if exc.code == "snapshot_not_found":
                     # RLS hides another caller's manifest exactly like an absent one (T-11, T-18).
                     raise EntryError("forbidden") from None
-                raise EntryError("precondition_failed", exc.code) from exc
+                raise EntryError("precondition_failed", exc.code) from None
         return ExportPayload(
             snapshot_id=manifest.snapshot_id,
             captured_epoch=manifest.captured_epoch,

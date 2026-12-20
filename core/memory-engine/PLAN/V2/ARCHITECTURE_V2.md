@@ -390,7 +390,7 @@ operation a tier needs appears here, and nothing outside it exists.**
 | **Adjudicate** | `adjudicate`, `dissent`, `lift` | — | ✓ | User/system correction of `contested` items. **Deliberately not available to Tier B**: a reflection service must not be able to silence a conflict by adjudicating it, nor lift a user's dissent. |
 | **Maintain** | `purge_working`, `expire`, `rebuild_index`, `register_method` | — | ✓ | Administrative: admin role within Tier C (`V2-D47`); `purge_working` is scope-scoped and audited; the method registry is append-only. |
 | **Delete** | `delete` | **—** | ✓ | Tier B can never delete. It can only `retract_own` artifacts whose method it produced. |
-| **Export** | `export`, `serve_export` | — | ✓ | User-facing data export; excludes content whose deletion is pending. `serve_export` serves a recorded manifest's payload subject to channel 11 epoch invalidation (`V2-D99`). |
+| **Export** | `export`, `serve_export` | — | ✓ | User-facing data export; excludes content whose deletion is pending. `serve_export` serves a recorded manifest's payload subject to channel 11 epoch invalidation under the deletion advisory lock and re-checks every frozen id against current access (`V2-D99`). |
 | **Observe** | `stats`, `cost` | ✓ | ✓ | Support/coverage/usage/cost; never content of other scopes. |
 | **Scope** | `create_scope`, `grant_access`, `revoke_access`, `set_visibility`, `move` | — | ✓ | Scope administration (`V2-D46`, `V2-D113`); owner of the namespace only; Tier B can never change access or visibility. |
 

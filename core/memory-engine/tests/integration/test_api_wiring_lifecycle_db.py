@@ -9,6 +9,7 @@ role against the migrated schema, so what is asserted is the contract rather tha
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -16,12 +17,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from psycopg import AsyncConnection, sql
 
-from custom_memory_engine.api.entry import Engine
+from custom_memory_engine.api.entry import CallerContext, Credential, Engine, EntryError
 from custom_memory_engine.api.lifecycle_handlers import ConstraintList
 from custom_memory_engine.api.maintain_handlers import ExpiryReceipt
-from custom_memory_engine.api.runtime import Receipt
+from custom_memory_engine.api.runtime import Receipt, Runtime
 from custom_memory_engine.api.wiring import UNWIRED_OPERATIONS, wire_engine
-from custom_memory_engine.engine.export import ExportManifest
+from custom_memory_engine.engine.deletion import DeletionReceipt
+from custom_memory_engine.engine.export import ExportManifest, ExportPayload
 from custom_memory_engine.engine.statistics import ArtifactStats
 from custom_memory_engine.profile import parse_profile
 from custom_memory_engine.scope.access import Selector, resolve_read_set
@@ -30,6 +32,7 @@ from tests.integration.test_api_wiring_structure import (  # noqa: F401  (fixtur
     connect,
     database,
     forbidden,
+    make_version,
     rows,
 )
 from tests.integration.test_api_wiring_structure import world as structure_world
@@ -598,14 +601,24 @@ async def test_a_snapshot_made_before_a_deletion_is_not_served_after_it(database
         assert isinstance(snapshot, ExportManifest)
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.user_id', 'alice', true)")
-            manifest, ids = await serve_snapshot(conn, user_id="alice", snapshot_id=snapshot.snapshot_id)
+            manifest, ids = await serve_snapshot(
+                conn,
+                user_id="alice",
+                snapshot_id=snapshot.snapshot_id,
+                read_set=resolve_read_set("alice", [Selector.of("/u/alice/")], []),
+            )
             assert ids == ("v-a",) and manifest.captured_epoch == 0
         # the deletion the engine performs; it appends a `deletion_request` and therefore advances the epoch
         await engine.call(alice, "delete", {"scope": "memory", "target_ref": "v-a"})
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.user_id', 'alice', true)")
             with pytest.raises(ExportError) as refused:
-                await serve_snapshot(conn, user_id="alice", snapshot_id=snapshot.snapshot_id)
+                await serve_snapshot(
+                    conn,
+                    user_id="alice",
+                    snapshot_id=snapshot.snapshot_id,
+                    read_set=resolve_read_set("alice", [Selector.of("/u/alice/")], []),
+                )
             assert refused.value.code == "snapshot_invalidated_by_a_deletion"
 
 
@@ -928,7 +941,12 @@ async def test_an_export_after_an_unrelated_deletion_is_servable(database) -> No
         assert second.captured_epoch == 1
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.user_id', 'alice', true)")
-            manifest, ids = await serve_snapshot(conn, user_id="alice", snapshot_id=second.snapshot_id)
+            manifest, ids = await serve_snapshot(
+                conn,
+                user_id="alice",
+                snapshot_id=second.snapshot_id,
+                read_set=resolve_read_set("alice", [Selector.of("/u/alice/")], []),
+            )
         assert manifest.captured_epoch == 1 and ids == ("v-kept",)
 
 
@@ -948,7 +966,12 @@ async def test_an_epoch_change_with_an_identical_read_set_mints_a_new_servable_s
         assert first.snapshot_id != second.snapshot_id
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.user_id', 'alice', true)")
-            manifest, ids = await serve_snapshot(conn, user_id="alice", snapshot_id=second.snapshot_id)
+            manifest, ids = await serve_snapshot(
+                conn,
+                user_id="alice",
+                snapshot_id=second.snapshot_id,
+                read_set=resolve_read_set("alice", [Selector.of("/u/alice/")], []),
+            )
         assert (manifest.captured_epoch, ids) == (1, ("v-same",))
 
 
@@ -960,3 +983,195 @@ async def test_two_users_exporting_the_same_empty_set_each_get_their_own_snapsho
         assert isinstance(alice, ExportManifest) and isinstance(bob, ExportManifest)
         assert alice.manifest_digest == bob.manifest_digest
         assert alice.snapshot_id != bob.snapshot_id
+
+
+# --------------------------------- serving re-validates access, audits cross-scope reads, and serializes with deletion
+
+
+def granted_bob(owner: str = "alice") -> CallerContext:
+    """Bob reading his own namespace plus a granted owner's shared/project rows."""
+    read_set = resolve_read_set(
+        "bob", [Selector.of("/u/bob/"), Selector.of(f"/u/{owner}/", {"project", "shared"})], [f"/u/{owner}/"]
+    )
+    return CallerContext.from_credential(Credential("bob", "C"), write_scope="/u/bob/", read_set=read_set)
+
+
+async def test_serve_export_rechecks_every_frozen_id_against_current_access(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _):
+        await make_version(conn, "v-shared", "alice", visibility="shared")
+        grant_id = await engine.call(
+            caller("alice"), "grant_access", {"scope": "/u/alice/", "principal": "bob", "idempotency_key": "g"}
+        )
+        bob = granted_bob()
+        manifest = await engine.call(bob, "export", {"selectors": ["/u/alice/"]})
+        assert isinstance(manifest, ExportManifest) and manifest.artifact_count == 1
+        # Positive control: while the grant stands, the manifest is servable with every frozen id.
+        served = await engine.call(bob, "serve_export", {"snapshot_id": manifest.snapshot_id})
+        assert isinstance(served, ExportPayload) and served.artifact_ids == ("v-shared",)
+
+        await engine.call(caller("alice"), "revoke_access", {"grant_id": grant_id})
+        with pytest.raises(EntryError) as refused:
+            await engine.call(bob, "serve_export", {"snapshot_id": manifest.snapshot_id})
+        assert (refused.value.code, refused.value.detail) == ("precondition_failed", "snapshot_not_readable")
+
+        await engine.call(
+            caller("alice"), "grant_access", {"scope": "/u/alice/", "principal": "bob", "idempotency_key": "g2"}
+        )
+        await engine.call(caller("alice"), "set_visibility", {"artifact_id": "v-shared", "visibility": "private"})
+        with pytest.raises(EntryError) as refused:
+            await engine.call(bob, "serve_export", {"snapshot_id": manifest.snapshot_id})
+        assert (refused.value.code, refused.value.detail) == ("precondition_failed", "snapshot_not_readable")
+
+
+async def test_export_and_serve_record_a_cross_scope_read_only_when_granted(database) -> None:  # noqa: F811
+    async with world(database) as (conn, engine, _):
+        await make_version(conn, "v-shared", "alice", visibility="shared")
+        # A denied selector reads nothing, so it must not leave an audit row naming the scope it named.
+        sneaky = await engine.call(caller("bob"), "export", {"selectors": ["/u/alice/"]})
+        assert isinstance(sneaky, ExportManifest) and sneaky.artifact_count == 0
+        assert await rows(conn, "SELECT 1 FROM audit_event WHERE event_type = 'scope_read'") == []
+
+        await engine.call(
+            caller("alice"), "grant_access", {"scope": "/u/alice/", "principal": "bob", "idempotency_key": "g"}
+        )
+        bob = granted_bob()
+        manifest = await engine.call(bob, "export", {"selectors": ["/u/alice/"]})
+        assert isinstance(manifest, ExportManifest) and manifest.artifact_count == 1
+        served = await engine.call(bob, "serve_export", {"snapshot_id": manifest.snapshot_id})
+        assert isinstance(served, ExportPayload) and served.artifact_ids == ("v-shared",)
+
+        audit = await rows(
+            conn,
+            "SELECT user_id, event_type, details::text FROM audit_event WHERE event_type = 'scope_read' ORDER BY id",
+        )
+        assert len(audit) == 2, "one row for the export manifest and one for the served payload"
+        for user_id, event_type, details in audit:
+            assert (user_id, event_type) == ("bob", "scope_read")
+            rendered = str(details)
+            assert '"cross_scope_count": 1' in rendered
+            assert "/u/alice/" not in rendered and "v-shared" not in rendered and "alice" not in rendered
+
+
+async def test_a_paused_serve_holds_the_deletion_lock_until_commit(
+    database,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A serve that has passed the epoch guard keeps the per-user lock through commit, so a deletion cannot commit
+    between the guard and the serve; the deletion waits, and any later serve sees the advanced epoch."""
+    async with world(database) as (first_conn, engine, schema), connect(database) as second_conn:
+        await grounded(first_conn, "v-a", content="I live in Berlin")
+        role = engine.resolver.runtime.role  # type: ignore[attr-defined]
+        second_engine = wire_engine(Runtime(second_conn, role, schema))
+        alice = caller("alice", "C")
+        manifest = await engine.call(alice, "export", {"selectors": ["/u/alice/"]})
+        assert isinstance(manifest, ExportManifest)
+
+        locked, release = asyncio.Event(), asyncio.Event()
+        real_session = Runtime.session
+
+        @asynccontextmanager
+        async def paused_commit(runtime: Runtime, principal: str) -> AsyncIterator[AsyncConnection]:
+            async with real_session(runtime, principal) as conn:
+                yield conn
+                if runtime.connection is first_conn and not locked.is_set():
+                    cursor = await conn.execute(
+                        "SELECT EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() "
+                        "AND locktype='advisory' AND granted AND objid=(hashtext('alice')::bigint & 4294967295))"
+                    )
+                    if (await cursor.fetchone())[0]:  # type: ignore[index]
+                        locked.set()
+                        await release.wait()
+
+        monkeypatch.setattr(Runtime, "session", paused_commit)
+        serve_task = asyncio.create_task(engine.call(alice, "serve_export", {"snapshot_id": manifest.snapshot_id}))
+        delete_task: asyncio.Task[object] | None = None
+        try:
+            async with asyncio.timeout(8):
+                await locked.wait()
+                delete_task = asyncio.create_task(
+                    second_engine.call(alice, "delete", {"scope": "memory", "target_ref": "v-a"})
+                )
+                while True:
+                    cursor = await first_conn.execute(
+                        "SELECT EXISTS (SELECT FROM pg_locks WHERE pid=%s "
+                        "AND locktype='advisory' AND NOT granted AND objid=(hashtext('alice')::bigint & 4294967295) "
+                        "AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+                        (second_conn.info.backend_pid,),
+                    )
+                    if (await cursor.fetchone())[0]:  # type: ignore[index]
+                        break
+                    assert not delete_task.done(), "deletion committed while the serve still held the lock"
+                    await asyncio.sleep(0)
+        finally:
+            release.set()
+            outcomes = await asyncio.gather(serve_task, delete_task, return_exceptions=True)  # type: ignore[arg-type]
+        served, deleted = outcomes
+        assert isinstance(served, ExportPayload) and served.artifact_ids == ("v-a",), served
+        assert isinstance(deleted, DeletionReceipt), deleted
+        with pytest.raises(EntryError) as refused:
+            await second_engine.call(alice, "serve_export", {"snapshot_id": manifest.snapshot_id})
+        assert (refused.value.code, refused.value.detail) == (
+            "precondition_failed",
+            "snapshot_invalidated_by_a_deletion",
+        )
+
+
+async def test_a_serve_waiting_on_a_deletion_refuses_the_stale_snapshot(
+    database,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the deletion first, the serve blocks on the same advisory lock; once the deletion commits it must see
+    the advanced epoch and refuse rather than serve the pre-deletion ids."""
+    async with world(database) as (first_conn, engine, schema), connect(database) as second_conn:
+        await grounded(first_conn, "v-a", content="I live in Berlin")
+        role = engine.resolver.runtime.role  # type: ignore[attr-defined]
+        deletion_engine = wire_engine(Runtime(second_conn, role, schema))
+        alice = caller("alice", "C")
+        manifest = await engine.call(alice, "export", {"selectors": ["/u/alice/"]})
+        assert isinstance(manifest, ExportManifest)
+
+        locked, release = asyncio.Event(), asyncio.Event()
+        real_session = Runtime.session
+
+        @asynccontextmanager
+        async def paused_commit(runtime: Runtime, principal: str) -> AsyncIterator[AsyncConnection]:
+            async with real_session(runtime, principal) as conn:
+                yield conn
+                if runtime.connection is second_conn and not locked.is_set():
+                    cursor = await conn.execute(
+                        "SELECT EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() "
+                        "AND locktype='advisory' AND granted AND objid=(hashtext('alice')::bigint & 4294967295))"
+                    )
+                    if (await cursor.fetchone())[0]:  # type: ignore[index]
+                        locked.set()
+                        await release.wait()
+
+        monkeypatch.setattr(Runtime, "session", paused_commit)
+        delete_task = asyncio.create_task(
+            deletion_engine.call(alice, "delete", {"scope": "memory", "target_ref": "v-a"})
+        )
+        serve_task: asyncio.Task[object] | None = None
+        try:
+            async with asyncio.timeout(8):
+                await locked.wait()
+                serve_task = asyncio.create_task(
+                    engine.call(alice, "serve_export", {"snapshot_id": manifest.snapshot_id})
+                )
+                while True:
+                    cursor = await second_conn.execute(
+                        "SELECT EXISTS (SELECT FROM pg_locks WHERE pid=%s "
+                        "AND locktype='advisory' AND NOT granted AND objid=(hashtext('alice')::bigint & 4294967295) "
+                        "AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+                        (first_conn.info.backend_pid,),
+                    )
+                    if (await cursor.fetchone())[0]:  # type: ignore[index]
+                        break
+                    assert not serve_task.done(), "serve passed the fence while the deletion still held the lock"
+                    await asyncio.sleep(0)
+        finally:
+            release.set()
+            outcomes = await asyncio.gather(delete_task, serve_task, return_exceptions=True)  # type: ignore[arg-type]
+        deleted, served = outcomes
+        assert isinstance(deleted, DeletionReceipt), deleted
+        assert isinstance(served, EntryError), served
+        assert (served.code, served.detail) == ("precondition_failed", "snapshot_invalidated_by_a_deletion")
