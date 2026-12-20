@@ -164,6 +164,7 @@ VALUES: dict[str, object] = {
     "target_scope": "/u/alice/project/",
     "deletion_epoch": None,
     "selectors": [],
+    "snapshot_id": "exp-" + "0" * 32,
     "window": None,
     "segment": "p1",
     "principal": "bob",
@@ -268,7 +269,7 @@ async def test_the_same_principal_may_not_touch_in_one_tier_what_it_produced_in_
 
 async def test_the_tier_b_rules_hold_at_runtime() -> None:
     sut = engine()
-    for denied in ("delete", "adjudicate", "dissent", "export", "grant_access", "purge_working"):
+    for denied in ("delete", "adjudicate", "dissent", "export", "serve_export", "grant_access", "purge_working"):
         with pytest.raises(EntryError) as raised:
             await sut.call(ctx("B", admin=True), denied, valid_arguments(denied))
         assert raised.value.code == "forbidden", denied

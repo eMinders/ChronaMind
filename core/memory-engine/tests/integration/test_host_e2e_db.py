@@ -143,6 +143,8 @@ async def live(
     rate_limit_rps: float = 0.0,
     rate_limit_burst: int = 20,
     inflight_acquire_timeout: float = 0.05,
+    api_deprecation: datetime | None = None,
+    api_sunset: datetime | None = None,
 ) -> AsyncIterator[Live]:
     """A provisioned schema, a restricted role, a real uvicorn server on an ephemeral port, and three credentials.
 
@@ -171,6 +173,8 @@ async def live(
             deletion_key=deletion_key,
             embedder=embedder,  # type: ignore[arg-type]
             judge=judge,  # type: ignore[arg-type]
+            api_deprecation=api_deprecation,
+            api_sunset=api_sunset,
         )
         credentials = HostCredentials(
             {
@@ -1588,3 +1592,91 @@ async def test_expire_over_http_applies_default_facet_expiry_days_without_manual
         for facet in DEFAULT_FACET_EXPIRY_DAYS:
             assert statuses[f"abs-{facet}-overdue"] is True, facet
             assert statuses[f"abs-{facet}-fresh"] is False, facet
+
+
+# ------------------------------------------------------------------- V2-D17: wire versioning headers
+
+
+async def test_host_advertises_its_api_version_and_fails_closed_on_unsupported_versions(database) -> None:  # noqa: F811
+    """``V2-D17``: explicit version negotiation on ``/v1/call``; an unsupported version is refused, never guessed."""
+    async with live(database) as host:
+        negotiated = await call(host.client, host.alice_b, "query", request={"text": "memory", "scope": "/u/alice/"})
+        assert negotiated.status_code == 200, negotiated.text
+        assert negotiated.headers["x-cme-api-version"] == "1"
+
+        explicit = await host.client.post(
+            "/v1/call",
+            headers={**host.alice_b, "X-CME-API-Version": "1"},
+            json={"operation": "query", "arguments": {"request": {"text": "memory", "scope": "/u/alice/"}}},
+        )
+        assert explicit.status_code == 200, explicit.text
+        assert explicit.headers["x-cme-api-version"] == "1"
+
+        for unsupported in ("2", "v2", "not-a-version"):
+            refused = await host.client.post(
+                "/v1/call",
+                headers={**host.alice_b, "X-CME-API-Version": unsupported},
+                json={"operation": "query", "arguments": {"request": {"text": "memory", "scope": "/u/alice/"}}},
+            )
+            assert refused.status_code == 400, refused.text
+            assert refused.json() == {"error": {"code": "validation_error", "detail": "api_version_unsupported"}}
+            assert refused.headers["x-cme-api-version"] == "1"
+
+
+async def test_a_deprecated_wire_version_emits_deprecation_and_sunset_headers(database) -> None:  # noqa: F811
+    """``V2-D17``: the announced deprecation window travels in standard ``Deprecation`` / ``Sunset`` headers."""
+    deprecated_at = datetime(2026, 12, 1, tzinfo=UTC)
+    sunset_at = datetime(2027, 3, 1, tzinfo=UTC)
+    async with live(database, api_deprecation=deprecated_at, api_sunset=sunset_at) as host:
+        response = await call(host.client, host.alice_b, "query", request={"text": "memory", "scope": "/u/alice/"})
+        assert response.status_code == 200, response.text
+        assert response.headers["x-cme-api-version"] == "1"
+        assert response.headers["deprecation"] == f"@{int(deprecated_at.timestamp())}"
+        assert response.headers["sunset"] == "Mon, 01 Mar 2027 00:00:00 GMT"
+
+
+# ------------------------------------------------------------------- V2-D99: public serve_export
+
+
+async def test_serve_export_returns_the_manifest_payload_and_refuses_after_a_deletion(database) -> None:  # noqa: F811
+    """``V2-D99`` / channel 11: only the owning Tier C caller retrieves a snapshot, and never after a deletion."""
+    async with live(database) as host:
+        claim = await assert_claim(host.client, host.alice_b, "I live in Prague", "serve-export-1")
+        assert claim.status_code == 200, claim.text
+        claim_id = claim.json()["result"]["id"]
+
+        exported = await call(host.client, host.alice_c, "export", selectors=["/u/alice/"])
+        assert exported.status_code == 200, exported.text
+        manifest = exported.json()["result"]
+        snapshot_id = manifest["snapshot_id"]
+
+        served = await call(host.client, host.alice_c, "serve_export", snapshot_id=snapshot_id)
+        assert served.status_code == 200, served.text
+        payload = served.json()["result"]
+        assert payload["snapshot_id"] == snapshot_id
+        assert payload["captured_epoch"] == 0
+        assert payload["manifest_digest"] == manifest["manifest_digest"]
+        assert payload["artifact_count"] == len(payload["artifact_ids"])
+        assert claim_id in payload["artifact_ids"]
+
+        # Tier B never reaches a bulk export operation (TB9).
+        tier_b = await call(host.client, host.alice_b, "serve_export", snapshot_id=snapshot_id)
+        assert tier_b.status_code == 403, tier_b.text
+        # RLS hides another tenant's manifest exactly like an absent one.
+        foreign = await call(host.client, host.bob_c, "serve_export", snapshot_id=snapshot_id)
+        assert foreign.status_code == 403, foreign.text
+        unknown = await call(host.client, host.alice_c, "serve_export", snapshot_id="exp-" + "0" * 32)
+        assert unknown.status_code == 403, unknown.text
+        malformed = await call(host.client, host.alice_c, "serve_export", snapshot_id="")
+        assert malformed.status_code == 400, malformed.text
+        assert malformed.json()["error"]["code"] == "validation_error"
+
+        # A deletion advances the epoch: the older snapshot stops being servable in the same instant.
+        deleted = await call(host.client, host.alice_c, "delete", scope="all")
+        assert deleted.status_code == 200, deleted.text
+        stale = await call(host.client, host.alice_c, "serve_export", snapshot_id=snapshot_id)
+        assert stale.status_code == 412, stale.text
+        assert stale.json()["error"] == {
+            "code": "precondition_failed",
+            "detail": "snapshot_invalidated_by_a_deletion",
+        }

@@ -18,6 +18,7 @@ import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from math import isfinite
 
 import structlog
@@ -38,6 +39,18 @@ from custom_memory_engine.engine.staleness import ClosureCache
 from custom_memory_engine.host.credentials import HostCredentials
 from custom_memory_engine.host.limits import ConcurrencyLimiter, RateLimiter, ResourceLimitError
 from custom_memory_engine.host.metrics import HostMetrics
+from custom_memory_engine.host.versioning import (
+    API_DEPRECATION_ENV,
+    API_SUNSET_ENV,
+    API_VERSION,
+    API_VERSION_HEADER,
+    DEPRECATION_HEADER,
+    MIN_DEPRECATION_WINDOW,
+    SUNSET_HEADER,
+    SUPPORTED_API_VERSIONS,
+    negotiate_api_version,
+    version_response_headers,
+)
 from custom_memory_engine.profile import Profile, ProfileError, resolve_profile
 from custom_memory_engine.queue.telemetry import OperationalTelemetry, read_operational_telemetry
 from custom_memory_engine.scope.access import Selector, resolve_read_set
@@ -140,6 +153,10 @@ class HostSettings:
     #: Explicitly opt into dev mode (relaxes startup requirement for persistent ``CME_PROVENANCE_KEY``).
     dev_mode: bool = False
     enqueue_extraction: bool = False
+    #: ``V2-D17`` deprecation window for the current wire major version. Set both (or either, with the policy's
+    #: 90-day minimum deriving the other) to announce deprecation via ``Deprecation`` / ``Sunset`` response headers.
+    api_deprecation: datetime | None = None
+    api_sunset: datetime | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.pool_min, bool) or self.pool_min < 1:
@@ -188,6 +205,19 @@ class HostSettings:
             or not (0.0 <= self.tau_coverage <= 1.0)
         ):
             raise EntryError("validation_error", "tau_coverage_invalid")
+        for attribute in ("api_deprecation", "api_sunset"):
+            value = getattr(self, attribute)
+            if value is None:
+                continue
+            if not isinstance(value, datetime):
+                raise EntryError("validation_error", f"{attribute}_invalid")
+            normalized = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+            object.__setattr__(self, attribute, normalized)
+        if self.api_deprecation is not None and self.api_sunset is not None:
+            if self.api_sunset <= self.api_deprecation:
+                raise EntryError("validation_error", "api_sunset_not_after_deprecation")
+            if self.api_sunset - self.api_deprecation < MIN_DEPRECATION_WINDOW:
+                raise EntryError("validation_error", "api_deprecation_window_too_short")
 
 
 class HostService:
@@ -228,6 +258,18 @@ class HostService:
     def is_started(self) -> bool:
         """Whether the database connection pool has been opened."""
         return self._pool is not None
+
+    def negotiate_api_version(self, requested: str | None) -> str:
+        """Resolve the request's optional version header; ``validation_error/api_version_unsupported`` fails closed."""
+        return negotiate_api_version(requested)
+
+    def version_headers(self, version: str = API_VERSION) -> dict[str, str]:
+        """Response headers advertising ``version`` and, when configured, its deprecation window (``V2-D17``)."""
+        return version_response_headers(
+            version,
+            deprecated_at=self.settings.api_deprecation,
+            sunset_at=self.settings.api_sunset,
+        )
 
     @classmethod
     async def open(cls, settings: HostSettings, credentials: HostCredentials) -> HostService:
@@ -609,6 +651,15 @@ def settings_from_environment(environment: Mapping[str, str] | None = None) -> H
             return False
         raise EntryError("validation_error", f"{name.lower()}_invalid")
 
+    def parse_timestamp(name: str) -> datetime | None:
+        raw = env.get(name, "").strip()
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw)
+        except ValueError:
+            raise EntryError("validation_error", f"{name.lower()}_invalid") from None
+
     dev_mode = parse_bool(DEV_MODE_ENV, default=False)
     rate_limit_rps = parse_float(RATE_LIMIT_RPS_ENV, "0.0")
     if rate_limit_rps == 0.0 and not dev_mode:
@@ -660,20 +711,32 @@ def settings_from_environment(environment: Mapping[str, str] | None = None) -> H
         judge_floor=judge_floor_from_environment(env),
         dev_mode=dev_mode,
         enqueue_extraction=env.get("CME_ENQUEUE_SLOW_LANE", "0").strip().lower() in {"1", "true", "yes"},
+        api_deprecation=parse_timestamp(API_DEPRECATION_ENV),
+        api_sunset=parse_timestamp(API_SUNSET_ENV),
     )
 
 
 __all__ = [
+    "API_DEPRECATION_ENV",
+    "API_SUNSET_ENV",
+    "API_VERSION",
+    "API_VERSION_HEADER",
+    "DEPRECATION_HEADER",
     "DEV_MODE_ENV",
+    "MIN_DEPRECATION_WINDOW",
     "HostService",
     "HostSettings",
     "MAX_READ_SELECTORS",
     "PROFILE_ENV",
     "PROVENANCE_KEY_ENV",
     "RATE_LIMIT_RPS_ENV",
+    "SUPPORTED_API_VERSIONS",
+    "SUNSET_HEADER",
     "embedder_from_environment",
     "judge_floor_from_environment",
     "judge_from_environment",
+    "negotiate_api_version",
     "profile_from_environment",
     "settings_from_environment",
+    "version_response_headers",
 ]

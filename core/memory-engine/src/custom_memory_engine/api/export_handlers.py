@@ -28,10 +28,12 @@ from custom_memory_engine.api.runtime import Runtime
 from custom_memory_engine.engine.export import (
     ExportError,
     ExportManifest,
+    ExportPayload,
     export_snapshot,
     parse_selectors,
+    serve_snapshot,
 )
-from custom_memory_engine.scope.access import ReadEntry, ReadSet, Selector, SelectorMode
+from custom_memory_engine.scope.access import ReadSet, Selector, narrow_read_set
 
 
 class ExportHandlers:
@@ -61,7 +63,37 @@ class ExportHandlers:
                 )
             except ExportError as exc:
                 code = "resource_limit" if exc.code == "export_exceeds_artifact_limit" else "validation_error"
-                raise EntryError(code, exc.code) from exc
+                raise EntryError(code, exc.code) from None
+
+    async def serve_export(self, call: Call) -> ExportPayload:
+        """Serve one manifest captured by the caller, unless a deletion has advanced its epoch (channel 11)."""
+        snapshot_id = call.arguments.get("snapshot_id")
+        if not isinstance(snapshot_id, str) or not snapshot_id.strip():
+            raise EntryError("validation_error", "snapshot_id_required")
+        user = call.ctx.principal
+        async with self.runtime.session(user) as connection:
+            try:
+                manifest, ids = await serve_snapshot(
+                    connection,
+                    user_id=user,
+                    snapshot_id=snapshot_id,
+                    read_set=call.ctx.read_set,
+                    schema_name=self.runtime.schema_name,
+                )
+            except ExportError as exc:
+                if exc.code == "snapshot_not_found":
+                    # RLS hides another caller's manifest exactly like an absent one (T-11, T-18).
+                    raise EntryError("forbidden") from None
+                raise EntryError("precondition_failed", exc.code) from None
+        return ExportPayload(
+            snapshot_id=manifest.snapshot_id,
+            captured_epoch=manifest.captured_epoch,
+            artifact_count=manifest.artifact_count,
+            manifest_digest=manifest.manifest_digest,
+            scope_paths=manifest.scope_paths,
+            captured_at=manifest.captured_at,
+            artifact_ids=ids,
+        )
 
     @staticmethod
     def _narrow(read_set: ReadSet, requested: tuple[str | Selector, ...]) -> ReadSet:
@@ -73,33 +105,14 @@ class ExportHandlers:
         and never widens; re-resolving from the grant table here would double-apply that lookup and could disagree
         with the read set the rest of the call is using.
         """
-        entries: list[ReadEntry] = []
-        for item in requested:
-            selector = item if isinstance(item, Selector) else Selector.subtree(item)
-            path = selector.path.text
-            for entry in read_set.entries:
-                if path == entry.path:
-                    visibilities = entry.visibilities & selector.visibilities
-                    if not visibilities:
-                        continue
-                    mode: SelectorMode = "exact" if (entry.mode == "exact" or selector.mode == "exact") else "subtree"
-                    entries.append(ReadEntry(path, visibilities, mode))
-                elif entry.mode == "subtree" and path.startswith(entry.path):
-                    # A held subtree entry admits `private` only at its own anchor (`row_visible` / `_read_clauses`),
-                    # never at descendants; strip `private` before re-anchoring to a descendant path.
-                    visibilities = (entry.visibilities - {"private"}) & selector.visibilities
-                    if not visibilities:
-                        continue
-                    entries.append(ReadEntry(path, visibilities, selector.mode))
-        # An empty result is a real answer: the caller can read nothing inside those paths. `read_predicate_named`
-        # turns an empty read set into `false`, so the manifest is empty rather than a prefix of someone else's.
-        return ReadSet(tuple(entries), ())
+        selectors = tuple(item if isinstance(item, Selector) else Selector.subtree(item) for item in requested)
+        return narrow_read_set(read_set, selectors)
 
 
 def register_export_handlers(engine: Engine, runtime: Runtime) -> ExportHandlers:
     """Wire ``export`` onto ``engine``. The entry point's contract owns the tier and the condition codes."""
     handlers = ExportHandlers(runtime)
-    table: Mapping[str, Handler] = {"export": handlers.export}
+    table: Mapping[str, Handler] = {"export": handlers.export, "serve_export": handlers.serve_export}
     for name, handler in table.items():
         engine.register(name, handler)
     return handlers

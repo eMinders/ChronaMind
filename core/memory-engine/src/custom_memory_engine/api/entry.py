@@ -1,6 +1,6 @@
 """The public API entry point (``API_V2.md``).
 
-``api.contract`` enumerates the 34 operations as data. This module is the one runtime door to them. Without it each
+``api.contract`` enumerates the 35 operations as data. This module is the one runtime door to them. Without it each
 operation would re-implement authorisation, or none would. For every call it, in this order and before any resolver
 or handler runs a statement:
 
@@ -48,9 +48,10 @@ from custom_memory_engine.deletion.closure import DeletionPolicyError
 from custom_memory_engine.engine.channels import opens_contradiction
 from custom_memory_engine.engine.cost import CostStore
 from custom_memory_engine.engine.cost_accounting import CostEvent
+from custom_memory_engine.engine.export import ExportError, ExportManifest, ExportPayload, parse_selectors
 from custom_memory_engine.model.association import ASSOCIATION_TYPES
 from custom_memory_engine.model.axes import LIFECYCLES, Lifecycle
-from custom_memory_engine.scope.access import ReadSet, authorize_write, covers, row_visible
+from custom_memory_engine.scope.access import ReadSet, authorize_write, covers, narrow_read_set, row_visible
 from custom_memory_engine.scope.paths import ScopeError, parse_scope
 from custom_memory_engine.scope.provenance import is_opaque_reference
 
@@ -252,6 +253,28 @@ def _within_callers_namespace(principal: str, scope_path: str) -> bool:
         return parse_scope(scope_path).is_within(parse_scope("/u/" + principal + "/"))
     except ScopeError:
         return False
+
+
+def _covering_cross_paths(read_set: ReadSet, scope_path: str, visibility: str) -> set[str]:
+    """Read-set entry paths that admit a row at ``scope_path`` (``project`` or ``shared`` only).
+
+    Reporting the covering selector rather than every artifact's own nested scope keeps the audit bounded by the read
+    set itself (at most ``MAX_READ_SCOPE_PREFIXES``), the same shape the export manifest records.
+    """
+    return {entry.path for entry in read_set.entries if row_visible(ReadSet((entry,), ()), scope_path, visibility)}
+
+
+def _effective_export_paths(ctx: CallerContext, arguments: Mapping[str, object] | None) -> set[str]:
+    """The scope paths this export call's selectors actually narrowed its read set to.
+
+    A replay returns the saved manifest's ``scope_paths`` from an earlier call, so those cannot stand in for this
+    call's selection: only the selectors requested now, intersected with the caller's current read set, were read.
+    """
+    try:
+        selectors = parse_selectors((arguments or {}).get("selectors"))
+    except ExportError:
+        return set()
+    return {entry.path for entry in narrow_read_set(ctx.read_set, selectors).entries}
 
 
 # --- condition checks ----------------------------------------------------------------------------------
@@ -543,6 +566,7 @@ class Engine:
         spec: Operation,
         targets: Mapping[str, TargetInfo],
         result: object = None,
+        arguments: Mapping[str, object] | None = None,
     ) -> None:
         """``ARCHITECTURE_V2.md`` section 5 rule 6: log a read that reached outside the caller's own namespace.
 
@@ -566,6 +590,23 @@ class Engine:
                 for item in items:
                     scope_path = getattr(item, "scope_path", None)
                     if isinstance(scope_path, str) and not _within_callers_namespace(ctx.principal, scope_path):
+                        cross.add(scope_path)
+            if isinstance(result, ExportPayload):
+                if result.artifact_ids:
+                    resolved = await self.resolver.resolve(ctx, result.artifact_ids)
+                    for info in resolved.values():
+                        if _within_callers_namespace(ctx.principal, info.scope_path):
+                            continue
+                        covering = _covering_cross_paths(ctx.read_set, info.scope_path, info.visibility)
+                        # A valid serve only returns ids its read set covers. If a resolver reports a foreign row
+                        # no entry covers, report its own scope so the audit never under-reports; an anomalous set
+                        # still fails closed on the recorder's bound.
+                        cross.update(covering or {info.scope_path})
+            elif isinstance(result, ExportManifest):
+                # A replay returns the saved manifest's selector paths, possibly from an earlier broader request.
+                # Audit this call's effective selection: only paths its current read set narrowed selectors to.
+                for scope_path in _effective_export_paths(ctx, arguments):
+                    if not _within_callers_namespace(ctx.principal, scope_path):
                         cross.add(scope_path)
         if not cross:
             return
@@ -611,7 +652,7 @@ class Engine:
             result = await handler(call)
             # 5. Rule 6: a read that left the caller's namespace leaves one content-free `scope_read` row. It runs
             # after the handler so a refused read records nothing, and a failure to record fails the call closed.
-            await self._record_scope_read(ctx, spec, call.targets, result)
+            await self._record_scope_read(ctx, spec, call.targets, result, args)
             return result
         except EntryError as error:
             raise self._contract_error(spec, error) from None
