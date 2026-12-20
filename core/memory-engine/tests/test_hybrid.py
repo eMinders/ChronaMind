@@ -103,6 +103,9 @@ def test_a_cutover_fallback_requires_a_distinct_model_and_supported_width() -> N
     with pytest.raises(RecallError) as missing_model:
         RecallQuery(text="x", embedding=(0.1,) * 384, embedding_model="model", fallback_embedding=(0.2,) * 384)
     assert missing_model.value.code == "nonblank_fallback_embedding_model_required"
+    with pytest.raises(RecallError) as fallback_only:
+        RecallQuery(text="x", fallback_embedding=(0.2,) * 384, fallback_embedding_model="old-model")
+    assert fallback_only.value.code == "fallback_embedding_requires_primary_embedding"
 
 
 def test_a_query_modelled_search_requires_the_model_name_the_dense_arm_filters_on() -> None:

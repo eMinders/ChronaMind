@@ -1021,7 +1021,13 @@ class ReadHandlers:
             if embedded is not None:
                 embedding, embedding_model = embedded
                 try:
-                    return RecallQuery(text=text, embedding=embedding, embedding_model=embedding_model)
+                    return RecallQuery(
+                        text=text,
+                        embedding=embedding,
+                        embedding_model=embedding_model,
+                        fallback_embedding=fallback_embedding,
+                        fallback_embedding_model=fallback_model if isinstance(fallback_model, str) else None,
+                    )
                 except RecallError as exc:
                     raise EntryError("validation_error", exc.code) from None
         try:

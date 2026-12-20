@@ -47,6 +47,12 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` Â
 | `041_operations_telemetry.sql` | Migration 41 (`V2-D144`, `T-45`, `T-48`): `queue_metrics_aggregate`, `erasure_journal_status`, and `maintenance_status` with statement-level `SECURITY DEFINER` triggers on `job` and `deletion_request`, exposing read-only tenant-free operational telemetry without granting `BYPASSRLS`. |
 | `042_paper_source_type.sql` | Migration 42 (`V2-D41`): admits `paper` as a declared evidence source and keeps the source shape trigger aligned with the grounding and transaction contracts. |
 | `043_embedding_cutover.sql` | Migration 43 (`V2-D142`): adds entity vector slots and HNSW indexes for every supported embedding dimension during model cutover. |
+
+During a cutover, callers may provide `embedding`/`embedding_model` for the target model plus
+`fallback_embedding`/`fallback_embedding_model` for the retiring model. The dense arm interleaves the two model-local
+rankings before reciprocal-rank fusion. Operators enqueue `worker.reembedding.job_for(...)` with the target model. The
+worker reads bounded keyset pages, embeds outside write transactions, and fences every page and write with the tenant's
+deletion epoch.
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 

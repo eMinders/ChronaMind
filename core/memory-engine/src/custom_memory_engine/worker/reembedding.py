@@ -10,16 +10,15 @@ from pydantic import JsonValue
 
 from custom_memory_engine.deletion.closure import current_deletion_epoch, require_current_deletion_epoch
 from custom_memory_engine.engine.ingest import attach_embedding
+from custom_memory_engine.queue.contracts import NewJob
 from custom_memory_engine.security.scoping import tenant_scope
 from custom_memory_engine.semantic.contracts import Embedder
 
 JOB_KIND = "embedding_backfill"
 
 
-def job_for(*, user_id: str, target_model: str, job_id: str, idempotency_key: str):
+def job_for(*, user_id: str, target_model: str, job_id: str, idempotency_key: str) -> NewJob:
     """Build an idempotent queue entry for one tenant's target model."""
-    from custom_memory_engine.queue.contracts import NewJob
-
     if not target_model.strip():
         raise ValueError("embedding_backfill_model_required")
     return NewJob(
@@ -49,7 +48,7 @@ async def load_backfill_page(
             await cursor.execute(
                 sql.SQL(
                     "SELECT v.id, v.content FROM {v} AS v "
-                    "WHERE v.user_id = %s AND NOT EXISTS ("
+                    "WHERE v.user_id = %s AND v.status = 'active' AND NOT EXISTS ("
                     "SELECT 1 FROM {e} AS e WHERE e.version_id = v.id AND e.user_id = v.user_id "
                     "AND e.embedding_model = %s) "
                     "AND (%s IS NULL OR v.id > %s) ORDER BY v.id LIMIT %s"
@@ -75,7 +74,8 @@ async def backfill(
     """Embed and persist all missing target vectors, with model calls outside the write transaction."""
     if target_model.strip() != embedder.model:
         raise ValueError("embedding_backfill_model_mismatch")
-    epoch = await current_deletion_epoch(connection, user_id, schema_name=schema_name)
+    async with tenant_scope(connection, user_id, role=role):
+        epoch = await current_deletion_epoch(connection, user_id, schema_name=schema_name)
     total = 0
     after_id: str | None = None
     while True:
@@ -91,6 +91,19 @@ async def backfill(
         )
         if not batch:
             break
+        page_after_id = batch[-1][0]
+        active_ids = await load_active_ids(
+            connection,
+            user_id=user_id,
+            version_ids=tuple(version_id for version_id, _ in batch),
+            schema_name=schema_name,
+            role=role,
+            epoch=epoch,
+        )
+        batch = tuple(row for row in batch if row[0] in active_ids)
+        if not batch:
+            after_id = page_after_id
+            continue
         vectors = await embedder.embed([content for _, content in batch])
         if len(vectors) != len(batch):
             raise ValueError("embedding_backfill_cardinality_mismatch")
@@ -106,8 +119,30 @@ async def backfill(
                     schema_name=schema_name,
                 )
                 total += 1
-        after_id = batch[-1][0]
+        after_id = page_after_id
     return total
 
 
-__all__ = ["JOB_KIND", "backfill", "job_for", "load_backfill_page"]
+async def load_active_ids(
+    connection: AsyncConnection,
+    *,
+    user_id: str,
+    version_ids: tuple[str, ...],
+    schema_name: str,
+    role: str,
+    epoch: int,
+) -> set[str]:
+    """Revalidate page membership immediately before model invocation."""
+    async with tenant_scope(connection, user_id, role=role):
+        await require_current_deletion_epoch(connection, user_id, epoch, schema_name=schema_name)
+        async with connection.cursor(row_factory=tuple_row) as cursor:
+            await cursor.execute(
+                sql.SQL("SELECT id FROM {v} WHERE user_id = %s AND status = 'active' AND id = ANY(%s)").format(
+                    v=sql.Identifier(schema_name, "memory_version")
+                ),
+                (user_id, list(version_ids)),
+            )
+            return {str(row[0]) for row in await cursor.fetchall()}
+
+
+__all__ = ["JOB_KIND", "backfill", "job_for", "load_active_ids", "load_backfill_page"]

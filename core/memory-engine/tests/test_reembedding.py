@@ -50,6 +50,7 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
         return None
 
     monkeypatch.setattr(reembedding, "load_backfill_page", page)
+    monkeypatch.setattr(reembedding, "load_active_ids", lambda *_args, version_ids, **_kwargs: _async_ids(version_ids))
     monkeypatch.setattr(reembedding, "tenant_scope", no_scope)
     monkeypatch.setattr(reembedding, "attach_embedding", attach)
     monkeypatch.setattr(reembedding, "current_deletion_epoch", epoch)
@@ -70,3 +71,7 @@ async def test_backfill_keyset_pages_are_bounded_and_do_not_skip_rows(monkeypatc
     assert cursors == [None, "b", "d", "e"]
     assert embedded_batches == [["one", "two"], ["three", "four"], ["five"]]
     assert attached == ["a", "b", "c", "d", "e"]
+
+
+async def _async_ids(version_ids: tuple[str, ...]) -> set[str]:
+    return set(version_ids)

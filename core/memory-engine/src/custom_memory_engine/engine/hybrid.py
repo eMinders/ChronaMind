@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from math import isfinite
 from re import findall
 from typing import Literal, LiteralString, Protocol, cast, runtime_checkable
@@ -84,6 +85,8 @@ class RecallQuery:
         if self.embedding is None:
             if self.embedding_model is not None:
                 raise RecallError("embedding_model_without_embedding")
+            if self.fallback_embedding is not None or self.fallback_embedding_model is not None:
+                raise RecallError("fallback_embedding_requires_primary_embedding")
             return
         if not self.embedding:
             raise RecallError("nonempty_query_embedding_required")
@@ -414,7 +417,7 @@ async def hybrid_recall(
         dense_queries = [(query.embedding, query.embedding_model)]
         if query.fallback_embedding is not None and query.fallback_embedding_model is not None:
             dense_queries.append((query.fallback_embedding, query.fallback_embedding_model))
-        dense_ids: list[str] = []
+        dense_rankings: list[tuple[str, ...]] = []
         for dense_embedding, dense_model in dense_queries:
             column, slot_type = slot_for_dimension(len(dense_embedding))
             async with connection.cursor(row_factory=tuple_row) as cursor:
@@ -445,7 +448,10 @@ async def hybrid_recall(
                         "depth": depth,
                     },
                 )
-                dense_ids.extend(str(row[0]) for row in await cursor.fetchall())
+                dense_rankings.append(tuple(str(row[0]) for row in await cursor.fetchall()))
+        dense_ids = [
+            version_id for ranks in zip_longest(*dense_rankings, fillvalue=None) for version_id in ranks if version_id
+        ]
         arms.append(ArmRanking("dense", tuple(dict.fromkeys(dense_ids))))
 
     informative_lexical: tuple[str, ...] | None = None
