@@ -9,8 +9,12 @@ from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
+import structlog
+
 from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger
 from custom_memory_engine.semantic.slow_lane import JobFailure
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -87,11 +91,16 @@ def measure(
                 cost_usd=price,
                 latency_ms=Decimal(usage.elapsed_ns) / 1_000_000,
             )
-            async with ledger() as costs:
-                if capped:
-                    await costs.settle(user, event)
-                else:
-                    await costs.record(user, event)
+            try:
+                async with ledger() as costs:
+                    if capped:
+                        await costs.settle(user, event)
+                    else:
+                        await costs.record(user, event)
+            except Exception:
+                # Accounting is best effort after the provider has returned. A failed
+                # settlement leaves the reservation for expiry and must not rebill the call.
+                logger.exception("llm_cost_accounting_failed", operation=operation, capped=capped)
 
         return finish
 

@@ -68,6 +68,7 @@ class ProviderCircuit:
     failures: int = 0
     until: float = 0
     probing: bool = False
+    generation: int = 0
 
     async def send(
         self, client: httpx.AsyncClient, route: str, payload: Mapping[str, object], attempt: int
@@ -75,22 +76,26 @@ class ProviderCircuit:
         remaining = self.until - time.monotonic()
         if remaining > 0 or self.probing:
             raise CircuitOpenError(remaining)
+        request_generation = self.generation
         probe = self.probing = bool(self.until)
         try:
             response = await post(client, route, payload, attempt=attempt)
         finally:
             if probe:
                 self.probing = False
-        # A late response from before the trip cannot close a newer circuit.
-        if self.until and not probe:
+        # Responses from an earlier circuit generation cannot affect recovery.
+        if request_generation != self.generation:
             return response
         if response.status_code == 429 or 500 <= response.status_code < 600:
             self.failures += 1
             if self.failures >= 3:
                 delay = max(30, retry_after_seconds(response.headers.get("Retry-After", "")))
+                self.generation += 1
                 self.until = time.monotonic() + delay
                 raise CircuitOpenError(delay)
         else:
+            if probe:
+                self.generation += 1
             self.failures = self.until = 0
         return response
 

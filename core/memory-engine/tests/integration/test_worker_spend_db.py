@@ -11,6 +11,7 @@ from structlog.testing import capture_logs
 
 from custom_memory_engine.api.runtime import Receipt, Runtime
 from custom_memory_engine.api.wiring import wire_engine
+from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger
 from custom_memory_engine.integrations.openai_compatible import (
     ChatClient,
     OpenAiCompatibleAdjudicator,
@@ -33,6 +34,38 @@ def response(body, inputs=10):
             "usage": {"prompt_tokens": inputs, "completion_tokens": 2},
         },
     )
+
+
+async def test_unrelated_incomplete_cost_rows_do_not_block_worker_admission(database):  # noqa: F811
+    async with world(database) as w:
+        ledger = CostLedger(w.owner, schema_name=w.schema)
+        await ledger.record(
+            "alice",
+            CostEvent(
+                operation_id="tier-b-operation",
+                idempotency_key="tier-b-idempotency",
+                operation="infer_facet",
+                provider="cognition",
+                model="local",
+                configuration_id="development",
+                attempt=1,
+                outcome="success",
+            ),
+        )
+        pending = CostEvent(
+            operation_id="worker-operation",
+            idempotency_key="worker-idempotency",
+            operation="semantic_extraction",
+            provider="fixture",
+            model="local",
+            configuration_id="worker_v1",
+            attempt=1,
+            outcome="failure",
+            embedding_tokens=0,
+        )
+        admitted = await ledger.reserve("alice", pending, tokens=10, token_cap=100, usd=None, usd_cap=None)
+        await w.owner.commit()
+        assert admitted
 
 
 async def test_worker_settles_extraction_and_adjudication_outside_transactions(database):  # noqa: F811

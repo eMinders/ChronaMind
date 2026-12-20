@@ -146,13 +146,21 @@ class CostLedger:
         """
         async with self.connection.cursor(row_factory=tuple_row) as cursor:
             await cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", ("cme:cost", user_id))
+            worker_configuration = _digest(pending.configuration_id)
             await cursor.execute(
-                sql.SQL("""SELECT count(*), count(input_tokens + output_tokens::numeric),
-                coalesce(sum(input_tokens::numeric + output_tokens),0), count(cost_usd), coalesce(sum(cost_usd),0)
+                sql.SQL("""SELECT count(*),
+                count(*) FILTER (WHERE configuration_id=%s AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL),
+                coalesce(
+                    sum(
+                        coalesce(input_tokens::numeric, 0) + coalesce(output_tokens, 0) + coalesce(embedding_tokens, 0)
+                    ), 0
+                ),
+                count(*) FILTER (WHERE configuration_id=%s AND cost_usd IS NOT NULL),
+                coalesce(sum(cost_usd), 0)
                 FROM {} WHERE user_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'""").format(
                     self.table
                 ),
-                (user_id,),
+                (worker_configuration, worker_configuration, user_id),
             )
             row = await cursor.fetchone()
             assert row is not None

@@ -15,7 +15,12 @@ from custom_memory_engine.integrations import wire
 from custom_memory_engine.integrations.anthropic_messages import MessagesClient
 from custom_memory_engine.integrations.attempts import AttemptUsage, llm_admission, observer
 from custom_memory_engine.integrations.openai_compatible import ChatClient
-from custom_memory_engine.integrations.wire import MAX_COOLDOWN_SECONDS, ModelError, ProviderStatusError
+from custom_memory_engine.integrations.wire import (
+    MAX_COOLDOWN_SECONDS,
+    ModelError,
+    ProviderCircuit,
+    ProviderStatusError,
+)
 
 
 class Meter:
@@ -204,3 +209,27 @@ async def test_a_durable_refusal_with_retry_after_is_still_terminal(implementati
         observer.reset(token)
         await client.aclose()
     assert meter.reservations == len(meter.finished) == 1 and not meter.finished[0].success
+
+
+async def test_stale_response_after_probe_recovery_is_ignored(monkeypatch):
+    circuit = ProviderCircuit()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_post(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return httpx.Response(200)
+
+    monkeypatch.setattr(wire, "post", delayed_post)
+    stale = asyncio.create_task(circuit.send(Mock(), "route", {"model": "local"}, 1))
+    await started.wait()
+    circuit.generation = 2
+    circuit.failures = 0
+    circuit.until = 0
+    release.set()
+    response = await stale
+    assert response.status_code == 200
+    assert circuit.generation == 2
+    assert circuit.failures == 0
+    assert circuit.until == 0

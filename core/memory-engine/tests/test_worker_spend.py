@@ -60,3 +60,59 @@ async def test_malformed_completion_is_metered_once(stage, implementation):
 def test_bad_spend_configuration_stops_startup(env):
     with pytest.raises(ValueError, match="^cme_llm_"):
         SpendPolicy.from_environment(env)
+
+
+async def test_ledger_failure_does_not_replace_successful_response():
+    costs = AsyncMock(spec=CostLedger)
+    costs.record.side_effect = RuntimeError("ledger unavailable")
+
+    @asynccontextmanager
+    async def ledger():
+        yield costs
+
+    def send(request):
+        return httpx.Response(
+            200,
+            json={
+                "usage": {"input_tokens": 3, "output_tokens": 1},
+                "choices": [{"message": {"content": "ok"}}],
+            },
+        )
+
+    client = ChatClient("http://offline.invalid", "fixture", "local", transport=httpx.MockTransport(send))
+    try:
+        with measure(ledger, SpendPolicy(usd_per_million=Decimal(2)), "alice", "semantic_extraction"):
+            completion = await client.complete([])
+    finally:
+        await client.aclose()
+    assert completion.text == "ok"
+    costs.record.assert_awaited_once()
+
+
+async def test_capped_ledger_failure_does_not_replace_successful_response():
+    costs = AsyncMock(spec=CostLedger)
+    costs.reserve.return_value = True
+    costs.settle.side_effect = RuntimeError("ledger unavailable")
+
+    @asynccontextmanager
+    async def ledger():
+        yield costs
+
+    def send(request):
+        return httpx.Response(
+            200,
+            json={
+                "usage": {"input_tokens": 3, "output_tokens": 1},
+                "choices": [{"message": {"content": "ok"}}],
+            },
+        )
+
+    client = ChatClient("http://offline.invalid", "fixture", "local", transport=httpx.MockTransport(send))
+    try:
+        with measure(ledger, SpendPolicy(tokens=100), "alice", "semantic_extraction"):
+            completion = await client.complete([])
+    finally:
+        await client.aclose()
+    assert completion.text == "ok"
+    costs.reserve.assert_awaited_once()
+    costs.settle.assert_awaited_once()
