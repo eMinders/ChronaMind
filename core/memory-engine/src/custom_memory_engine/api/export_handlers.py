@@ -33,7 +33,7 @@ from custom_memory_engine.engine.export import (
     parse_selectors,
     serve_snapshot,
 )
-from custom_memory_engine.scope.access import ReadEntry, ReadSet, Selector, SelectorMode
+from custom_memory_engine.scope.access import ReadSet, Selector, narrow_read_set
 
 
 class ExportHandlers:
@@ -105,27 +105,8 @@ class ExportHandlers:
         and never widens; re-resolving from the grant table here would double-apply that lookup and could disagree
         with the read set the rest of the call is using.
         """
-        entries: list[ReadEntry] = []
-        for item in requested:
-            selector = item if isinstance(item, Selector) else Selector.subtree(item)
-            path = selector.path.text
-            for entry in read_set.entries:
-                if path == entry.path:
-                    visibilities = entry.visibilities & selector.visibilities
-                    if not visibilities:
-                        continue
-                    mode: SelectorMode = "exact" if (entry.mode == "exact" or selector.mode == "exact") else "subtree"
-                    entries.append(ReadEntry(path, visibilities, mode))
-                elif entry.mode == "subtree" and path.startswith(entry.path):
-                    # A held subtree entry admits `private` only at its own anchor (`row_visible` / `_read_clauses`),
-                    # never at descendants; strip `private` before re-anchoring to a descendant path.
-                    visibilities = (entry.visibilities - {"private"}) & selector.visibilities
-                    if not visibilities:
-                        continue
-                    entries.append(ReadEntry(path, visibilities, selector.mode))
-        # An empty result is a real answer: the caller can read nothing inside those paths. `read_predicate_named`
-        # turns an empty read set into `false`, so the manifest is empty rather than a prefix of someone else's.
-        return ReadSet(tuple(entries), ())
+        selectors = tuple(item if isinstance(item, Selector) else Selector.subtree(item) for item in requested)
+        return narrow_read_set(read_set, selectors)
 
 
 def register_export_handlers(engine: Engine, runtime: Runtime) -> ExportHandlers:

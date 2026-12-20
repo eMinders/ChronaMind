@@ -67,6 +67,8 @@ async def grounded(
     user: str = "alice",
     content: str = "I moved to Berlin",
     created: bool = True,
+    scope_path: str | None = None,
+    visibility: str = "private",
 ) -> None:
     """One asserted claim owned by ``user``, with its evidence — and its creator when ``created``.
 
@@ -81,14 +83,15 @@ async def grounded(
             "predicate_key, single_valued, content, event_range, recorded_range, layer, scope_path, visibility, "
             "retention, created_by, created_tier) "
             "VALUES (%s, %s, %s, 'active', 'asserted', 'claim', 'self', 'statement', false, %s, "
-            "tstzrange(%s, NULL), tstzrange(clock_now(), NULL), 'semantic', %s, 'private', 'durable', %s, %s)",
+            "tstzrange(%s, NULL), tstzrange(clock_now(), NULL), 'semantic', %s, %s, 'durable', %s, %s)",
             (
                 version_id,
                 version_id,
                 user,
                 content,
                 T0,
-                f"/u/{user}/",
+                scope_path or f"/u/{user}/",
+                visibility,
                 user if created else None,
                 "B" if created else None,
             ),
@@ -988,11 +991,9 @@ async def test_two_users_exporting_the_same_empty_set_each_get_their_own_snapsho
 # --------------------------------- serving re-validates access, audits cross-scope reads, and serializes with deletion
 
 
-def granted_bob(owner: str = "alice") -> CallerContext:
-    """Bob reading his own namespace plus a granted owner's shared/project rows."""
-    read_set = resolve_read_set(
-        "bob", [Selector.of("/u/bob/"), Selector.of(f"/u/{owner}/", {"project", "shared"})], [f"/u/{owner}/"]
-    )
+def granted_bob(scope: str = "/u/alice/") -> CallerContext:
+    """Bob reading his own namespace plus a granted owner's scope (shared/project rows only)."""
+    read_set = resolve_read_set("bob", [Selector.of("/u/bob/"), Selector.of(scope, {"project", "shared"})], [scope])
     return CallerContext.from_credential(Credential("bob", "C"), write_scope="/u/bob/", read_set=read_set)
 
 
@@ -1050,6 +1051,71 @@ async def test_export_and_serve_record_a_cross_scope_read_only_when_granted(data
             rendered = str(details)
             assert '"cross_scope_count": 1' in rendered
             assert "/u/alice/" not in rendered and "v-shared" not in rendered and "alice" not in rendered
+
+
+async def test_serving_shared_artifacts_in_more_than_sixteen_scopes_is_audited_by_covering_selector(
+    database,  # noqa: F811
+) -> None:
+    """One granted subtree selector covers every artifact scope; the audit counts selectors, never artifact paths."""
+    async with world(database) as (conn, engine, _):
+        for index in range(17):
+            await grounded(
+                conn,
+                f"v-shared-{index}",
+                scope_path=f"/u/alice/p/x{index}/",
+                visibility="shared",
+            )
+        await engine.call(
+            caller("alice"), "grant_access", {"scope": "/u/alice/", "principal": "bob", "idempotency_key": "g"}
+        )
+        bob = granted_bob()
+        manifest = await engine.call(bob, "export", {"selectors": ["/u/alice/"]})
+        assert isinstance(manifest, ExportManifest) and manifest.artifact_count == 17
+        served = await engine.call(bob, "serve_export", {"snapshot_id": manifest.snapshot_id})
+        assert isinstance(served, ExportPayload) and len(served.artifact_ids) == 17
+
+        audit = await rows(
+            conn,
+            "SELECT user_id, event_type, details::text FROM audit_event WHERE event_type = 'scope_read' ORDER BY id",
+        )
+        assert len(audit) == 2, "one row for the export manifest and one for the served payload"
+        for user_id, event_type, details in audit:
+            assert (user_id, event_type) == ("bob", "scope_read")
+            rendered = str(details)
+            assert '"cross_scope_count": 1' in rendered
+            assert "/u/alice/" not in rendered and "x16" not in rendered and "v-shared" not in rendered
+
+
+async def test_a_replayed_export_is_audited_from_the_current_calls_effective_selection(
+    database,  # noqa: F811
+) -> None:
+    """A replay matches (user, epoch, digest), not the saved selectors; the audit must follow this call's selection."""
+    async with world(database) as (conn, engine, _):
+        await grounded(conn, "v-work", scope_path="/u/alice/work/", visibility="shared")
+        grant_id = await engine.call(
+            caller("alice"), "grant_access", {"scope": "/u/alice/", "principal": "bob", "idempotency_key": "g1"}
+        )
+        broad = granted_bob("/u/alice/")
+        first = await engine.call(broad, "export", {"selectors": ["/u/alice/"]})
+        assert isinstance(first, ExportManifest) and first.scope_paths == ("/u/alice/",)
+
+        await engine.call(caller("alice"), "revoke_access", {"grant_id": grant_id})
+        await engine.call(
+            caller("alice"), "grant_access", {"scope": "/u/alice/work/", "principal": "bob", "idempotency_key": "g2"}
+        )
+        narrow = granted_bob("/u/alice/work/")
+        replayed = await engine.call(narrow, "export", {"selectors": ["/u/alice/work/"]})
+        assert isinstance(replayed, ExportManifest)
+        assert (replayed.snapshot_id, replayed.created) == (first.snapshot_id, False)
+
+        audit = await rows(
+            conn,
+            "SELECT user_id, event_type, details::text FROM audit_event WHERE event_type = 'scope_read' ORDER BY id",
+        )
+        assert len(audit) == 2, "the replay reads the granted child scope and must leave its own audit row"
+        assert all((user_id, event_type) == ("bob", "scope_read") for user_id, event_type, _ in audit)
+        assert '"cross_scope_count": 1' in str(audit[1][2])
+        assert "/u/alice/" not in str(audit[1][2]) and "work" not in str(audit[1][2])
 
 
 async def test_a_paused_serve_holds_the_deletion_lock_until_commit(

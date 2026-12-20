@@ -158,6 +158,32 @@ def resolve_read_set(
     return ReadSet(tuple(ReadEntry(path, frozenset(v), mode) for (path, mode), v in entries.items()), tuple(denied))
 
 
+def narrow_read_set(read_set: ReadSet, selectors: Sequence[Selector]) -> ReadSet:
+    """The entries of ``read_set`` that cover ``selectors``, re-anchored at each requested path.
+
+    A selector narrows and never widens: only entries whose path equals or contains the selector survive, visibilities
+    are intersected, and an ``exact`` selector or held entry stays ``exact``. A held subtree entry admits ``private``
+    only at its own anchor (``row_visible`` / ``_read_clauses``), never at descendants, so ``private`` is stripped
+    before re-anchoring to a descendant path. An empty result is a real answer: the caller can read nothing there.
+    """
+    entries: list[ReadEntry] = []
+    for selector in selectors:
+        path = selector.path.text
+        for entry in read_set.entries:
+            if path == entry.path:
+                visibilities = entry.visibilities & selector.visibilities
+                if not visibilities:
+                    continue
+                mode: SelectorMode = "exact" if (entry.mode == "exact" or selector.mode == "exact") else "subtree"
+                entries.append(ReadEntry(path, visibilities, mode))
+            elif entry.mode == "subtree" and path.startswith(entry.path):
+                visibilities = (entry.visibilities - {"private"}) & selector.visibilities
+                if not visibilities:
+                    continue
+                entries.append(ReadEntry(path, visibilities, selector.mode))
+    return ReadSet(tuple(entries), ())
+
+
 def covers(held: ReadSet, needed: ReadSet) -> bool:
     """Whether ``held`` grants everything ``needed`` grants, entry by entry (read-set containment).
 
