@@ -58,7 +58,7 @@ MAX_STATISTIC_TERMS = 6
 DENSE_SIMILARITY_FLOOR = 0.55
 # Keep near-spelling matches while excluding weak sentence-level overlap from the trigram arm.
 TRIGRAM_SIMILARITY_FLOOR = 0.19
-TRIGRAM_WORD_SIMILARITY_FLOOR = 0.75
+TRIGRAM_WORD_SIMILARITY_FLOOR = 0.69
 
 
 class RecallError(InvalidParameterValue):

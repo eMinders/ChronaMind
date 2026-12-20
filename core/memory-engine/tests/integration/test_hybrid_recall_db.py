@@ -472,6 +472,14 @@ async def test_trigram_arm_tolerates_a_spelling_error_without_widening_scope(dat
         assert "trigram" in result.arms
 
 
+async def test_trigram_word_threshold_avoids_overmatching_short_words(database) -> None:  # noqa: F811
+    async with world(database) as (_conn, engine, _schema):
+        await seed(_conn, "v-exact-bees", "I keep bees in Lisbon")
+        await seed(_conn, "v-beekeeping", "Beekeeping is a lovely hobby")
+        result = await query(engine, {"text": "bees"})
+        assert fact_ids(result) == ["v-exact-bees"]
+
+
 async def test_backfill_initial_page_query_accepts_null_cursor(database) -> None:  # noqa: F811
     async with world(database) as (conn, engine, schema):
         role = engine.resolver.runtime.role  # type: ignore[attr-defined]
