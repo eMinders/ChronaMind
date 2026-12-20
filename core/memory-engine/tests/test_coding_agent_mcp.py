@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
+import re
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -15,7 +17,7 @@ from urllib.request import Request
 import pytest
 
 from adapters.coding_agent_mcp.client import AdapterConfig, CallClient, TransportError
-from adapters.coding_agent_mcp.server import dispatch
+from adapters.coding_agent_mcp.server import TOOLS, dispatch, serve
 
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = ROOT / "adapters" / "coding_agent_mcp"
@@ -36,7 +38,7 @@ class _Response:
 
 
 def test_coding_workflow_uses_post_v1_call_and_separated_credentials() -> None:
-    config = AdapterConfig("http://memory.test/v1/call", "tier-b-secret", "tier-c-secret")
+    config = AdapterConfig("https://memory.test/v1/call", "tier-b-secret", "tier-c-secret")
     client = CallClient(config)
     requests: list[tuple[Request, float]] = []
 
@@ -44,7 +46,7 @@ def test_coding_workflow_uses_post_v1_call_and_separated_credentials() -> None:
         requests.append((request, timeout))
         return _Response({"result": {"ok": True}})
 
-    with patch("adapters.coding_agent_mcp.client.urlopen", fake_urlopen):
+    with patch("adapters.coding_agent_mcp.client._NO_REDIRECT_OPENER.open", fake_urlopen):
         assert client.call("query", {"request": {"text": "failing tests"}}, tier="B") == {"ok": True}
         assert client.call("delete", {"scope": "/u/a/", "target_ref": "x", "deletion_epoch": 1}, tier="C") == {
             "ok": True
@@ -53,8 +55,8 @@ def test_coding_workflow_uses_post_v1_call_and_separated_credentials() -> None:
     assert len(requests) == 2
     first_request = requests[0][0]
     second_request = requests[1][0]
-    assert first_request.full_url == "http://memory.test/v1/call"
-    assert second_request.full_url == "http://memory.test/v1/call"
+    assert first_request.full_url == "https://memory.test/v1/call"
+    assert second_request.full_url == "https://memory.test/v1/call"
     assert first_request.method == second_request.method == "POST"
     assert first_request.headers["Authorization"] == "Bearer tier-b-secret"
     assert second_request.headers["Authorization"] == "Bearer tier-c-secret"
@@ -88,7 +90,15 @@ def test_coding_workflow_integration_uses_only_v1_call() -> None:
         calls = (
             ("query", {"request": {"text": "test failure"}}, "B"),
             ("ingest_episode", {"scope": "/u/a/", "content": "build passed"}, "B"),
-            ("refute", {"artifact_id": "a1", "counter_evidence": {"source": "test"}, "reason": "fixed"}, "B"),
+            (
+                "refute",
+                {
+                    "artifact_id": "a1",
+                    "counter_evidence": [{"type": "file", "ref": "tests/test_app.py"}],
+                    "reason": "fixed",
+                },
+                "B",
+            ),
             ("delete", {"scope": "/u/a/", "target_ref": "a1", "deletion_epoch": 1}, "C"),
         )
         for operation, arguments, tier in calls:
@@ -119,7 +129,6 @@ def test_tool_dispatch_maps_read_write_refute_to_tier_b_and_delete_to_tier_c() -
         "coding_memory_read",
         "coding_memory_write",
         "coding_memory_refute",
-        "coding_memory_delete",
     ):
         result = dispatch(
             {"jsonrpc": "2.0", "id": name, "method": "tools/call", "params": {"name": name}}, FakeClient()
@@ -129,6 +138,19 @@ def test_tool_dispatch_maps_read_write_refute_to_tier_b_and_delete_to_tier_c() -
         assert isinstance(result_payload, dict)
         assert "isError" not in result_payload
 
+    result = dispatch(
+        {
+            "jsonrpc": "2.0",
+            "id": "coding_memory_delete",
+            "method": "tools/call",
+            "params": {"name": "coding_memory_delete", "arguments": {"confirmation": "approved"}},
+        },
+        FakeClient(),
+        delete_confirmation="approved",
+    )
+    assert result is not None
+    assert "isError" not in result["result"]
+
     assert calls == [
         ("query", {}, "B"),
         ("ingest_episode", {}, "B"),
@@ -137,11 +159,54 @@ def test_tool_dispatch_maps_read_write_refute_to_tier_b_and_delete_to_tier_c() -
     ]
 
 
+def test_standard_stdio_initialize_is_newline_delimited() -> None:
+    input_stream = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}) + "\n")
+    output_stream = io.StringIO()
+
+    class FakeClient:
+        def call(self, operation: str, arguments: dict[str, object], *, tier: str) -> object:
+            del operation, arguments
+            raise AssertionError(f"unexpected tool call at initialize: {tier}")
+
+    serve(input_stream, output_stream, FakeClient())
+    output_lines = output_stream.getvalue().splitlines()
+    assert len(output_lines) == 1
+    response = json.loads(output_lines[0])
+    assert response["id"] == 1
+    assert response["result"]["capabilities"] == {"tools": {}}
+
+
+def test_delete_is_hidden_and_rejected_without_out_of_band_confirmation() -> None:
+    class FakeClient:
+        def call(self, *_args: object, **_kwargs: object) -> object:
+            raise AssertionError("delete must not reach the client")
+
+    listed = dispatch({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, FakeClient())
+    assert listed is not None
+    assert "coding_memory_delete" not in {tool["name"] for tool in listed["result"]["tools"]}
+    refused = dispatch(
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "coding_memory_delete"}},
+        FakeClient(),
+    )
+    assert refused is not None
+    assert refused["result"]["isError"] is True
+    assert refused["result"]["content"][0]["text"] == "delete_confirmation_required"
+
+
+def test_refute_schema_accepts_nonempty_citation_array() -> None:
+    refute = next(tool for tool in TOOLS if tool["name"] == "coding_memory_refute")
+    evidence = refute["inputSchema"]["properties"]["counter_evidence"]
+    assert evidence["type"] == "array"
+    assert evidence["minItems"] == 1
+    assert evidence["maxItems"] == 32
+    assert evidence["items"]["required"] == ["type", "ref"]
+
+
 def test_config_rejects_any_endpoint_other_than_v1_call() -> None:
     with patch.dict(
         "os.environ",
         {
-            "CHRONAMIND_API_URL": "http://memory.test/healthz",
+            "CHRONAMIND_API_URL": "https://memory.test/healthz",
             "CHRONAMIND_TIER_B_TOKEN": "b",
             "CHRONAMIND_TIER_C_TOKEN": "c",
         },
@@ -150,9 +215,25 @@ def test_config_rejects_any_endpoint_other_than_v1_call() -> None:
             AdapterConfig.from_environment()
 
 
+def test_config_rejects_remote_plaintext_http_and_allows_loopback_http() -> None:
+    with pytest.raises(TransportError, match="remote_http_disallowed"):
+        AdapterConfig("http://memory.test/v1/call", "b", "c")
+    AdapterConfig("http://127.0.0.1:8100/v1/call", "b", "c")
+
+
+def test_redirects_are_disabled_before_a_bearer_request_leaves_the_client() -> None:
+    client = CallClient(AdapterConfig("https://memory.test/v1/call", "b", "c"))
+    with patch(
+        "adapters.coding_agent_mcp.client._NO_REDIRECT_OPENER.open",
+        side_effect=TransportError("redirect_not_allowed"),
+    ):
+        with pytest.raises(TransportError, match="redirect_not_allowed"):
+            client.call("query", {"request": {}}, tier="B")
+
+
 def test_config_requires_distinct_tier_credentials() -> None:
     with pytest.raises(TransportError, match="tier_credentials_must_be_separated"):
-        AdapterConfig("http://memory.test/v1/call", "same-secret", "same-secret")
+        AdapterConfig("http://127.0.0.1/v1/call", "same-secret", "same-secret")
 
 
 def test_adapter_has_no_direct_engine_or_database_imports() -> None:
@@ -183,3 +264,6 @@ def test_reference_docs_are_current_and_have_expected_source_links() -> None:
     profiles = (ROOT / "docs" / "reference" / "PROFILES.md").read_text(encoding="utf-8")
     assert "../../PLAN/V2/API_V2.md" in api
     assert "../../src/custom_memory_engine/profiles/coding.json" in profiles
+    rows = [line for line in api.splitlines() if line.startswith("| `")]
+    assert len(rows) == 35
+    assert all(len(re.split(r"(?<!\\)\|", row)) == 9 for row in rows)

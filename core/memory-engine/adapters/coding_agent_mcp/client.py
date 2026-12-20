@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import SplitResult, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class TransportError(RuntimeError):
@@ -22,9 +24,13 @@ class AdapterConfig:
     tier_b_token: str
     tier_c_token: str
     timeout_seconds: float = 30.0
+    delete_confirmation: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.endpoint.rstrip("/").endswith("/v1/call"):
+        parsed = _parse_endpoint(self.endpoint)
+        if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
+            raise TransportError("remote_http_disallowed")
+        if parsed.scheme not in {"http", "https"} or parsed.path.rstrip("/") != "/v1/call":
             raise TransportError("endpoint_must_be_v1_call")
         if not self.tier_b_token or not self.tier_c_token:
             raise TransportError("tier_b_and_tier_c_tokens_required")
@@ -36,7 +42,8 @@ class AdapterConfig:
         endpoint = os.environ.get("CHRONAMIND_API_URL", "http://127.0.0.1:8100/v1/call").rstrip("/")
         tier_b_token = os.environ.get("CHRONAMIND_TIER_B_TOKEN", "")
         tier_c_token = os.environ.get("CHRONAMIND_TIER_C_TOKEN", "")
-        return cls(endpoint, tier_b_token, tier_c_token)
+        confirmation = os.environ.get("CHRONAMIND_DELETE_CONFIRMATION") or None
+        return cls(endpoint, tier_b_token, tier_c_token, delete_confirmation=confirmation)
 
 
 class CallClient:
@@ -61,7 +68,7 @@ class CallClient:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=self._config.timeout_seconds) as response:
+            with _NO_REDIRECT_OPENER.open(request, timeout=self._config.timeout_seconds) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             try:
@@ -82,6 +89,32 @@ def _error_code(payload: object) -> str:
         if isinstance(error, dict) and isinstance(error.get("code"), str):
             return error["code"]
     return "http_error"
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        raise TransportError("redirect_not_allowed")
+
+
+_NO_REDIRECT_OPENER = build_opener(_NoRedirectHandler)
+
+
+def _parse_endpoint(endpoint: str) -> SplitResult:
+    parsed = urlsplit(endpoint)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.hostname:
+        raise TransportError("endpoint_invalid")
+    return parsed
+
+
+def _is_loopback(hostname: str | None) -> bool:
+    if hostname is None:
+        return False
+    if hostname.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
 
 
 __all__ = ["AdapterConfig", "CallClient", "TransportError"]

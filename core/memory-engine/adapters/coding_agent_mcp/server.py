@@ -7,6 +7,7 @@ adding an SDK dependency. The only outgoing engine request is the client's
 
 from __future__ import annotations
 
+import hmac
 import json
 import sys
 from collections.abc import Mapping
@@ -49,7 +50,23 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "type": "object",
             "properties": {
                 "artifact_id": {"type": "string"},
-                "counter_evidence": {"type": "object"},
+                "counter_evidence": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string"},
+                            "ref": {"type": "string", "minLength": 1, "maxLength": 256},
+                            "span": {"type": "string"},
+                            "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                            "association_id": {"type": "string"},
+                        },
+                        "required": ["type", "ref"],
+                        "additionalProperties": False,
+                    },
+                },
                 "reason": {"type": "string"},
             },
             "required": ["artifact_id", "counter_evidence", "reason"],
@@ -65,8 +82,9 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 "scope": {"type": "string"},
                 "target_ref": {"type": "string"},
                 "deletion_epoch": {"type": "integer"},
+                "confirmation": {"type": "string", "minLength": 1},
             },
-            "required": ["scope", "target_ref", "deletion_epoch"],
+            "required": ["scope", "target_ref", "deletion_epoch", "confirmation"],
             "additionalProperties": False,
         },
     },
@@ -84,7 +102,9 @@ class _CallClient(Protocol):
     def call(self, operation: str, arguments: dict[str, Any], *, tier: str) -> Any: ...
 
 
-def dispatch(message: Mapping[str, Any], client: _CallClient) -> dict[str, Any] | None:
+def dispatch(
+    message: Mapping[str, Any], client: _CallClient, *, delete_confirmation: str | None = None
+) -> dict[str, Any] | None:
     """Dispatch one JSON-RPC request or notification."""
     method = message.get("method")
     request_id = message.get("id")
@@ -102,7 +122,10 @@ def dispatch(message: Mapping[str, Any], client: _CallClient) -> dict[str, Any] 
             },
         )
     if method == "tools/list":
-        return _response(request_id, {"tools": list(TOOLS)})
+        tools = tuple(
+            tool for tool in TOOLS if tool["name"] != "coding_memory_delete" or delete_confirmation is not None
+        )
+        return _response(request_id, {"tools": list(tools)})
     if method != "tools/call":
         return _error(request_id, -32601, "method_not_found")
     params = message.get("params")
@@ -113,6 +136,19 @@ def dispatch(message: Mapping[str, Any], client: _CallClient) -> dict[str, Any] 
     arguments = params.get("arguments", {})
     if call is None or not isinstance(arguments, dict):
         return _error(request_id, -32602, "invalid_tool_arguments")
+    if name == "coding_memory_delete":
+        supplied = arguments.get("confirmation")
+        if delete_confirmation is None:
+            return _response(
+                request_id,
+                {"content": [{"type": "text", "text": "delete_confirmation_required"}], "isError": True},
+            )
+        if not isinstance(supplied, str) or not hmac.compare_digest(supplied, delete_confirmation):
+            return _response(
+                request_id,
+                {"content": [{"type": "text", "text": "delete_confirmation_invalid"}], "isError": True},
+            )
+        arguments = {key: value for key, value in arguments.items() if key != "confirmation"}
     operation, tier = call
     try:
         result = client.call(operation, arguments, tier=tier)
@@ -124,33 +160,27 @@ def dispatch(message: Mapping[str, Any], client: _CallClient) -> dict[str, Any] 
     )
 
 
-def serve(in_stream: TextIO, out_stream: TextIO, client: CallClient) -> None:
-    """Serve MCP Content-Length framed JSON-RPC messages over stdio."""
-    while True:
-        headers: dict[str, str] = {}
-        line = in_stream.buffer.readline()
+def serve(
+    in_stream: TextIO, out_stream: TextIO, client: _CallClient, *, delete_confirmation: str | None = None
+) -> None:
+    """Serve newline-delimited MCP JSON-RPC messages over stdio."""
+    for line in in_stream:
+        line = line.strip()
         if not line:
-            return
-        while line not in (b"\r\n", b"\n"):
-            key, separator, value = line.decode("ascii").partition(":")
-            if separator:
-                headers[key.lower()] = value.strip()
-            line = in_stream.buffer.readline()
-            if not line:
-                return
+            continue
         try:
-            length = int(headers["content-length"])
-            message = json.loads(in_stream.buffer.read(length))
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
+            message = json.loads(line)
+        except (TypeError, json.JSONDecodeError):
             response = _error(None, -32700, "parse_error")
         else:
             response = (
-                dispatch(message, client) if isinstance(message, Mapping) else _error(None, -32600, "invalid_request")
+                dispatch(message, client, delete_confirmation=delete_confirmation)
+                if isinstance(message, Mapping)
+                else _error(None, -32600, "invalid_request")
             )
         if response is not None:
-            encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
-            out_stream.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
-            out_stream.buffer.flush()
+            out_stream.write(json.dumps(response, separators=(",", ":")) + "\n")
+            out_stream.flush()
 
 
 def main() -> int:
@@ -163,7 +193,7 @@ def _serve_from_environment() -> int:
     except TransportError as error:
         print(str(error), file=sys.stderr)
         return 2
-    serve(sys.stdin, sys.stdout, CallClient(config))
+    serve(sys.stdin, sys.stdout, CallClient(config), delete_confirmation=config.delete_confirmation)
     return 0
 
 

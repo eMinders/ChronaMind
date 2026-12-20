@@ -26,6 +26,11 @@ PROFILE_DIR = ENGINE_ROOT / "src" / "custom_memory_engine" / "profiles"
 PLAN_DIR = ENGINE_ROOT / "PLAN" / "V2"
 
 
+def _markdown_cell(value: object) -> str:
+    """Escape values placed inside a pipe-delimited Markdown table cell."""
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")
+
+
 def render_api() -> str:
     lines = [
         "# ChronaMind API reference",
@@ -43,10 +48,16 @@ def render_api() -> str:
         inputs = ", ".join(f"`{item}`" for item in operation.inputs)
         conditions = ", ".join(f"`{item}`" for item in sorted(operation.conditions)) or "—"
         errors = ", ".join(f"`{item}`" for item in sorted(operation.errors))
-        lines.append(
-            f"| `{operation.name}` | {operation.capability} | {tiers} | {inputs} | {operation.output} | "
-            f"{conditions} | {errors} |"
+        cells = (
+            f"`{operation.name}`",
+            operation.capability,
+            tiers,
+            inputs,
+            operation.output,
+            conditions,
+            errors,
         )
+        lines.append("| " + " | ".join(_markdown_cell(cell) for cell in cells) + " |")
     return "\n".join(lines) + "\n"
 
 

@@ -9,14 +9,14 @@ The domain contract is [`PLAN/V2/API_V2.md`](../../PLAN/V2/API_V2.md).
 |---|---|---|---|---|---|---|
 | `ingest_episode` | Ingest | B, C | `scope`, `source`, `content`, `event_time`, `idempotency_key`, `visibility` | Receipt | `scope_writable` | `forbidden`, `validation_error` |
 | `ingest_turn` | Ingest | B, C | `scope`, `session_ref`, `sequence_no`, `role`, `content`, `event_time`, `idempotency_key`, `visibility`, `legacy_episode_key` | Receipt | `scope_writable` | `forbidden`, `validation_error` |
-| `ingest_artifact` | Ingest | B, C | `scope`, `kind`, `candidate`, `evidence`, `idempotency_key` | Receipt | rejected | `evidence_required`, `scope_writable` | `forbidden`, `rejected`, `validation_error` |
+| `ingest_artifact` | Ingest | B, C | `scope`, `kind`, `candidate`, `evidence`, `idempotency_key` | Receipt \| rejected | `evidence_required`, `scope_writable` | `forbidden`, `rejected`, `validation_error` |
 | `query` | Read | B, C | `request` | QueryResult | — | `forbidden`, `resource_limit`, `validation_error` |
 | `refine` | Read | B, C | `result_id`, `instruction` | QueryResult | `targets_readable` | `forbidden`, `validation_error` |
 | `get` | Read | B, C | `artifact_id` | Artifact | `targets_readable` | `forbidden`, `validation_error` |
 | `provenance` | Read | B, C | `artifact_id`, `depth` | ProvenanceView | `targets_readable` | `forbidden`, `validation_error` |
-| `assert` | Write (grounded) | B, C | `scope`, `kind`, `content`, `evidence`, `event_range`, `idempotency_key`, `subject_entity`, `preconditions`, `steps`, `assertion_mode`, `cardinality`, `semantic_slot`, `um_facet`, `visibility` | Receipt | rejected | `evidence_required`, `scope_writable`, `targets_readable` | `forbidden`, `rejected`, `validation_error` |
+| `assert` | Write (grounded) | B, C | `scope`, `kind`, `content`, `evidence`, `event_range`, `idempotency_key`, `subject_entity`, `preconditions`, `steps`, `assertion_mode`, `cardinality`, `semantic_slot`, `um_facet`, `visibility` | Receipt \| rejected | `evidence_required`, `scope_writable`, `targets_readable` | `forbidden`, `rejected`, `validation_error` |
 | `retract_own` | Write (grounded) | B, C | `artifact_id`, `reason` | Receipt | `own_lineage_only`, `targets_readable` | `forbidden`, `precondition_failed`, `validation_error` |
-| `infer` | Write (inferred) | B | `scope`, `method`, `sources`, `statement`, `predicate`, `ledger`, `idempotency_key` | Receipt | rejected | `registered_method`, `scope_writable`, `targets_readable` | `forbidden`, `rejected`, `validation_error` |
+| `infer` | Write (inferred) | B | `scope`, `method`, `sources`, `statement`, `predicate`, `ledger`, `idempotency_key` | Receipt \| rejected | `registered_method`, `scope_writable`, `targets_readable` | `forbidden`, `rejected`, `validation_error` |
 | `verify` | Write (inferred) | B | `artifact_id`, `verification` | Receipt | `own_lineage_only`, `targets_readable` | `forbidden`, `precondition_failed`, `validation_error` |
 | `refute` | Write (inferred) | B | `artifact_id`, `counter_evidence`, `reason` | Receipt | `evidence_required`, `own_lineage_only`, `targets_readable` | `forbidden`, `precondition_failed`, `validation_error` |
 | `link` | Structure | B, C | `from`, `to`, `type`, `weight`, `source_version_ids`, `visibility` | AssociationId | `grounded_endpoint_protected`, `targets_readable` | `forbidden`, `resource_limit`, `validation_error` |

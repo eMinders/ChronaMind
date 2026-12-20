@@ -21,3 +21,9 @@ python -m adapters.coding_agent_mcp.server
 The two token variables must contain different credentials provisioned for
 their respective tiers. The adapter does not accept a tier from an MCP tool
 request.
+
+Delete is disabled unless the server is started with
+`CHRONAMIND_DELETE_CONFIRMATION` set to an out-of-band confirmation value.
+When enabled, the delete tool requires that value on every call and removes it
+before sending the Tier C request. Repository content cannot enable the tool or
+provide the confirmation value.
