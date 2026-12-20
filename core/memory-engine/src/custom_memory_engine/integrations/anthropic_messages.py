@@ -27,6 +27,7 @@ import structlog
 from custom_memory_engine.integrations.wire import (
     Completion,
     ModelError,
+    ProviderCircuit,
     parse_json_text,
     post_with_backoff,
 )
@@ -52,6 +53,7 @@ class MessagesClient:
     capabilities: set[str] = field(default_factory=lambda: {"temperature"})
     _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
     require_exact_model: bool = False
+    circuit: ProviderCircuit = field(default_factory=ProviderCircuit, compare=False)
 
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -85,7 +87,7 @@ class MessagesClient:
             payload["temperature"] = self.temperature
         started = time.perf_counter()
         while True:
-            response = await post_with_backoff(self.client(), "/messages", payload, self.max_attempts)
+            response = await post_with_backoff(self.client(), "/messages", payload, self.max_attempts, self.circuit)
             if response.status_code == 400 and "temperature" in payload and "temperature" in _message(response):
                 payload.pop("temperature")
                 self.capabilities.discard("temperature")

@@ -10,7 +10,7 @@ from hashlib import sha256
 from typing import Literal
 
 from psycopg import AsyncConnection, sql
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 RETENTION = timedelta(days=30)
 CAPACITY = 4096
@@ -128,6 +128,56 @@ class CostLedger:
     def __init__(self, connection: AsyncConnection, *, schema_name: str = "cme_engine") -> None:
         self.connection = connection
         self.table = sql.Identifier(schema_name, "cost_event")
+
+    async def reserve(
+        self,
+        user_id: str,
+        pending: CostEvent,
+        *,
+        tokens: int,
+        token_cap: int | None,
+        usd: Decimal | None,
+        usd_cap: Decimal | None,
+    ) -> bool:
+        """Serialize admission with record(). An unresolved attempt blocks further capped calls.
+
+        At capacity we cannot prove the last 24 hours are complete. Refuse until rows age out.
+        The caller commits this transaction before sending anything to the provider.
+        """
+        async with self.connection.cursor(row_factory=tuple_row) as cursor:
+            await cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", ("cme:cost", user_id))
+            await cursor.execute(
+                sql.SQL("""SELECT count(*), count(input_tokens + output_tokens::numeric),
+                coalesce(sum(input_tokens::numeric + output_tokens),0), count(cost_usd), coalesce(sum(cost_usd),0)
+                FROM {} WHERE user_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'""").format(
+                    self.table
+                ),
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+            assert row is not None
+            count, measured, used, priced, spent = row
+            if count >= CAPACITY:
+                return False
+            if token_cap is not None and (measured != count or used + tokens > token_cap):
+                return False
+            if usd_cap is not None and (priced != count or usd is None or spent + usd > usd_cap):
+                return False
+            return await self.record(user_id, pending)
+
+    async def settle(self, user_id: str, event: CostEvent) -> None:
+        """Replace the unknown failure atomically under the runtime role's insert/delete grants."""
+        await self.connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", ("cme:cost", user_id)
+        )
+        await self.connection.execute(
+            sql.SQL("""DELETE FROM {} WHERE user_id=%s AND operation_id=%s
+            AND idempotency_key=%s AND attempt=%s AND outcome='failure' AND input_tokens IS NULL""").format(
+                self.table
+            ),
+            (user_id, _digest(event.operation_id), _digest(event.idempotency_key), event.attempt),
+        )
+        await self.record(user_id, event)
 
     async def record(self, user_id: str, event: CostEvent) -> bool:
         """Record once within the retention horizon. Serialize competing writers for the same principal."""

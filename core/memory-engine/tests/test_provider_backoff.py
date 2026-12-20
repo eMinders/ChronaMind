@@ -28,6 +28,42 @@ class Meter:
 
 
 @pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
+@pytest.mark.parametrize("status", [429, 503, 599])
+async def test_circuit_defers_calls_and_recovers_after_cooldown(implementation, status, monkeypatch):
+    clock = Mock()
+    clock.monotonic.return_value = 100
+    monkeypatch.setattr(wire, "time", clock)
+    calls = []
+
+    def send(request):
+        calls.append(request)
+        return (
+            httpx.Response(status, headers={"Retry-After": "45"}) if len(calls) <= 3 else httpx.Response(200, json={})
+        )
+
+    client = implementation(
+        "http://offline.invalid", "fixture", "local", max_attempts=1, transport=httpx.MockTransport(send)
+    )
+    try:
+        for _ in range(2):
+            with pytest.raises(ProviderStatusError):
+                await client.complete([])
+        with pytest.raises(wire.CircuitOpenError) as opened:
+            await client.complete([])
+        assert opened.value.retry_after_seconds == 45
+        clock.monotonic.return_value = 144
+        with pytest.raises(wire.CircuitOpenError):
+            await client.complete([])
+        assert len(calls) == 3
+        clock.monotonic.return_value = 145
+        await client.complete([])
+        await client.complete([])
+        assert len(calls) == 5
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("implementation", [ChatClient, MessagesClient])
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize(
     "header,wait",
