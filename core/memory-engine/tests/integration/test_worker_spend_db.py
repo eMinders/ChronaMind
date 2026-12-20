@@ -11,6 +11,7 @@ from structlog.testing import capture_logs
 
 from custom_memory_engine.api.runtime import Receipt, Runtime
 from custom_memory_engine.api.wiring import wire_engine
+from custom_memory_engine.engine import cost_accounting
 from custom_memory_engine.engine.cost_accounting import CostEvent, CostLedger
 from custom_memory_engine.integrations.openai_compatible import (
     ChatClient,
@@ -66,6 +67,72 @@ async def test_unrelated_incomplete_cost_rows_do_not_block_worker_admission(data
         admitted = await ledger.reserve("alice", pending, tokens=10, token_cap=100, usd=None, usd_cap=None)
         await w.owner.commit()
         assert admitted
+
+
+@pytest.mark.parametrize("cap_kind", ["tokens", "usd"])
+async def test_typed_inference_eviction_cannot_forget_worker_spend(database, monkeypatch, cap_kind):  # noqa: F811
+    monkeypatch.setattr(cost_accounting, "CAPACITY", 2)
+    async with world(database) as w:
+        ledger = CostLedger(w.owner, schema_name=w.schema)
+        await ledger.record(
+            "alice",
+            CostEvent(
+                operation_id="worker-charge",
+                idempotency_key="worker-charge-idem",
+                operation="semantic_extraction",
+                provider="fixture",
+                model="local",
+                configuration_id="worker_v1",
+                attempt=1,
+                outcome="success",
+                input_tokens=90,
+                output_tokens=0,
+                embedding_tokens=0,
+                cost_usd=Decimal("0.90"),
+            ),
+        )
+        for index in range(2):
+            await ledger.record(
+                "alice",
+                CostEvent(
+                    operation_id=f"typed-operation-{index}",
+                    idempotency_key=f"typed-idempotency-{index}",
+                    operation="infer_facet",
+                    provider="cognition",
+                    model="local",
+                    configuration_id="development",
+                    attempt=1,
+                    outcome="success",
+                ),
+            )
+
+        cursor = await w.owner.execute(
+            sql.SQL("SELECT count(*) FROM {} WHERE user_id=%s AND configuration_id=%s").format(ledger.table),
+            ("alice", sha256(b"worker_v1").digest()),
+        )
+        assert await cursor.fetchone() == (0,)
+        pending = CostEvent(
+            operation_id=f"worker-pending-{cap_kind}",
+            idempotency_key=f"worker-pending-idem-{cap_kind}",
+            operation="semantic_extraction",
+            provider="fixture",
+            model="local",
+            configuration_id="worker_v1",
+            attempt=1,
+            outcome="failure",
+            embedding_tokens=0,
+            cost_usd=Decimal("0.10") if cap_kind == "usd" else None,
+        )
+        admitted = await ledger.reserve(
+            "alice",
+            pending,
+            tokens=10,
+            token_cap=100 if cap_kind == "tokens" else None,
+            usd=Decimal("0.10") if cap_kind == "usd" else None,
+            usd_cap=Decimal("1.00") if cap_kind == "usd" else None,
+        )
+        await w.owner.commit()
+        assert not admitted, f"{cap_kind} cap must fail closed after worker spend is evicted by typed inference"
 
 
 async def test_worker_settles_extraction_and_adjudication_outside_transactions(database):  # noqa: F811

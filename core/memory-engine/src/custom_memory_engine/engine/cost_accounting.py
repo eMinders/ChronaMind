@@ -148,24 +148,36 @@ class CostLedger:
             await cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", ("cme:cost", user_id))
             worker_configuration = _digest(pending.configuration_id)
             await cursor.execute(
-                sql.SQL("""SELECT count(*) FILTER (WHERE configuration_id=%s),
-                count(*) FILTER (WHERE configuration_id=%s AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL),
+                sql.SQL("""SELECT count(*),
+                count(*) FILTER (
+                    WHERE configuration_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'
+                ),
+                count(*) FILTER (
+                    WHERE configuration_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'
+                        AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL
+                ),
                 coalesce(
                     sum(
                         coalesce(input_tokens::numeric, 0) + coalesce(output_tokens, 0) + coalesce(embedding_tokens, 0)
-                    ), 0
+                    ) FILTER (WHERE recorded_at >= statement_timestamp() - interval '24 hours'), 0
                 ),
-                count(*) FILTER (WHERE configuration_id=%s AND cost_usd IS NOT NULL),
-                coalesce(sum(cost_usd), 0)
-                FROM {} WHERE user_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'""").format(
-                    self.table
+                count(*) FILTER (
+                    WHERE configuration_id=%s AND recorded_at >= statement_timestamp() - interval '24 hours'
+                        AND cost_usd IS NOT NULL
                 ),
-                (worker_configuration, worker_configuration, worker_configuration, user_id),
+                coalesce(sum(cost_usd) FILTER (
+                    WHERE recorded_at >= statement_timestamp() - interval '24 hours'
+                ), 0)
+                FROM {} WHERE user_id=%s AND recorded_at >= statement_timestamp() - %s""").format(self.table),
+                (worker_configuration, worker_configuration, worker_configuration, user_id, RETENTION),
             )
             row = await cursor.fetchone()
             assert row is not None
-            count, measured, used, priced, spent = row
-            if count >= CAPACITY:
+            retained_count, count, measured, used, priced, spent = row
+            # `record()` trims the shared 30-day ledger across all configurations. Refuse at capacity
+            # even when the rows filling it are unrelated, or that eviction could erase worker usage
+            # still needed for the 24-hour admission window.
+            if retained_count >= CAPACITY:
                 return False
             if token_cap is not None and (measured != count or used + tokens > token_cap):
                 return False
