@@ -304,6 +304,11 @@ class MemoryEngineClient:
                 response.status_code,
             )
         result = body.get("result")
+        # The engine's move contract returns the successor artifact id directly;
+        # normalize that one supported scalar result at the boundary so callers
+        # still receive the typed inspector receipt shape.
+        if operation == "move" and isinstance(result, str):
+            return {"id": result, "effect": "moved"}
         if not isinstance(result, dict):
             raise EngineCallError("internal_error", "response_without_result", response.status_code)
         return result

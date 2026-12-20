@@ -1,7 +1,14 @@
 /** The mock state machine (WEB-13), driven through its handlers without a browser. */
 import { getResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { MemoryView, TimelineView } from "@/api/types";
+import type {
+  ConstraintsView,
+  ExportManifest,
+  ExportPayload,
+  MemoryView,
+  OperationReceipt,
+  TimelineView,
+} from "@/api/types";
 import { LAYLA_EMAIL, LAYLA_HELD_CLAIM_ID } from "./fixtures";
 import { handlers, MOCK_STATE_KEY } from "./handlers";
 
@@ -191,6 +198,104 @@ describe("mock mode state machine", () => {
 
   it("refuses a request without a token, like the app", async () => {
     expect((await call("/api/v1/memory/")).status).toBe(401);
+  });
+
+  it("supports memory constraints and identifier-only export in the standalone mock", async () => {
+    const { user, chat } = await signIn("demo@example.com");
+    await say(chat, "I live in Berlin");
+    const headers = {
+      Authorization: `Bearer ${user}`,
+      "Content-Type": "application/json",
+    };
+    const constraintsPath = "/api/v1/memory/constraints";
+    expect(await get<ConstraintsView>(user, constraintsPath)).toEqual({
+      request_id: expect.any(String),
+      constraints: [],
+    });
+
+    const item = (await get<MemoryView>(user, "/api/v1/memory/"))
+      .known_facts[0];
+    const dissent = await call(`/api/v1/memory/${item.id}/dissent`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ note: "Please do not re-derive this." }),
+    });
+    expect(dissent.status).toBe(200);
+    expect(await dissent.json()).toMatchObject<Partial<OperationReceipt>>({
+      id: item.id,
+      effect: "dissented",
+    });
+
+    const active = await get<ConstraintsView>(user, constraintsPath);
+    expect(active.constraints).toHaveLength(1);
+    const constraint = active.constraints[0];
+    expect(constraint).toMatchObject({
+      constraint_id: `mock-constraint-${item.id}`,
+      reason: "Please do not re-derive this.",
+      lifted_at: null,
+    });
+    const lift = await call(
+      `/api/v1/memory/constraints/${constraint.constraint_id}/lift`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ evidence_artifact_id: item.id }),
+      },
+    );
+    expect(lift.status).toBe(200);
+    expect(await lift.json()).toMatchObject<Partial<OperationReceipt>>({
+      id: constraint.constraint_id,
+      effect: "lifted",
+    });
+    expect(
+      (await get<ConstraintsView>(user, constraintsPath)).constraints,
+    ).toEqual([]);
+
+    const redissent = await call(`/api/v1/memory/${item.id}/dissent`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ note: "Please keep this dissent active." }),
+    });
+    expect(redissent.status).toBe(200);
+    const redissentedConstraints = await get<ConstraintsView>(
+      user,
+      constraintsPath,
+    );
+    expect(redissentedConstraints.constraints).toHaveLength(1);
+    expect(redissentedConstraints.constraints[0]).toMatchObject({
+      constraint_id: constraint.constraint_id,
+      reason: "Please keep this dissent active.",
+      lifted_at: null,
+      lift_evidence_version_id: null,
+    });
+
+    const manifestResponse = await call("/api/v1/memory/export", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    expect(manifestResponse.status).toBe(200);
+    const manifest = (await manifestResponse.json()) as ExportManifest;
+    expect(manifest.created).toBe(true);
+    expect(manifest.artifact_count).toBeGreaterThan(0);
+    const served = await get<ExportPayload>(
+      user,
+      `/api/v1/memory/export/${manifest.snapshot_id}`,
+    );
+    expect(served.snapshot_id).toBe(manifest.snapshot_id);
+    expect(served.artifact_ids).toContain(item.id);
+    expect(served.artifact_count).toBe(served.artifact_ids.length);
+
+    const forget = await call("/api/v1/memory/forget", {
+      method: "POST",
+      headers,
+    });
+    expect(forget.status).toBe(200);
+    const afterForget = await call(
+      `/api/v1/memory/export/${manifest.snapshot_id}`,
+      { headers },
+    );
+    expect(afterForget.status).toBe(404);
   });
 
   it("answers the demo question from what it believes, and the turn lands in the record", async () => {

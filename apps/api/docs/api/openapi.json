@@ -295,6 +295,95 @@
         "title": "ConflictSideOut",
         "type": "object"
       },
+      "ConstraintOut": {
+        "description": "An identifier-only sticky dissent constraint, suitable for explicit selection in the inspector.",
+        "properties": {
+          "constraint_id": {
+            "title": "Constraint Id",
+            "type": "string"
+          },
+          "dissented_at": {
+            "format": "date-time",
+            "title": "Dissented At",
+            "type": "string"
+          },
+          "lift_evidence_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lift Evidence Version Id"
+          },
+          "lifted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lifted At"
+          },
+          "method_family": {
+            "title": "Method Family",
+            "type": "string"
+          },
+          "predicate_key": {
+            "title": "Predicate Key",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope_path": {
+            "title": "Scope Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "constraint_id",
+          "scope_path",
+          "predicate_key",
+          "method_family",
+          "dissented_at",
+          "lifted_at",
+          "lift_evidence_version_id",
+          "reason"
+        ],
+        "title": "ConstraintOut",
+        "type": "object"
+      },
+      "ConstraintsView": {
+        "description": "The user's sticky dissent constraints; the engine deliberately returns no content.",
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/ConstraintOut"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "request_id": {
+            "description": "Unique identifier for this request",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "constraints"
+        ],
+        "title": "ConstraintsView",
+        "type": "object"
+      },
       "DeletionCounts": {
         "description": "The engine's deletion receipt, counts only: no request digest, no exclusions list, no content.",
         "properties": {
@@ -349,6 +438,26 @@
         "title": "DeletionCounts",
         "type": "object"
       },
+      "DissentIn": {
+        "description": "`POST /memory/{id}/dissent`: reject an inferred abstraction for this user.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9_]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Static reason code",
+            "title": "Note"
+          }
+        },
+        "title": "DissentIn",
+        "type": "object"
+      },
       "EngineHealth": {
         "description": "`GET /memory/health`: content-free, unauthenticated.",
         "properties": {
@@ -366,6 +475,133 @@
           "engine"
         ],
         "title": "EngineHealth",
+        "type": "object"
+      },
+      "ExportIn": {
+        "description": "`POST /memory/export`: selectors accepted by the engine export contract.",
+        "properties": {
+          "selectors": {
+            "items": {},
+            "maxItems": 16,
+            "title": "Selectors",
+            "type": "array"
+          }
+        },
+        "title": "ExportIn",
+        "type": "object"
+      },
+      "ExportManifest": {
+        "description": "Content-free snapshot manifest returned when an export is created.",
+        "properties": {
+          "artifact_count": {
+            "title": "Artifact Count",
+            "type": "integer"
+          },
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "captured_epoch": {
+            "title": "Captured Epoch",
+            "type": "integer"
+          },
+          "created": {
+            "default": true,
+            "title": "Created",
+            "type": "boolean"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Unique identifier for this request",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "scope_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scope Paths",
+            "type": "array"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "snapshot_id",
+          "captured_epoch",
+          "artifact_count",
+          "manifest_digest",
+          "scope_paths",
+          "captured_at",
+          "created"
+        ],
+        "title": "ExportManifest",
+        "type": "object"
+      },
+      "ExportPayload": {
+        "description": "Current artifact identifiers served from an epoch-valid export snapshot.",
+        "properties": {
+          "artifact_count": {
+            "title": "Artifact Count",
+            "type": "integer"
+          },
+          "artifact_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Artifact Ids",
+            "type": "array"
+          },
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "captured_epoch": {
+            "title": "Captured Epoch",
+            "type": "integer"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Unique identifier for this request",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "scope_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scope Paths",
+            "type": "array"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "snapshot_id",
+          "captured_epoch",
+          "artifact_count",
+          "manifest_digest",
+          "scope_paths",
+          "captured_at",
+          "artifact_ids"
+        ],
+        "title": "ExportPayload",
         "type": "object"
       },
       "ForgetChecks": {
@@ -485,6 +721,34 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LiftIn": {
+        "description": "`POST /memory/constraints/{id}/lift`: lift only with fresh grounded evidence.",
+        "properties": {
+          "evidence_artifact_id": {
+            "minLength": 1,
+            "title": "Evidence Artifact Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9_]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Static reason code",
+            "title": "Note"
+          }
+        },
+        "required": [
+          "evidence_artifact_id"
+        ],
+        "title": "LiftIn",
         "type": "object"
       },
       "MemoryItem": {
@@ -798,6 +1062,117 @@
         "title": "Message",
         "type": "object"
       },
+      "MoveIn": {
+        "description": "`POST /memory/{id}/move`: move a current artifact to an owned scope.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "target_scope": {
+            "minLength": 1,
+            "title": "Target Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_scope",
+          "idempotency_key"
+        ],
+        "title": "MoveIn",
+        "type": "object"
+      },
+      "OperationReceipt": {
+        "description": "Content-free receipt returned by lifecycle, move, and deletion operations.",
+        "properties": {
+          "deleted_versions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted Versions"
+          },
+          "deletion_epoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletion Epoch"
+          },
+          "dependents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependents"
+          },
+          "effect": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effect"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
+          "request_id": {
+            "description": "Unique identifier for this request",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "id",
+          "effect",
+          "recorded_at",
+          "deletion_epoch",
+          "deleted_versions",
+          "dependents"
+        ],
+        "title": "OperationReceipt",
+        "type": "object"
+      },
       "ProvenanceEdgeOut": {
         "description": "One edge of an item's lineage, at its distance from the item.",
         "properties": {
@@ -943,6 +1318,30 @@
           "ref"
         ],
         "title": "SourceRefOut",
+        "type": "object"
+      },
+      "TargetedDeleteIn": {
+        "description": "`POST /memory/delete`: delete one memory key or topic in the caller's namespace.",
+        "properties": {
+          "scope": {
+            "enum": [
+              "memory",
+              "topic"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "target_ref": {
+            "minLength": 1,
+            "title": "Target Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "target_ref"
+        ],
+        "title": "TargetedDeleteIn",
         "type": "object"
       },
       "TimelineView": {
@@ -1718,6 +2117,255 @@
         ]
       }
     },
+    "/api/v1/memory/constraints": {
+      "get": {
+        "description": "List this user's sticky dissent constraints, without exposing memory content.",
+        "operationId": "memory_constraints_api_v1_memory_constraints_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_lifted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Lifted",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConstraintsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Memory Constraints",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/constraints/{constraint_id}/lift": {
+      "post": {
+        "description": "Lift a dissent only with fresh grounded evidence named by the user.",
+        "operationId": "lift_memory_constraint_api_v1_memory_constraints__constraint_id__lift_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "constraint_id",
+            "required": true,
+            "schema": {
+              "title": "Constraint Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Lift Memory Constraint",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/delete": {
+      "post": {
+        "description": "Delete one memory or topic through the Tier C engine client.",
+        "operationId": "delete_memory_target_api_v1_memory_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetedDeleteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Memory Target",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/export": {
+      "post": {
+        "description": "Create a content-free, epoch-bound export snapshot for this user.",
+        "operationId": "memory_export_api_v1_memory_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportManifest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Memory Export",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/export/{snapshot_id}": {
+      "get": {
+        "description": "Serve a still-current export snapshot through the engine's read set.",
+        "operationId": "memory_serve_export_api_v1_memory_export__snapshot_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "snapshot_id",
+            "required": true,
+            "schema": {
+              "title": "Snapshot Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportPayload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Memory Serve Export",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
     "/api/v1/memory/forget": {
       "post": {
         "description": "Erase everything the engine holds for the user, clear their chat histories, and report what was observed.\n\nOrder matters. The engine erasure runs first and is final once it answers; only then are the app's transcripts\ncleared, because the agent re-reads a session's whole history every turn and would otherwise keep answering from\nit. If the erasure fails, nothing is cleared. The after-checks run last and report observations, never assumptions.\n\nA transcript that cannot be cleared is counted in ``failed_chat_sessions`` and turns ``chat_history_cleared``\nfalse: the forget is then incomplete, and the caller is told so rather than told \"forgotten\". Calling this route\nagain is safe and retries the clearing (the second erasure finds nothing to delete).",
@@ -1984,6 +2632,122 @@
           }
         ],
         "summary": "Adjudicate Memory",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/{artifact_id}/dissent": {
+      "post": {
+        "description": "Record the user's dissent against an inferred abstraction.",
+        "operationId": "dissent_memory_api_v1_memory__artifact_id__dissent_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DissentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dissent Memory",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/{artifact_id}/move": {
+      "post": {
+        "description": "Move an artifact between owned scopes.",
+        "operationId": "move_memory_api_v1_memory__artifact_id__move_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Move Memory",
         "tags": [
           "Memory"
         ]

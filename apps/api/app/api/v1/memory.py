@@ -51,15 +51,24 @@ from app.schemas.memory import (
     AdjudicateIn,
     AdjudicateResult,
     ChangesView,
+    ConstraintsView,
+    DissentIn,
     EngineHealth,
+    ExportIn,
+    ExportManifest,
+    ExportPayload,
     ForgetChecks,
     ForgetIn,
     ForgetResult,
     MemoryItemResponse,
     MemoryView,
+    MoveIn,
+    LiftIn,
+    OperationReceipt,
     ProvenanceOut,
     SearchIn,
     TimelineView,
+    TargetedDeleteIn,
 )
 from app.services.database import database_service
 from app.services.memory_engine import EngineCallError, memory_inspector
@@ -223,6 +232,64 @@ async def memory_changes(
         _shape_error(error)
 
 
+@router.get("/constraints", response_model=ConstraintsView)
+@limiter.limit(LIMIT)
+async def memory_constraints(
+    request: Request, include_lifted: bool = Query(False), user: User = Depends(get_current_user)
+) -> ConstraintsView:
+    """List this user's sticky dissent constraints, without exposing memory content."""
+    result = await engine(user, "constraints", {"include_lifted": include_lifted})
+    constraints = result.get("constraints")
+    if not isinstance(constraints, list):
+        _shape_error(EngineShapeError("constraints"))
+    return ConstraintsView(constraints=constraints)
+
+
+@router.post("/export", response_model=ExportManifest)
+@limiter.limit(LIMIT)
+async def memory_export(request: Request, body: ExportIn, user: User = Depends(get_current_user)) -> ExportManifest:
+    """Create a content-free, epoch-bound export snapshot for this user."""
+    selectors = body.selectors or [_own_scope(user)]
+    result = await engine(user, "export", {"selectors": selectors})
+    try:
+        return ExportManifest(**result)
+    except (KeyError, TypeError, ValueError) as error:
+        _shape_error(EngineShapeError(f"export:{error}"))
+
+
+@router.get("/export/{snapshot_id}", response_model=ExportPayload)
+@limiter.limit(LIMIT)
+async def memory_serve_export(
+    request: Request, snapshot_id: str, user: User = Depends(get_current_user)
+) -> ExportPayload:
+    """Serve a still-current export snapshot through the engine's read set."""
+    result = await engine(user, "serve_export", {"snapshot_id": snapshot_id})
+    try:
+        return ExportPayload(**result)
+    except (KeyError, TypeError, ValueError) as error:
+        _shape_error(EngineShapeError(f"serve_export:{error}"))
+
+
+@router.post("/delete", response_model=OperationReceipt)
+@limiter.limit(LIMIT)
+async def delete_memory_target(
+    request: Request, body: TargetedDeleteIn, user: User = Depends(get_current_user)
+) -> OperationReceipt:
+    """Delete one memory or topic through the Tier C engine client."""
+    result = await engine(user, "delete", body.model_dump())
+    try:
+        # The engine's request_id is a `del-…` audit identifier, not the API's
+        # UUID correlation id. Keep only the stable deletion receipt fields.
+        return OperationReceipt(
+            effect="deleted",
+            deletion_epoch=int(result["deletion_epoch"]),
+            deleted_versions=int(result["deleted_versions"]),
+            dependents=int(result["dependents"]),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        _shape_error(EngineShapeError(f"delete:{error}"))
+
+
 @router.post("/forget", response_model=ForgetResult)
 @limiter.limit(LIMIT)
 async def forget_me(request: Request, body: ForgetIn, user: User = Depends(get_current_user)) -> ForgetResult:
@@ -347,3 +414,42 @@ async def adjudicate_memory(
         )
     except KeyError, ValueError:
         _shape_error(EngineShapeError("adjudicate_receipt"))
+
+
+@router.post("/{artifact_id}/dissent", response_model=OperationReceipt)
+@limiter.limit(LIMIT)
+async def dissent_memory(
+    request: Request, artifact_id: str, body: DissentIn, user: User = Depends(get_current_user)
+) -> OperationReceipt:
+    """Record the user's dissent against an inferred abstraction."""
+    arguments: dict[str, Any] = {"artifact_id": artifact_id}
+    if body.note is not None:
+        arguments["note"] = body.note
+    return OperationReceipt(**(await engine(user, "dissent", arguments)))
+
+
+@router.post("/constraints/{constraint_id}/lift", response_model=OperationReceipt)
+@limiter.limit(LIMIT)
+async def lift_memory_constraint(
+    request: Request, constraint_id: str, body: LiftIn, user: User = Depends(get_current_user)
+) -> OperationReceipt:
+    """Lift a dissent only with fresh grounded evidence named by the user."""
+    arguments: dict[str, Any] = {
+        "constraint_id": constraint_id,
+        "evidence_artifact_id": body.evidence_artifact_id,
+    }
+    if body.note is not None:
+        arguments["note"] = body.note
+    return OperationReceipt(**(await engine(user, "lift", arguments)))
+
+
+@router.post("/{artifact_id}/move", response_model=OperationReceipt)
+@limiter.limit(LIMIT)
+async def move_memory(
+    request: Request, artifact_id: str, body: MoveIn, user: User = Depends(get_current_user)
+) -> OperationReceipt:
+    """Move an artifact between owned scopes."""
+    result = await engine(user, "move", {"artifact_id": artifact_id, **body.model_dump()})
+    if "id" not in result and "artifact_id" in result:
+        result = {**result, "id": result["artifact_id"]}
+    return OperationReceipt(**result)

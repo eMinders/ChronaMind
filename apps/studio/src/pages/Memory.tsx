@@ -1,7 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { MEMORY_LIST_LIMIT, listMemory, searchMemory } from "@/api/memory";
+import {
+  exportMemory,
+  getConstraints,
+  liftConstraint,
+  MEMORY_LIST_LIMIT,
+  listMemory,
+  searchMemory,
+  serveExport,
+} from "@/api/memory";
 import { messageFor } from "@/api/errors";
 import { useAuth } from "@/auth/context";
 import { SlowMemoryNotice } from "@/components/SlowMemoryNotice";
@@ -34,6 +42,9 @@ function Explorer({ userKey }: { userKey: string }) {
   const [debounced, setDebounced] = useState("");
   const [requestedDecision, setRequestedDecision] = useState<Decision>();
   const [notice, setNotice] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [selectedConstraint, setSelectedConstraint] = useState<string>();
+  const [lifting, setLifting] = useState(false);
   const term = input.trim();
   const valid = term.length >= 2 && term.length <= 300;
   const searching = valid && term === debounced;
@@ -52,6 +63,10 @@ function Explorer({ userKey }: { userKey: string }) {
     queryKey: [...root, "search", term],
     queryFn: ({ signal }) => searchMemory(term, signal),
     enabled: searching,
+  });
+  const constraints = useQuery({
+    queryKey: [...root, "constraints"],
+    queryFn: ({ signal }) => getConstraints(false, signal),
   });
   const query = searching ? matches : list;
   const view =
@@ -76,6 +91,60 @@ function Explorer({ userKey }: { userKey: string }) {
     void navigate("/memory", { replace: true });
   }
 
+  async function downloadExport() {
+    setExporting(true);
+    setNotice("");
+    try {
+      const manifest = await exportMemory();
+      const served = await serveExport(manifest.snapshot_id);
+      const exportJson = JSON.stringify(
+        {
+          notice:
+            "Identifier-only export. Use the memory inspector to inspect each authorized artifact.",
+          manifest,
+          served,
+        },
+        null,
+        2,
+      );
+      const url = URL.createObjectURL(
+        new Blob([exportJson], { type: "application/json" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "chronamind-memory-identifiers.json";
+      link.click();
+      URL.revokeObjectURL(url);
+      setNotice(
+        `Export downloaded: ${served.artifact_ids.length} authorized identifiers.`,
+      );
+    } catch (failure) {
+      setNotice(messageFor(failure));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function liftSelectedConstraint() {
+    if (!selectedConstraint || lifting) return;
+    const evidence = window.prompt(
+      "Enter the ID of fresh grounded evidence already in your memory:",
+    );
+    if (!evidence?.trim()) return;
+    setLifting(true);
+    try {
+      await liftConstraint(selectedConstraint, evidence.trim());
+      setNotice("Selected dissent lifted using fresh evidence.");
+      setSelectedConstraint(undefined);
+      await constraints.refetch();
+      await queryClient.invalidateQueries({ queryKey: root });
+    } catch (failure) {
+      setNotice(messageFor(failure));
+    } finally {
+      setLifting(false);
+    }
+  }
+
   return (
     <section className="space-y-5">
       <header className="space-y-1">
@@ -89,7 +158,74 @@ function Explorer({ userKey }: { userKey: string }) {
         <p className="text-sm text-muted-foreground">
           What the engine holds about you, grouped by category.
         </p>
+        <Button
+          variant="outline"
+          disabled={exporting}
+          onClick={() => void downloadExport()}
+        >
+          {exporting ? "Preparing export…" : "Export my memory"}
+        </Button>
       </header>
+      <section
+        aria-label="Dissent constraints"
+        className="space-y-2 rounded-lg border border-border p-3"
+      >
+        <h2 className="font-medium">Dissent constraints</h2>
+        <p className="text-sm text-muted-foreground">
+          These are active requests not to re-derive an inference. Select one
+          explicitly before providing fresh evidence to lift it.
+        </p>
+        {constraints.isLoading ? (
+          <p role="status">Loading constraints…</p>
+        ) : constraints.isError ? (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>Could not load dissent constraints.</p>
+            <Button
+              variant="outline"
+              disabled={constraints.isFetching}
+              onClick={() => void constraints.refetch()}
+            >
+              {constraints.isFetching ? "Retrying…" : "Retry"}
+            </Button>
+          </div>
+        ) : constraints.data?.constraints.length ? (
+          <>
+            <div className="space-y-2">
+              {constraints.data.constraints.map((constraint) => (
+                <label
+                  key={constraint.constraint_id}
+                  className="block rounded border border-border p-2 text-sm"
+                >
+                  <input
+                    type="radio"
+                    name="memory-constraint"
+                    className="me-2"
+                    checked={selectedConstraint === constraint.constraint_id}
+                    onChange={() =>
+                      setSelectedConstraint(constraint.constraint_id)
+                    }
+                  />
+                  <strong>{constraint.predicate_key}</strong> ·{" "}
+                  {constraint.method_family}
+                  <span className="block text-muted-foreground">
+                    {constraint.scope_path} · {constraint.reason}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <Button
+              disabled={!selectedConstraint || lifting}
+              onClick={() => void liftSelectedConstraint()}
+            >
+              {lifting
+                ? "Lifting…"
+                : "Lift selected dissent with fresh evidence"}
+            </Button>
+          </>
+        ) : (
+          <p className="text-sm">No active dissent constraints.</p>
+        )}
+      </section>
       <div className="space-y-2">
         <label htmlFor="memory-search" className="block text-sm font-medium">
           Search memory
