@@ -45,6 +45,7 @@ Canonical PostgreSQL DDL for the twelve tables in `TECHNICAL_SPECIFICATION.md` ย
 | `039_external_authority_rank.sql` | Migration 39 (`V2-D140`): extends `memory_evidence.authority_rank` so authenticated `external` sources carrying `evidence_role` (`user`/`system`/`assistant`) preserve their speaker rank instead of demoting to `THIRD_PARTY`. |
 | `040_export_selector_limit.sql` | Migration 40 (`V2-D141`) widens `export_snapshot.scope_paths` CHECK bound from 8 to 16 selectors to match `API_V2.md` ยง6 (`MAX_SELECTORS = 16`). |
 | `041_operations_telemetry.sql` | Migration 41 (`V2-D144`, `T-45`, `T-48`): `queue_metrics_aggregate`, `erasure_journal_status`, and `maintenance_status` with statement-level `SECURITY DEFINER` triggers on `job` and `deletion_request`, exposing read-only tenant-free operational telemetry without granting `BYPASSRLS`. |
+| `042_paper_source_type.sql` | Migration 42 (`V2-D41`): admits `paper` as a declared evidence source and keeps the source shape trigger aligned with the grounding and transaction contracts. |
 | `bitemporal_on_full.sql` | The 43 reduced-schema assertions from `validation/bitemporal_checks.sql`, replayed against this `memory_version` table |
 | `init_extensions.sql` | `vector` + `btree_gist` + `pg_trgm` bootstrap for disposable databases |
 

@@ -127,7 +127,7 @@ flowchart TB
     VER -->|new grounded evidence contradicts| CONT
 ```
 
-> **`V2-D40` / `V2-D41`:** The Clopper–Pearson bound gates **verification**, not initial creation (G2 rejects creation only on structural failures `G2a`–`G2c`; below-τ hypotheses stay in `hypotheses`). `G1a` validates evidence against the declared source types admitted by PostgreSQL (`turn`, `external`, `tool`, `file`, `event`; `artifact` is never direct evidence; `paper` is reserved for a future research-profile migration).
+> **`V2-D40` / `V2-D41`:** The Clopper–Pearson bound gates **verification**, not initial creation (G2 rejects creation only on structural failures `G2a`–`G2c`; below-τ hypotheses stay in `hypotheses`). `G1a` validates evidence against the declared source types admitted by PostgreSQL (`turn`, `external`, `tool`, `file`, `event`, `paper`; `artifact` is never direct evidence).
 
 **The invariant that replaces v1 Invariant 1 (traceability):**
 

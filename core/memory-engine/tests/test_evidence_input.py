@@ -54,11 +54,11 @@ def test_a_blank_locator_is_refused() -> None:
         EvidenceInput(turn_id="t1", evidence_span=" ")
 
 
-@pytest.mark.parametrize("source_type", ["tool", "file", "event"])
+@pytest.mark.parametrize("source_type", ["tool", "file", "event", "paper"])
 def test_coding_source_types_are_accepted(
-    source_type: Literal["tool", "file", "event"],
+    source_type: Literal["tool", "file", "event", "paper"],
 ) -> None:
-    """V2-D66: tool/file/event are declared coding-profile source types stored as external-reference rows."""
+    """Declared non-turn source types are stored as external-reference rows."""
     evidence = EvidenceInput(source_type=source_type, source_ref="ci://run/1", content_hash=HASH, evidence_span="s")
     assert evidence.source_type == source_type
     assert evidence.turn_id is None

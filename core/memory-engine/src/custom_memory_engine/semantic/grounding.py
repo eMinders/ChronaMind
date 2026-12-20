@@ -144,7 +144,7 @@ def ground_claim(candidate: CandidateBelief) -> GroundingVerdict:
 MIN_QUOTE_CHARACTERS = 3
 
 #: The source-item shape :func:`ground_text` accepts: ``(text, role)``. ``role`` decides authority, never grounding.
-type SourcedText = tuple[str, Literal["user", "assistant", "system", "tool", "file", "event", "external"]]
+type SourcedText = tuple[str, Literal["user", "assistant", "system", "tool", "file", "event", "paper", "external"]]
 
 
 def ground_text(

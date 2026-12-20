@@ -1,0 +1,73 @@
+{
+  "abstraction_expiry": {
+    "days_by_facet": {},
+    "status": "decided"
+  },
+  "association": {
+    "degree_cap": 32,
+    "extensions": []
+  },
+  "description": "An organisation-scoped enterprise profile for tickets, emails, documents, policies, entities and escalation procedures.",
+  "extractors": [
+    {
+      "name": "document_reader",
+      "source_types": [
+        "file"
+      ],
+      "version": "1"
+    },
+    {
+      "name": "enterprise_events",
+      "source_types": [
+        "event"
+      ],
+      "version": "1"
+    },
+    {
+      "name": "staff_instructions",
+      "source_types": [
+        "turn"
+      ],
+      "version": "1"
+    }
+  ],
+  "facets": [
+    "constraint",
+    "context",
+    "goal",
+    "preference"
+  ],
+  "kinds": [
+    "episode",
+    "claim",
+    "procedure",
+    "abstraction"
+  ],
+  "name": "enterprise",
+  "operators": [
+    "consolidation",
+    "cooccurrence"
+  ],
+  "render": {
+    "channel_budget_share": {
+      "conflicts": 0.1,
+      "facts": 0.5,
+      "hypotheses": 0.2,
+      "procedures": 0.2
+    },
+    "show_provenance": true,
+    "show_validity_intervals": true
+  },
+  "retention": {
+    "defaults": {
+      "abstraction": "durable",
+      "claim": "durable",
+      "episode": "durable",
+      "procedure": "durable"
+    },
+    "promote_to_durable": false,
+    "status": "decided"
+  },
+  "schema_version": 1,
+  "scope_root": "/u/{user}/o/{org}/"
+}

@@ -48,8 +48,8 @@ from custom_memory_engine.semantic.slow_lane import enqueue_slow_lane
 
 logger = structlog.get_logger(__name__)
 
-# tool/file/event are coding-profile source types; turn and external are general source types.
-_SOURCE_TYPES = ("turn", "external", "tool", "file", "event")
+# tool/file/event/paper are declared non-turn source types; turn and external are general source types.
+_SOURCE_TYPES = ("turn", "external", "tool", "file", "event", "paper")
 # Kinds that the assert / ingest_artifact path accepts. Abstractions come from `infer`.
 _ASSERTABLE_KINDS = frozenset({"claim", "procedure"})
 #: The roles a non-`turn` source may declare (see :func:`_source`). Deliberately the same vocabulary as a turn's role:
@@ -151,15 +151,15 @@ def _evidence_for_source(source: Mapping[str, object], span: str, *, turn_role: 
     the speaker's authority (`USER`/`ASSISTANT`). Non-turn sources preserve any validated ``source.role`` in
     ``evidence_role`` (defaulting to ``'primary'`` when omitted), so authenticated ``external`` writes carrying
     ``role='user'`` retain ``USER`` authority (`V2-D140`, migration 39) while unattributed external and
-    ``tool``/``file``/``event`` sources remain ``THIRD_PARTY``.
+    ``tool``/``file``/``event``/``paper`` sources remain ``THIRD_PARTY``.
     """
     ref = str(source["ref"])
     if source["type"] == "turn":
         # Caller pre-validated the hash matches the turn text before calling this helper.
         return EvidenceInput(turn_id=ref, evidence_span=span, evidence_role=turn_role or "primary")
     content_hash = str(source["content_hash"])
-    # `_source` admitted only `_SOURCE_TYPES`, so a non-turn type is one of these four
-    reference_type = cast(Literal["external", "tool", "file", "event"], source["type"])
+    # `_source` admitted only `_SOURCE_TYPES`, so a non-turn type is one of these five
+    reference_type = cast(Literal["external", "tool", "file", "event", "paper"], source["type"])
     raw_role = source.get("role")
     evidence_role = str(raw_role) if isinstance(raw_role, str) else "primary"
     return EvidenceInput(
@@ -174,8 +174,9 @@ def _evidence_for_source(source: Mapping[str, object], span: str, *, turn_role: 
 def _carries_authoritative_speaker(source: Mapping[str, object]) -> bool:
     """Whether ``source`` can ground an unquarantined assertion (``turn`` or authenticated ``external`` user/system).
 
-    ``tool``, ``file``, and ``event`` sources are always third-party (``authority_rank = 3``, ``T-31``) even when a
-    caller supplies a ``role``; ``external`` sources with ``role = 'assistant'`` are also quarantined rather than
+    ``tool``, ``file``, ``event``, and ``paper`` sources are always third-party (``authority_rank = 3``, ``T-31``)
+    even when a caller supplies a ``role``. ``external`` sources with ``role = 'assistant'`` are also quarantined
+    rather than
     asserted as user facts.
     """
     return source["type"] == "turn" or (source["type"] == "external" and source.get("role") in ("user", "system"))
@@ -598,7 +599,7 @@ class IngestHandlers:
         spans = [_text(source.get("span"), "source_span") for source in sources]
         # Third-party evidence is accepted and structurally quarantined (T-31). A claim resting only on sources the
         # engine did not hear from the user (or an authenticated `external` user/system transcript) cannot be asserted
-        # as fact — the caller's mode is overridden so `tool`/`file`/`event` (even with a declared `role`) and
+        # as fact — the caller's mode is overridden so `tool`/`file`/`event`/`paper` (even with a declared `role`) and
         # `external` assistant statements cannot bypass quarantine.
         if all(not _carries_authoritative_speaker(source) for source in sources):
             assertion_mode = "third_party"

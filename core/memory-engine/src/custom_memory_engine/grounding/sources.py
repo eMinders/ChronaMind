@@ -36,8 +36,8 @@ from typing import Literal
 
 from custom_memory_engine.engine.gate import evidence_supported
 
-type SourceType = Literal["turn", "external", "tool", "file", "event"]
-DECLARED_SOURCE_TYPES: tuple[SourceType, ...] = ("turn", "external", "tool", "file", "event")
+type SourceType = Literal["turn", "external", "tool", "file", "event", "paper"]
+DECLARED_SOURCE_TYPES: tuple[SourceType, ...] = ("turn", "external", "tool", "file", "event", "paper")
 
 
 def canonical_hash(content: str) -> str:
@@ -109,7 +109,7 @@ def _check(item: Evidence, now: datetime, max_external_age: timedelta) -> tuple[
             return "stale_source", None
         record = SourceRecord("external", item.ref, item.span, item.content_hash, item.fetched_at, False)
         return None, record
-    # tool / file / event (V2-D41 extension): coding-profile source types.
+    # tool / file / event / paper (V2-D41 extension): declared non-turn source types.
     # These come from automated CI tooling; fetched_at is not required (freshness is
     # carried by event_time on ingest_episode, not at the grounding layer).
     if item.content_hash is None:

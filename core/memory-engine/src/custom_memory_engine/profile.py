@@ -275,6 +275,20 @@ def resolve_profile(spec: str | Path) -> Profile:
     return parse_profile(document)
 
 
+@lru_cache(maxsize=1)
+def list_profiles() -> tuple[str, ...]:
+    """Return the names of all packaged profile documents in stable order."""
+    package = resources.files("custom_memory_engine").joinpath("profiles")
+    return tuple(sorted(path.name.removesuffix(".json") for path in package.iterdir() if path.name.endswith(".json")))
+
+
+def get_profile(name: str) -> Profile:
+    """Load a packaged profile by its registry name."""
+    if not isinstance(name, str) or name not in list_profiles():
+        raise ProfileError("profile_unknown")
+    return resolve_profile(name)
+
+
 def parse_profile(document: object) -> Profile:
     """Validate a decoded document strictly; unknown keys and wrong types raise ``pydantic.ValidationError``.
 
@@ -339,7 +353,9 @@ __all__ = [
     "conversational",
     "dump_profile",
     "facet_expiry_days",
+    "get_profile",
     "load_profile",
+    "list_profiles",
     "parse_profile",
     "resolve_profile",
 ]
