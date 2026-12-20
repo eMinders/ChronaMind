@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -50,6 +51,53 @@ class ProviderStatusError(httpx.HTTPStatusError, RetryableModelFailure):
         self.code = f"model_http_{response.status_code}"
         self.retry_after_seconds = retry_after_seconds(response.headers.get("Retry-After", ""))
         super().__init__(self.code, request=response.request, response=response)
+
+
+class CircuitOpenError(RetryableModelFailure):
+    code = "model_circuit_open"
+
+    def __init__(self, remaining: float) -> None:
+        super().__init__(self.code)
+        self.retry_after_seconds = max(1, math.ceil(remaining))
+
+
+@dataclass(slots=True)
+class ProviderCircuit:
+    """Shared within one gateway/event loop. Only one request probes an expired cooldown."""
+
+    failures: int = 0
+    until: float = 0
+    probing: bool = False
+    generation: int = 0
+
+    async def send(
+        self, client: httpx.AsyncClient, route: str, payload: Mapping[str, object], attempt: int
+    ) -> httpx.Response:
+        remaining = self.until - time.monotonic()
+        if remaining > 0 or self.probing:
+            raise CircuitOpenError(remaining)
+        request_generation = self.generation
+        probe = self.probing = bool(self.until)
+        try:
+            response = await post(client, route, payload, attempt=attempt)
+        finally:
+            if probe:
+                self.probing = False
+        # Responses from an earlier circuit generation cannot affect recovery.
+        if request_generation != self.generation:
+            return response
+        if response.status_code == 429 or 500 <= response.status_code < 600:
+            self.failures += 1
+            if self.failures >= 3:
+                delay = max(30, retry_after_seconds(response.headers.get("Retry-After", "")))
+                self.generation += 1
+                self.until = time.monotonic() + delay
+                raise CircuitOpenError(delay)
+        else:
+            if probe:
+                self.generation += 1
+            self.failures = self.until = 0
+        return response
 
 
 class ModelError(RuntimeError):
@@ -107,23 +155,34 @@ def _before_sleep(state: RetryCallState) -> None:
 
 
 async def post_with_backoff(
-    client: httpx.AsyncClient, route: str, payload: Mapping[str, object], max_attempts: int
-) -> httpx.Response:
+    client: httpx.AsyncClient,
+    route: str,
+    payload: Mapping[str, object],
+    max_attempts: int,
+    circuit: ProviderCircuit,
+    *,
+    attempt_offset: int = 0,
+) -> tuple[httpx.Response, int]:
     """Reserve and meter each physical POST. Hand long cooldowns back to the caller immediately."""
 
+    attempt = attempt_offset
+
     async def request() -> httpx.Response:
-        response = await post(client, route, payload)
-        if response.status_code in RETRYABLE_STATUS:
+        nonlocal attempt
+        attempt += 1
+        response = await circuit.send(client, route, payload, attempt)
+        if response.status_code in RETRYABLE_STATUS or 500 <= response.status_code < 600:
             raise ProviderStatusError(response)
         return response
 
-    return await AsyncRetrying(
+    response = await AsyncRetrying(
         stop=stop_after_attempt(max_attempts),
         wait=_wait,
         before_sleep=_before_sleep,
         retry=retry_if_exception(retryable),
         reraise=True,
     )(request)
+    return response, attempt
 
 
 def parse_json_text(text: str) -> Any:

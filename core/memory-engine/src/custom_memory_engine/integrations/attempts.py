@@ -29,18 +29,29 @@ class AttemptObserver(Protocol):
 
 observer: ContextVar[AttemptObserver | None] = ContextVar("cognition_attempt_observer", default=None)
 
+# A worker shares clients across tenants. Bind admission and settlement to the calling task, never the client.
+type Settlement = Callable[[AttemptUsage], Awaitable[None]]
+type Admission = Callable[[str, Mapping[str, object], int], Awaitable[Settlement]]
+llm_admission: ContextVar[Admission | None] = ContextVar("llm_admission", default=None)
+
 
 def _tokens(raw: object) -> int | None:
     return raw if type(raw) is int and raw >= 0 else None
 
 
 async def post(
-    client: httpx.AsyncClient, route: str, payload: Mapping[str, object], *, gemini_embedding_model: str | None = None
+    client: httpx.AsyncClient,
+    route: str,
+    payload: Mapping[str, object],
+    *,
+    gemini_embedding_model: str | None = None,
+    attempt: int = 1,
 ) -> httpx.Response:
     active = observer.get()
-    if active is None and gemini_embedding_model is None:
+    admit = llm_admission.get() if gemini_embedding_model is None else None
+    if active is None and admit is None and gemini_embedding_model is None:
         return await client.post(route, json=payload)
-    finish = active.reserve() if active is not None else None
+    finish = await admit(route, payload, attempt) if admit else active.reserve() if active is not None else None
     started = monotonic_ns()
     success = False
     inputs = outputs = request_id = None
