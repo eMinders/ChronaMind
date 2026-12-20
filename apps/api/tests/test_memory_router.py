@@ -483,3 +483,14 @@ def test_an_unreadable_session_list_is_a_failed_clear_not_a_success(client, engi
 
     assert body["failed_chat_sessions"] == 1
     assert body["checks"]["chat_history_cleared"] is False
+
+
+def test_targeted_delete_answers_with_counts_not_the_engine_request_id(client, engine) -> None:  # type: ignore[no-untyped-def]
+    """Review finding: the engine's `del-<hex>` request_id once overrode the app's UUID and made the route answer 500."""
+    engine.answers = {"delete": [{**RECEIPT, "request_id": "del-" + "ab" * 8}]}
+    response = client.post("/api/v1/memory/delete", json={"scope": "topic", "target_ref": "travel"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["deletion_epoch"], body["deleted_versions"], body["dependents"]) == (2, 3, 0)
+    assert "del-" not in response.text and "engine-request-digest" not in response.text
