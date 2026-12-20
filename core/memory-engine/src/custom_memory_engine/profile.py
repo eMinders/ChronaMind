@@ -284,6 +284,8 @@ def list_profiles() -> tuple[str, ...]:
 
 def get_profile(name: str) -> Profile:
     """Load a packaged profile by its registry name."""
+    if not isinstance(name, str) or name not in list_profiles():
+        raise ProfileError("profile_unknown")
     return resolve_profile(name)
 
 

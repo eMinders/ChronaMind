@@ -177,6 +177,12 @@ def test_profile_registry_discovers_and_loads_all_packaged_profiles() -> None:
     assert {get_profile(name).name for name in list_profiles()} == set(list_profiles())
 
 
+@pytest.mark.parametrize("name", ["/tmp/profile.json", "../conversational", "missing"])
+def test_profile_registry_rejects_paths_and_unknown_names(name: str) -> None:
+    with pytest.raises(ProfileError, match="profile_unknown"):
+        get_profile(name)
+
+
 def test_the_conversational_scope_root_is_the_v1_user_root() -> None:
     root = conversational().scope_root
     assert root == "/u/{user}/"

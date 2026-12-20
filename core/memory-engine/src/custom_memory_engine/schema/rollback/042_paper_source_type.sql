@@ -36,9 +36,13 @@ DECLARE
   turn_content text;
 BEGIN
   IF NEW.source_type IS NULL THEN
+    -- A v1 writer: the evidence is a turn.
     IF NEW.turn_id IS NULL THEN
       RAISE EXCEPTION 'evidence_source_required' USING ERRCODE = 'P0001';
     END IF;
+    -- Only this tenant's own turn counts (V2-D54): an unknown turn and another tenant's turn look the same, and the
+    -- composite foreign key rejects both with its usual error. NOT NULL is checked before foreign keys, so such a row
+    -- gets an all-zero placeholder hash here and is then refused by the foreign key.
     SELECT content INTO turn_content FROM turn WHERE id = NEW.turn_id AND user_id = NEW.user_id;
     NEW.source_type := 'turn';
     NEW.source_ref := NEW.turn_id;
@@ -56,7 +60,7 @@ BEGIN
       RAISE EXCEPTION 'external_source_has_no_turn' USING ERRCODE = 'P0001';
     END IF;
     IF NEW.evidence_span IS NULL THEN
-      NEW.evidence_span := NEW.span;
+      NEW.evidence_span := NEW.span;  -- the legacy column mirrors the locator
     END IF;
   END IF;
   RETURN NEW;
