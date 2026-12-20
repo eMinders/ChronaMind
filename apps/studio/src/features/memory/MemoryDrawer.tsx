@@ -4,12 +4,9 @@ import { ApiError } from "@/api/client";
 import { messageFor } from "@/api/errors";
 import {
   adjudicate,
-  deleteMemory,
   dissent,
-  getConstraints,
   getMemoryItem,
   getProvenance,
-  liftConstraint,
 } from "@/api/memory";
 import type { MemoryItem, MemoryKind } from "@/api/types";
 import { ChannelBadge } from "@/components/ChannelBadge";
@@ -181,52 +178,6 @@ export function MemoryDrawer({
     }
   }
 
-  async function removeMemory() {
-    if (!current || pending.current) return;
-    if (!window.confirm("Delete this memory and its dependent inferences?"))
-      return;
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await deleteMemory("memory", id);
-      onNotice("Memory deleted.");
-      onClose(true);
-    } catch (failure) {
-      setError(messageFor(failure));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function reconsiderWithEvidence() {
-    const constraint = constraints.data?.constraints[0];
-    if (!constraint) {
-      setError("No active dissent is available to lift.");
-      return;
-    }
-    const evidence = window.prompt(
-      "Enter the ID of fresh grounded evidence already in your memory:",
-    );
-    if (!evidence?.trim() || pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await liftConstraint(String(constraint.constraint_id), evidence.trim());
-      onNotice(
-        "Dissent lifted using fresh evidence. The engine may reconsider it.",
-      );
-      await client.invalidateQueries({ queryKey: root });
-    } catch (failure) {
-      setError(messageFor(failure));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
-
   return (
     <Dialog
       open
@@ -363,30 +314,7 @@ export function MemoryDrawer({
                 >
                   Dissent
                 </Button>
-                <Button
-                  disabled={busy || constraints.isFetching}
-                  variant="outline"
-                  onClick={() => void reconsiderWithEvidence()}
-                >
-                  Lift with fresh evidence
-                </Button>
-                <Button
-                  disabled={busy}
-                  variant="destructive"
-                  onClick={() => void removeMemory()}
-                >
-                  Delete
-                </Button>
               </div>
-            )}
-            {current.channel !== "hypotheses" && (
-              <Button
-                disabled={busy}
-                variant="destructive"
-                onClick={() => void removeMemory()}
-              >
-                Delete this memory
-              </Button>
             )}
           </>
         ) : (
@@ -456,6 +384,30 @@ function Source({
 }: {
   source: MemoryItem["sources"][number];
   item: MemoryItem;
+}) {
+  if (!source.readable) return <p>A source in a scope you can’t read</p>;
+  if (source.ref.startsWith("app://session/")) {
+    return (
+      <>
+        <p>
+          {item.kind === "claim"
+            ? "From your own message in a chat"
+            : "From a turn in your chat"}
+        </p>
+        {item.kind === "claim" && (
+          <p>The stored text is your message, word for word.</p>
+        )}
+      </>
+    );
+  }
+  return (
+    <p>
+      {source.source_type ?? "source"} ({source.derivation_type}){" "}
+      <span>{source.ref}</span>
+    </p>
+  );
+}
+ item: MemoryItem;
 }) {
   if (!source.readable) return <p>A source in a scope you can’t read</p>;
   if (source.ref.startsWith("app://session/")) {
