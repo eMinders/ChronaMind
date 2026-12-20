@@ -64,7 +64,7 @@ from custom_memory_engine.engine.cost import (
     StageSpan,
 )
 from custom_memory_engine.engine.cost_accounting import CostLedger
-from custom_memory_engine.engine.evidence_coverage import evidence_coverage, readable_subjects
+from custom_memory_engine.engine.evidence_coverage import empty_evidence_coverage, evidence_coverage, readable_subjects
 from custom_memory_engine.engine.expansion import expand_associations
 from custom_memory_engine.engine.facet_policy import facet_salience, facet_uses
 from custom_memory_engine.engine.hybrid import (
@@ -1844,7 +1844,12 @@ class ReadHandlers:
                 read_set=snapshot.read_set,
                 intent=snapshot.intent,
                 budgets=snapshot.budgets,
-                result=QueryResult(is_audit=snapshot.intent.mode == "audit_as_of"),
+                result=QueryResult(
+                    is_audit=snapshot.intent.mode == "audit_as_of",
+                    coverage=empty_evidence_coverage(
+                        snapshot.intent.scope if snapshot.intent.mode != "audit_as_of" else None
+                    ),
+                ),
                 depth=snapshot.depth + 1,
             )
         collector = self._new_collector()

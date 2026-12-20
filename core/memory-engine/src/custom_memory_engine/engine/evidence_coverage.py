@@ -65,3 +65,8 @@ def evidence_coverage(
     )
     abstained = tuple(sorted(key for key, buckets in groups.items() if not gaps.isdisjoint(buckets)))
     return replace(answer.coverage, evidence=evidence, abstained_ids=abstained)
+
+
+def empty_evidence_coverage(scope: str | None) -> CoverageReport:
+    """Report the coverage of a scoped empty result without needing any fetched rows."""
+    return evidence_coverage(Assembly((), (), (), (), (), 0), {}, {}, scope=scope)
