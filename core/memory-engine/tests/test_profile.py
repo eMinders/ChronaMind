@@ -16,6 +16,8 @@ from custom_memory_engine.profile import (
     ProfileError,
     conversational,
     dump_profile,
+    get_profile,
+    list_profiles,
     load_profile,
     parse_profile,
 )
@@ -168,6 +170,11 @@ def test_the_conversational_profile_loads_from_its_packaged_document() -> None:
 
 def test_the_packaged_document_is_in_canonical_form() -> None:
     assert PACKAGED.read_text(encoding="utf-8") == dump_profile(conversational())
+
+
+def test_profile_registry_discovers_and_loads_all_packaged_profiles() -> None:
+    assert list_profiles() == ("coding", "conversational", "enterprise", "research")
+    assert {get_profile(name).name for name in list_profiles()} == set(list_profiles())
 
 
 def test_the_conversational_scope_root_is_the_v1_user_root() -> None:

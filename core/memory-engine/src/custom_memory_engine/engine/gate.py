@@ -112,7 +112,8 @@ def evidence_supported(
 
     Every span whose source is a **turn** (or whose type is unknown, which is the v1 shape) must appear verbatim in at
     least one user-authored turn -- the check v1 shipped, unchanged for the case it was written for. A span whose
-    source is ``external``/``tool``/``file``/``event`` is grounded by its citation: the schema refuses one without a
+    source is ``external``/``tool``/``file``/``event``/``paper`` is grounded by its citation: the schema refuses one
+    without a
     reference, a span and a well-formed content hash, and :mod:`semantic.grounding` verifies the quote against the
     captured text at ingestion. Requiring a user turn for such a source would make non-chat evidence unusable, which is
     the defect ``V2-D87`` removes.

@@ -75,7 +75,7 @@
       "procedure": "session"
     },
     "promote_to_durable": true,
-    "status": "placeholder:V2-D14"
+    "status": "decided"
   },
   "schema_version": 1,
   "scope_root": "/u/{user}/p/{repo}/"

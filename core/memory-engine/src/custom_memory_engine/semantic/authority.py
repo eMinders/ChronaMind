@@ -46,13 +46,16 @@ NAMES: dict[Authority, str] = {USER: "user", SYSTEM: "system", ASSISTANT: "assis
 
 #: Source types whose authenticated speaker role (`user`/`system`/`assistant`) carries authority directly.
 #: `turn` carries the role on the cited turn row; `external` carries the role declared by an authenticated
-#: application (e.g. ChronaMind API session log, `V2-D140`). `tool`, `file`, and `event` are always third-party.
+#: application (e.g. ChronaMind API session log, `V2-D140`). `tool`, `file`, `event`, and `paper` are always
+#: third-party.
 ROLE_AUTHORITY_SOURCES: frozenset[str] = frozenset({"turn", "external"})
 #: Source types that are third-party by definition: the engine did not hear them from the user. ``tool``, ``file``,
-#: ``event`` and ``external`` all describe something fetched or produced. An unattributed ``external`` source (with no
+#: ``event``, ``paper`` and ``external`` all describe something fetched or produced. An unattributed
+#: ``external`` source
+#: (with no
 #: speaker role) ranks third-party; an authenticated ``external`` source carrying a speaker role ranks by that role
 #: (`V2-D140`), matching migration 39's generated ``authority_rank`` column.
-THIRD_PARTY_SOURCES: frozenset[str] = frozenset({"external", "tool", "file", "event"})
+THIRD_PARTY_SOURCES: frozenset[str] = frozenset({"external", "tool", "file", "event", "paper"})
 #: Roles on a ``turn`` or authenticated ``external`` source that carry a rank of their own. Anything else is
 #: third-party: an unrecognised role is untrusted, not trusted by default.
 TURN_ROLES: dict[str, Authority] = {"user": USER, "system": SYSTEM, "assistant": ASSISTANT}

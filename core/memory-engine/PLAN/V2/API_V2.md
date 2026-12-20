@@ -39,8 +39,8 @@ The table is the **complete** enumeration: `tests/test_api_contract.py` holds it
 ## 2. Shared types
 
 ```text
-SourceRef      { type: 'turn'|'tool'|'file'|'event'|'external', ref: str, span?: str, content_hash: str,
-                 role?: 'user'|'assistant'|'system' }   # 'paper' reserved for future research-profile migration (V2-D41)
+SourceRef      { type: 'turn'|'tool'|'file'|'event'|'paper'|'external', ref: str, span?: str, content_hash: str,
+                  role?: 'user'|'assistant'|'system' }
 ScopeSelector  exact(path) | subtree(path) | with_visibility(path, {project, shared})      # section 6
 QueryRequest   { text, intent?, mode: current_state|historical_as_of|historical_window|change|audit_as_of,
                  scope?, target_time?, belief_time?, window_start?, window_end?,
@@ -323,7 +323,7 @@ is a closed or normalized value the engine validates before any statement runs:
   `hedged`, `hypothetical` and `third_party` are **held** (`contested`, routed to `conflicts`) rather than rejected;
   `quoted` and `joking` are rejected because they assert nothing.
 
-**Non-turn evidence (`V2-D87`).** `evidence` may cite `external`, `tool`, `file` or `event` sources, each with its
+**Non-turn evidence (`V2-D87`).** `evidence` may cite `external`, `tool`, `file`, `event` or `paper` sources, each with its
 `content_hash`; the row stores the declared type, its reference and that hash. A claim whose every source is
 non-turn **and declares no role** is forced to `assertion_mode = third_party` whatever the caller asked for —
 presenting retrieved text as fact is precisely what the channel router exists to prevent — and the deterministic
@@ -335,11 +335,11 @@ stops such a claim superseding one resting on the user's own words. A refused su
 **`role` on a non-turn source (`V2-D96`, `V2-D93`, `V2-D140`).** An application that keeps its own transcript — or
 writes an authenticated `external` source — may declare `role` (`user`, `system`, `assistant`). On `assert` /
 `ingest_artifact`, only `turn` sources and authenticated `external` sources with `role` in `('user', 'system')` pass
-without third-party quarantine; unattributed `external`, `external` with `role='assistant'`, and all `tool`/`file`/`event`
+without third-party quarantine; unattributed `external`, `external` with `role='assistant'`, `paper`, and all `tool`/`file`/`event`
 sources (even when carrying a `role`) are forced to `assertion_mode = third_party` (`contested`) under `T-31`. In
 `memory_evidence`, `evidence_role` preserves the declared role and migration 39's generated `authority_rank` assigns
 `external` + `user`/`system`/`assistant` the same ladder rank (`0`/`1`/`2`) as a `turn` with that role (while
-unattributed `external` and all `tool`/`file`/`event` sources remain `3` / `THIRD_PARTY`).
+unattributed `external`, `paper` and all `tool`/`file`/`event` sources remain `3` / `THIRD_PARTY`).
 A **`turn` source may not carry `role`**: there the role is a column of the row being cited, and a caller-supplied copy
 would be a second source of truth. An undeclared `role` is `validation_error: source_role_invalid`; a `role` on a `turn`
 source is `validation_error: source_role_not_allowed_for_turn`.

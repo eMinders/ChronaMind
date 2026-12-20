@@ -1,0 +1,72 @@
+{
+  "abstraction_expiry": {
+    "days_by_facet": {},
+    "status": "decided"
+  },
+  "association": {
+    "degree_cap": 32,
+    "extensions": []
+  },
+  "description": "A topic-scoped research profile for paper evidence, notebook cells, findings, citations and reproducible procedures.",
+  "extractors": [
+    {
+      "name": "paper_reader",
+      "source_types": [
+        "paper"
+      ],
+      "version": "1"
+    },
+    {
+      "name": "notebook_reader",
+      "source_types": [
+        "file"
+      ],
+      "version": "1"
+    },
+    {
+      "name": "researcher_instructions",
+      "source_types": [
+        "turn"
+      ],
+      "version": "1"
+    }
+  ],
+  "facets": [
+    "context",
+    "constraint",
+    "decision_pattern"
+  ],
+  "kinds": [
+    "episode",
+    "claim",
+    "procedure",
+    "abstraction"
+  ],
+  "name": "research",
+  "operators": [
+    "consolidation",
+    "cooccurrence"
+  ],
+  "render": {
+    "channel_budget_share": {
+      "conflicts": 0.1,
+      "facts": 0.5,
+      "hypotheses": 0.2,
+      "procedures": 0.2
+    },
+    "show_provenance": true,
+    "show_validity_intervals": true
+  },
+  "retention": {
+    "defaults": {
+      "abstraction": "durable",
+      "claim": "durable",
+      "episode": "durable",
+      "procedure": "durable"
+    },
+    "promote_to_durable": false,
+    "status": "decided"
+  },
+  "schema_version": 1,
+  "scope_root": "/u/{user}/p/{topic}/"
+}
