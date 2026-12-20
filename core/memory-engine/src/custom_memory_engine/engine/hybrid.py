@@ -507,7 +507,7 @@ async def hybrid_recall(
             candidate_predicate = sql.SQL(" OR ").join(
                 sql.SQL(
                     "m.content ILIKE ('%%' || %(trigram_{index})s || '%%') "
-                    "OR %(trigram_{index})s OPERATOR({operator_schema}.<%) m.content"
+                    "OR %(trigram_{index})s OPERATOR({operator_schema}.<%%) m.content"
                 ).format(index=sql.Literal(index), operator_schema=sql.Identifier(extension_schema))
                 for index in range(len(trigram_tokens))
             )
